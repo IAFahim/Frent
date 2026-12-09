@@ -14,7 +14,6 @@ internal struct FastLookup()
 {
     private InlineArray8<uint> _data;
     private InlineArray8<ushort> _ids;
-    internal Archetype[] Archetypes = new Archetype[8];
     private int index;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -54,8 +53,6 @@ internal struct FastLookup()
 
         InlineArray8<uint>.Get(ref _data, index) = key;
         InlineArray8<ushort>.Get(ref _ids, index) = to.ID.RawIndex;
-
-        Archetypes[index] = to;
 
         index = (index + 1) & 7;
     }
