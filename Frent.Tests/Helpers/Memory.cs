@@ -1,40 +1,28 @@
-﻿using NUnit.Framework;
-using NUnit.Framework.Internal;
+using System.Runtime.CompilerServices;
 
 namespace Frent.Tests.Helpers;
+
 internal static class Memory
 {
+    [ThreadStatic]
     private static long _bytesAllocated;
+
     public static void Record()
     {
         GC.Collect();
         _bytesAllocated = GC.GetAllocatedBytesForCurrentThread();
     }
 
-    public static void AllocatedAtLeast(long bytesAllocated)
-    {
-        Assert.That(MeasureAllocated(), Is.GreaterThanOrEqualTo(bytesAllocated));
-    }
+    public static void AllocatedAtLeast(long bytes) =>
+        Check(GC.GetAllocatedBytesForCurrentThread() - _bytesAllocated, bytes, long.MaxValue);
 
-    public static void AllocatedLessThan(long bytesAllocated)
-    {
-        Assert.That(MeasureAllocated(), Is.LessThan(bytesAllocated));
-    }
+    public static void NotAllocated() =>
+        Check(GC.GetAllocatedBytesForCurrentThread() - _bytesAllocated, 0, 0);
 
-    public static void Allocated()
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void Check(long actual, long min, long max)
     {
-        Assert.That(MeasureAllocated(), Is.GreaterThan(0));
-    }
-
-    public static void NotAllocated()
-    {
-        Assert.That(MeasureAllocated(), Is.EqualTo(0));
-    }
-
-    private static long MeasureAllocated()
-    {
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - _bytesAllocated;
-        TestContext.WriteLine($"{TestContext.CurrentContext.Test.Name} Allocated: {allocated}");
-        return allocated;
+        TestContext.WriteLine($"{TestContext.CurrentContext.Test.Name} Allocated: {actual}");
+        Assert.That(actual, Is.InRange(min, max));
     }
 }
