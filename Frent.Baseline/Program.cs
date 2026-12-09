@@ -20,28 +20,7 @@ public static class Program
     {
         if (args.StartsWithSingle("--check"))
         {
-            var b = new Reads();
-            b.Setup();
-            if (b.One() != 134209536 || b.Two() != 268419072 || b.Four() != 536838144 || b.Filter() != 67100672)
-                throw new InvalidOperationException("Traversal checksum failed");
-            b.Cleanup();
-            var s = new Structural();
-            s.SetupEmpty();
-            if (s.Create() != Structural.N) throw new InvalidOperationException();
-            if (s.Destroy() != 0) throw new InvalidOperationException();
-            s.Cleanup();
-            s.SetupFull();
-            s.Add();
-            if (!s.Edges()) throw new InvalidOperationException("Add failed");
-            s.Remove();
-            if (s.Edges()) throw new InvalidOperationException("Remove failed");
-            s.Cleanup();
-            var u = new Updates();
-            u.Setup();
-            u.Single(); u.Parallel();
-            if (u.First() != 2 || u.Last() != 2) throw new InvalidOperationException("Update failed");
-            u.Cleanup();
-            Console.WriteLine("CHECKSUM PASS: 4 traversals, 4 structural operations and both update paths");
+            CorrectnessOracle.Run();
             return 0;
         }
         IToolchain tool = Environment.GetEnvironmentVariable("FRENT_BDN_ISOLATED") == "1" ? CsProjCoreToolchain.From(new NetCoreAppSettings("net10.0", null, "net10.0")) : InProcessEmitToolchain.Instance;
