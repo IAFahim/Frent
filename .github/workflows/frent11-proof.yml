@@ -31,12 +31,22 @@ jobs:
           ref: 88e388ad3de7b2d7f5add30d97136d7db94b5732
           persist-credentials: false
           path: stock
-      - name: Install pinned .NET SDK
-        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+      - name: Extract the checksum-pinned .NET SDK
+        shell: bash
         env:
           DOTNET_INSTALL_DIR: ${{ runner.temp }}/frent11-dotnet
-        with:
-          dotnet-version: 10.0.403
+          SDK_URL: https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.403/dotnet-sdk-10.0.403-linux-x64.tar.gz
+          # https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json
+          SDK_SHA512: b7b3d8461cf98b07d2552ce9199702fa3ad010ac2671a5f8cd5136f7534e50f6855ba7bbb02b11494563f1d04156276a31cda1103b900e5eecd0d9473dc7b9c5
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          archive="$(mktemp "$RUNNER_TEMP/dotnet-sdk-10.0.403.XXXXXX")"
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' \
+            --retry 3 --connect-timeout 20 --max-time 300 --output "$archive" "$SDK_URL"
+          printf '%s  %s\n' "$SDK_SHA512" "$archive" | sha512sum --strict --check -
+          mkdir "$DOTNET_INSTALL_DIR"
+          tar --extract --gzip --file "$archive" --directory "$DOTNET_INSTALL_DIR" --no-same-owner
       - name: Run Release VSTest and both fail-first controls
         env:
           DOTNET_INSTALL_DIR: ${{ runner.temp }}/frent11-dotnet
