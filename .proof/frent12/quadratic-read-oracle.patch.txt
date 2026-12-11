@@ -1,0 +1,46 @@
+--- a/Frent.Baseline/CorrectnessOracle.cs
++++ b/Frent.Baseline/CorrectnessOracle.cs
+@@ -15,7 +15,7 @@
+         CheckStructural();
+         CheckUpdates(x => x.Single());
+         CheckUpdates(x => x.Parallel());
+-        Console.WriteLine("PASS: 10 benchmark methods; 16,384 entities per full batch; 6 interior fault controls");
++        Console.WriteLine("PASS: 10 benchmark methods; 16,384 entities per full batch; 6 interior fault controls; 4 quadratic read checks");
+     }
+ 
+     static int Payload(int i) => 97 * i - 103;
+@@ -29,6 +29,7 @@
+         {
+             var items = ReadWorld(reads).Query<A,B,C,D>();
+             long expectedOne = 0, expectedTwo = 0, expectedFour = 0, expectedFilter = 0;
++            var ids = new Entity[N];
+             var seen = new bool[N];
+             var filtered = new bool[N];
+             foreach (var (entity,a,b,c,d) in items.EnumerateWithEntities<A,B,C,D>())
+@@ -38,6 +39,7 @@
+                 Require(entity.Has<Skip>() == ((i & 1) != 0), "skip membership", i);
+                 Require(b.Value.Value == i && c.Value.Value == i && d.Value.Value == i, "read setup payload", i);
+                 seen[i] = true;
++                ids[i] = entity;
+                 b.Value = new B(7 * i - 13);
+                 c.Value = new C(11 * i + 47);
+                 d.Value = new D(13 * i - 19);
+@@ -60,6 +62,18 @@
+             Require(reads.Two() == expectedTwo, "two-component sum", -1);
+             Require(reads.Four() == expectedFour, "four-component sum", -1);
+             Require(reads.Filter() == expectedFilter, "filter sum", -1);
++            long delta = 0, filteredDelta = 0;
++            for (int i = 0; i < N; i++)
++            {
++                int weight = i * i;
++                ids[i].Get<A>() = new A(i + weight);
++                delta += weight;
++                if ((i & 1) == 0) filteredDelta += weight;
++            }
++            Require(reads.One() == expectedOne + delta, "one-component quadratic sum", -1);
++            Require(reads.Two() == expectedTwo + delta, "two-component quadratic sum", -1);
++            Require(reads.Four() == expectedFour + delta, "four-component quadratic sum", -1);
++            Require(reads.Filter() == expectedFilter + filteredDelta, "filtered quadratic sum", -1);
+         }
+         finally { reads.Cleanup(); }
+     }
