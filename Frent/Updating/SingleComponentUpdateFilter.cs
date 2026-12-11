@@ -280,6 +280,9 @@ internal class SingleComponentUpdateFilter : IComponentUpdateFilter
         {
             foreach ((Archetype archetype, Archetype _, int initalEntityCount) in archetypes)
             {
+                if (archetype.HasTag<Disable>())
+                    continue;
+
                 int componentIndex = archetype.GetComponentIndex(componentID);
                 if (componentIndex == 0)
                     continue;
