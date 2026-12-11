@@ -300,6 +300,9 @@ internal partial class UpdateFilter : IComponentUpdateFilter
 
     public void UpdateSubset(ReadOnlySpan<ArchetypeDeferredUpdateRecord> archetypes, ReadOnlySpan<int> ids)
     {
+        if (_lastRegisteredComponentID < Component.ComponentTable.Count)
+            RegisterNewComponents();
+
         Span<ArchetypeUpdateMethod> records = _methods.AsSpan();
         World world = _world;
         var archetypeSet = _matchedArchetypes;
