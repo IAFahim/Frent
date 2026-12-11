@@ -1,0 +1,76 @@
+using System;
+using Frent;
+using Frent.Components;
+using Frent.Core;
+using Frent.Updating;
+
+namespace DeferredFirstTick;
+internal sealed class Track : UpdateTypeAttribute;
+internal sealed class Other : UpdateTypeAttribute;
+internal struct Marker;
+internal sealed class Children(World world, int mode)
+{
+    public readonly World World = world;
+    public readonly int Mode = mode;
+    public Entity Enabled, Disabled;
+}
+internal struct Parent : ISparseComponent, IUpdate
+{
+    public Children? Children;
+
+    [Track, Other]
+    public void Update()
+    {
+        if (Children is not { } children) return;
+        Children = null;
+        if (children.Mode == 1)
+        {
+            children.Enabled = children.World.Create(new Child());
+            children.Disabled = children.World.CreateFromObjects([new Child()], [Tag<Disable>.ID]);
+        }
+        else
+        {
+            children.Disabled = children.World.CreateFromObjects([new Child()], [Tag<Disable>.ID]);
+            children.Enabled = children.Mode == 6 ? children.World.Create(new Child(), new Marker()) : children.World.Create(new Child());
+        }
+    }
+}
+internal struct Child : ISparseComponent, IUpdate
+{
+    public int Count;
+    [Track]
+    public void Update() => Count++;
+}
+internal static class Program
+{
+    static int Main(string[] args)
+    {
+        int mode = int.Parse(args[0]);
+        using var world = new World(updateDeferredCreationEntities: mode != 4);
+        if (mode == 5) world.Update();
+        if (mode == 7)
+        {
+            using var separate = new World();
+            separate.Create(new Child());
+            separate.Update();
+            world.Update();
+        }
+        if (mode != 6) world.CreateFromObjects([], [Tag<Disable>.ID]);
+        var children = new Children(world, mode);
+        world.Create(new Parent { Children = children });
+        void Tick()
+        {
+            if (mode == 2) world.Update<Track>();
+            else if (mode == 3) world.Update<Other>();
+            else world.Update();
+        }
+        Tick();
+        var first = (children.Enabled.Get<Child>().Count, children.Disabled.Get<Child>().Count);
+        Tick();
+        var second = (children.Enabled.Get<Child>().Count, children.Disabled.Get<Child>().Count);
+        int expected = mode is 3 or 4 ? 0 : 1;
+        bool ok = first == (expected, 0) && second == (expected + (mode == 3 ? 0 : 1), 0);
+        Console.WriteLine($"{mode} {first} {second} {(ok ? "PASS" : "FAIL")}");
+        return ok ? 0 : 1;
+    }
+}
