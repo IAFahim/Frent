@@ -59,7 +59,8 @@ public sealed class UniformUpdateRunner<TPredicate, TComp, TUniform>(Delegate? f
 
     void IRunner.RunSparseSubset(ComponentSparseSetBase sparseSet, World world, ReadOnlySpan<int> idsToUpdate, ref int _)
     {
-        ref TComp component = ref UnsafeExtensions.UnsafeCast<ComponentSparseSet<TComp>>(sparseSet).GetComponentDataReference();
+        var components = UnsafeExtensions.UnsafeCast<ComponentSparseSet<TComp>>(sparseSet);
+        ref TComp component = ref Unsafe.NullRef<TComp>();
         ReadOnlySpan<int> map = sparseSet.SparseSpan();
 
         TUniform uniform = default!;
@@ -87,6 +88,8 @@ public sealed class UniformUpdateRunner<TPredicate, TComp, TUniform>(Delegate? f
             if (!hasUniform)
             {
                 uniform = GetUniformOrValueTuple<TUniform>(world.UniformProvider);
+                component = ref components.GetComponentDataReference();
+                map = components.SparseSpan();
                 hasUniform = true;
             }
 
@@ -225,13 +228,13 @@ public sealed class UniformUpdateRunner<TPredicate, TComp, TUniform, TArg>(Deleg
 
     void IRunner.RunSparseSubset(ComponentSparseSetBase sparseSet, World world, ReadOnlySpan<int> idsToUpdate, ref int id)
     {
-        ref TComp component = ref UnsafeExtensions.UnsafeCast<ComponentSparseSet<TComp>>(sparseSet).GetComponentDataReference();
+        var components = UnsafeExtensions.UnsafeCast<ComponentSparseSet<TComp>>(sparseSet);
+        ref TComp component = ref Unsafe.NullRef<TComp>();
 
-        ref ComponentSparseSetBase first = ref MemoryMarshal.GetArrayDataReference(world.WorldSparseSetTable);
         ReadOnlySpan<int> map = sparseSet.SparseSpan();
 
-        // folded   
-        ref TArg sparseFirst = ref IRunner.InitSparse<TArg>(ref first, out Span<int> sparseArgArray);
+        ref TArg sparseFirst = ref Unsafe.NullRef<TArg>();
+        Span<int> sparseArgArray = default;
 
         Entity entity = world.DefaultWorldEntity;
         TUniform uniform = default!;
@@ -261,6 +264,11 @@ public sealed class UniformUpdateRunner<TPredicate, TComp, TUniform, TArg>(Deleg
             if (!hasUniform)
             {
                 uniform = GetUniformOrValueTuple<TUniform>(world.UniformProvider);
+                component = ref components.GetComponentDataReference();
+                map = components.SparseSpan();
+                ref ComponentSparseSetBase first = ref MemoryMarshal.GetArrayDataReference(world.WorldSparseSetTable);
+                sparseFirst = ref IRunner.InitSparse<TArg>(ref first, out sparseArgArray);
+                entityData = entity.GetCachedLookup(world, out _);
                 hasUniform = true;
             }
 
