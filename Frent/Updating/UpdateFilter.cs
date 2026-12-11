@@ -64,6 +64,10 @@ internal partial class UpdateFilter : IComponentUpdateFilter
         }
         else
         {
+            var sparseUpdates = _sparseMethods.AsSpan(0, _sparseMethodsCount);
+            foreach (ref var method in sparseUpdates)
+                method.InitialCount = method.SparseSet.Count;
+
             int recordIndex = 0;
 
             try
@@ -82,7 +86,7 @@ internal partial class UpdateFilter : IComponentUpdateFilter
 
             try
             {
-                SingleThreadedSparse(ref sparseRecordIndex, ref entityId);
+                SingleThreadedSparse(sparseUpdates, ref sparseRecordIndex, ref entityId);
             }
             catch (NullReferenceException)
             {
@@ -120,19 +124,18 @@ internal partial class UpdateFilter : IComponentUpdateFilter
         }
     }
 
-    private void SingleThreadedSparse(ref int i, ref int sparseEntityId)
+    private void SingleThreadedSparse(ReadOnlySpan<SparseUpdateMethod> sparseUpdates, ref int i, ref int sparseEntityId)
     {
         World world = _world;
-        Span<SparseUpdateMethod> sparseUpdates = _sparseMethods.AsSpan(0, _sparseMethodsCount);
 
         for(i = 0; i < sparseUpdates.Length; i++)
         {
             SparseUpdateMethod method = sparseUpdates[i];
 
-            if (method.SparseSet.Count == 0)
+            if (method.InitialCount == 0)
                 continue;
 
-            method.Runner.RunSparse(method.SparseSet, world, ref sparseEntityId);
+            method.Runner.RunSparse(method.SparseSet, world, method.InitialCount, ref sparseEntityId);
         }
     }
 
@@ -345,10 +348,11 @@ internal partial class UpdateFilter : IComponentUpdateFilter
         public readonly int MetadataIndex = metadataIndex;
     }
 
-    internal readonly struct SparseUpdateMethod(IRunner runner, ComponentSparseSetBase sparseSet)
+    internal struct SparseUpdateMethod(IRunner runner, ComponentSparseSetBase sparseSet)
     {
         public readonly IRunner Runner = runner;
         public readonly ComponentSparseSetBase SparseSet = sparseSet;
+        public int InitialCount;
     }
 
     internal readonly struct ArchetypeUpdateSpan(Archetype archetype, int start, int length)

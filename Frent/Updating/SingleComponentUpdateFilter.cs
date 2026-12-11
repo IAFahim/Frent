@@ -169,10 +169,11 @@ internal class SingleComponentUpdateFilter : IComponentUpdateFilter
                 var set = _sparseSet;
                 var world = _world;
 
+                int count = set.Count;
                 Span<IRunner> allRunners = _allRunners;
                 for(; runnerIndex < allRunners.Length; runnerIndex++)
                 {
-                    allRunners[runnerIndex].RunSparse(set, world, ref entityId);
+                    allRunners[runnerIndex].RunSparse(set, world, count, ref entityId);
                 }
             }
             catch(NullReferenceException)
