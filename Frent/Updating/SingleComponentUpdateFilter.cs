@@ -169,10 +169,11 @@ internal class SingleComponentUpdateFilter : IComponentUpdateFilter
                 var set = _sparseSet;
                 var world = _world;
 
+                int count = set.Count;
                 Span<IRunner> allRunners = _allRunners;
                 for(; runnerIndex < allRunners.Length; runnerIndex++)
                 {
-                    allRunners[runnerIndex].RunSparse(set, world, ref entityId);
+                    allRunners[runnerIndex].RunSparse(set, world, count, ref entityId);
                 }
             }
             catch(NullReferenceException)
@@ -254,13 +255,7 @@ internal class SingleComponentUpdateFilter : IComponentUpdateFilter
             }
         }
 
-        foreach (IRunner runner in _normalRunners)
-        {
-            MemoryHelpers.GetValueOrResize(ref _filteredRunnersPerArchetype, _filteredRunnersPerArchetypeNext++) = runner;
-            length++;
-        }
-
-        if (length != 0)
+        if (length != 0 || _normalRunners.Length != 0)
             MemoryHelpers.GetValueOrResize(ref _archetypes, _archetypesNext++)
                 = new ArchetypeRecord(archetype, componentIndex, length);
     }
@@ -280,6 +275,9 @@ internal class SingleComponentUpdateFilter : IComponentUpdateFilter
         {
             foreach ((Archetype archetype, Archetype _, int initalEntityCount) in archetypes)
             {
+                if (archetype.HasTag<Disable>())
+                    continue;
+
                 int componentIndex = archetype.GetComponentIndex(componentID);
                 if (componentIndex == 0)
                     continue;

@@ -1,8 +1,25 @@
 arity: 16
 from:
+        using var argumentLease = ComponentSparseSet<TArg>.Borrow(world);
+to:
+|        using var argumentLease$ = ComponentSparseSet<TArg$>.Borrow(world);
+|
+from:
         ref TArg sparseFirst = ref IRunner.InitSparse<TArg>(ref first, out Span<int> sparseArgArray);
 to:
 |        ref TArg$ sparseFirst$ = ref IRunner.InitSparse<TArg$>(ref first, out Span<int> sparseArgArray$);
+|
+from:
+        ref TArg sparseFirst = ref Unsafe.NullRef<TArg>();
+        Span<int> sparseArgArray = default;
+to:
+|        ref TArg$ sparseFirst$ = ref Unsafe.NullRef<TArg$>();
+        Span<int> sparseArgArray$ = default;
+|
+from:
+                sparseFirst = ref IRunner.InitSparse<TArg>(ref first, out sparseArgArray);
+to:
+|                sparseFirst$ = ref IRunner.InitSparse<TArg$>(ref first, out sparseArgArray$);
 |
 from:
         ref TArg arg = ref VariadicHelpers.ArchetypeRefOrNullRef<TArg>(b, start);

@@ -212,6 +212,7 @@ internal partial class WorldState : IDisposable
 
         foreach(var kvp in _tagValues)
         {
+            (kvp.Key.TagTypes.Length == kvp.Value.Count).Assert(this);
             kvp.Value.All(kvp.Key.Tagged).Assert(this);
         }
 
@@ -221,6 +222,7 @@ internal partial class WorldState : IDisposable
             .AsEntityEnumerable();
 
         Assert(allQueriedEntities.Count() == _componentValues.Count);
+        Assert(allQueriedEntities.ToHashSet().SetEquals(_componentValues.Keys));
 
         TestQuery2<C1, C2>();
         TestQuery2<C2, S1>();
@@ -275,6 +277,7 @@ internal partial class WorldState : IDisposable
                 !e.Has<T2>())
                 .Declare(out var x)
                 .Count());
+            Assert(enumerable.Select(t => t.Entity).ToHashSet().SetEquals(x));
         }
     }
 
