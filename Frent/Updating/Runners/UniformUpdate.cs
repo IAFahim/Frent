@@ -41,16 +41,16 @@ public sealed class UniformUpdateRunner<TPredicate, TComp, TUniform>(Delegate? f
         }
     }
 
-    void IRunner.RunSparse(ComponentSparseSetBase sparseSet, World world, ref int _)
+    void IRunner.RunSparse(ComponentSparseSetBase sparseSet, World world, int count, ref int _)
     {
         ref int entityId = ref sparseSet.GetEntityIDsDataReference();
         ref TComp component = ref UnsafeExtensions.UnsafeCast<ComponentSparseSet<TComp>>(sparseSet).GetComponentDataReference();
 
         TUniform uniform = GetUniformOrValueTuple<TUniform>(world.UniformProvider);
 
-        for (int i = sparseSet.Count; i > 0; i--, component = ref Unsafe.Add(ref component, 1), entityId = ref Unsafe.Add(ref entityId, 1))
+        for (int i = count; i > 0; i--, component = ref Unsafe.Add(ref component, 1), entityId = ref Unsafe.Add(ref entityId, 1))
         {
-            if (!NonePredicate.ApplyPredicate<TPredicate>(world, entityId))
+            if (world.EntityTable[entityId].Archetype.HasTag<Disable>() || !NonePredicate.ApplyPredicate<TPredicate>(world, entityId))
                 continue;
 
             component.Update(uniform);
@@ -59,10 +59,12 @@ public sealed class UniformUpdateRunner<TPredicate, TComp, TUniform>(Delegate? f
 
     void IRunner.RunSparseSubset(ComponentSparseSetBase sparseSet, World world, ReadOnlySpan<int> idsToUpdate, ref int _)
     {
-        ref TComp component = ref UnsafeExtensions.UnsafeCast<ComponentSparseSet<TComp>>(sparseSet).GetComponentDataReference();
+        var components = UnsafeExtensions.UnsafeCast<ComponentSparseSet<TComp>>(sparseSet);
+        ref TComp component = ref Unsafe.NullRef<TComp>();
         ReadOnlySpan<int> map = sparseSet.SparseSpan();
 
-        TUniform uniform = GetUniformOrValueTuple<TUniform>(world.UniformProvider);
+        TUniform uniform = default!;
+        bool hasUniform = false;
 
         foreach (var entityId in idsToUpdate)
         {
@@ -80,8 +82,16 @@ public sealed class UniformUpdateRunner<TPredicate, TComp, TUniform>(Delegate? f
             }
 
 
-            if (!NonePredicate.ApplyPredicate<TPredicate>(world, entityId))
+            if (world.EntityTable[entityId].Archetype.HasTag<Disable>() || !NonePredicate.ApplyPredicate<TPredicate>(world, entityId))
                 continue;
+
+            if (!hasUniform)
+            {
+                uniform = GetUniformOrValueTuple<TUniform>(world.UniformProvider);
+                component = ref components.GetComponentDataReference();
+                map = components.SparseSpan();
+                hasUniform = true;
+            }
 
             Unsafe.Add(ref component, denseIndex).Update(uniform);
         }
@@ -179,7 +189,7 @@ public sealed class UniformUpdateRunner<TPredicate, TComp, TUniform, TArg>(Deleg
         }
     }
 
-    void IRunner.RunSparse(ComponentSparseSetBase sparseSet, World world, ref int id)
+    void IRunner.RunSparse(ComponentSparseSetBase sparseSet, World world, int count, ref int id)
     {
         ref int entityId = ref sparseSet.GetEntityIDsDataReference();
         ref TComp component = ref UnsafeExtensions.UnsafeCast<ComponentSparseSet<TComp>>(sparseSet).GetComponentDataReference();
@@ -192,8 +202,11 @@ public sealed class UniformUpdateRunner<TPredicate, TComp, TUniform, TArg>(Deleg
         Entity entity = world.DefaultWorldEntity;
         TUniform uniform = GetUniformOrValueTuple<TUniform>(world.UniformProvider);
 
-        for (int i = sparseSet.Count; i > 0; i--)
+        for (int i = count; i > 0; i--, component = ref Unsafe.Add(ref component, 1), entityId = ref Unsafe.Add(ref entityId, 1))
         {
+            if (world.EntityTable[entityId].Archetype.HasTag<Disable>())
+                continue;
+
             entity.EntityID = entityId;
             id = entityId;
             // entity version set in GetCachedLookup
@@ -210,24 +223,22 @@ public sealed class UniformUpdateRunner<TPredicate, TComp, TUniform, TArg>(Deleg
             {
                 component.Update(uniform, ref arg);
             }
-
-            component = ref Unsafe.Add(ref component, 1);
-            entityId = ref Unsafe.Add(ref entityId, 1);
         }
     }
 
     void IRunner.RunSparseSubset(ComponentSparseSetBase sparseSet, World world, ReadOnlySpan<int> idsToUpdate, ref int id)
     {
-        ref TComp component = ref UnsafeExtensions.UnsafeCast<ComponentSparseSet<TComp>>(sparseSet).GetComponentDataReference();
+        var components = UnsafeExtensions.UnsafeCast<ComponentSparseSet<TComp>>(sparseSet);
+        ref TComp component = ref Unsafe.NullRef<TComp>();
 
-        ref ComponentSparseSetBase first = ref MemoryMarshal.GetArrayDataReference(world.WorldSparseSetTable);
         ReadOnlySpan<int> map = sparseSet.SparseSpan();
 
-        // folded   
-        ref TArg sparseFirst = ref IRunner.InitSparse<TArg>(ref first, out Span<int> sparseArgArray);
+        ref TArg sparseFirst = ref Unsafe.NullRef<TArg>();
+        Span<int> sparseArgArray = default;
 
         Entity entity = world.DefaultWorldEntity;
-        TUniform uniform = GetUniformOrValueTuple<TUniform>(world.UniformProvider);
+        TUniform uniform = default!;
+        bool hasUniform = false;
 
         foreach (var entityId in idsToUpdate)
         {
@@ -236,7 +247,7 @@ public sealed class UniformUpdateRunner<TPredicate, TComp, TUniform, TArg>(Deleg
 
             int denseIndex = map[entityId];
 
-            if (denseIndex < 0)
+            if (denseIndex < 0 || world.EntityTable[entityId].Archetype.HasTag<Disable>())
                 continue;
 
             entity.EntityID = entityId;
@@ -249,6 +260,17 @@ public sealed class UniformUpdateRunner<TPredicate, TComp, TUniform, TArg>(Deleg
 
             if (typeof(TPredicate) != typeof(NonePredicate) && default(TPredicate)!.SkipEntity(ref MemoryMarshal.GetArrayDataReference(archetype.ComponentTagTable), in archetype.GetBitset((int)entityData.Index)))
                 continue;
+
+            if (!hasUniform)
+            {
+                uniform = GetUniformOrValueTuple<TUniform>(world.UniformProvider);
+                component = ref components.GetComponentDataReference();
+                map = components.SparseSpan();
+                ref ComponentSparseSetBase first = ref MemoryMarshal.GetArrayDataReference(world.WorldSparseSetTable);
+                sparseFirst = ref IRunner.InitSparse<TArg>(ref first, out sparseArgArray);
+                entityData = entity.GetCachedLookup(world, out _);
+                hasUniform = true;
+            }
 
             ref TArg arg = ref VariadicHelpers.GetRefSparseOrArchetypical(ref sparseFirst, sparseArgArray, in entity, in entityData);
 
