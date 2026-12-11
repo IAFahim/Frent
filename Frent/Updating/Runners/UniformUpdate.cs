@@ -50,7 +50,7 @@ public sealed class UniformUpdateRunner<TPredicate, TComp, TUniform>(Delegate? f
 
         for (int i = sparseSet.Count; i > 0; i--, component = ref Unsafe.Add(ref component, 1), entityId = ref Unsafe.Add(ref entityId, 1))
         {
-            if (!NonePredicate.ApplyPredicate<TPredicate>(world, entityId))
+            if (world.EntityTable[entityId].Archetype.HasTag<Disable>() || !NonePredicate.ApplyPredicate<TPredicate>(world, entityId))
                 continue;
 
             component.Update(uniform);
@@ -80,7 +80,7 @@ public sealed class UniformUpdateRunner<TPredicate, TComp, TUniform>(Delegate? f
             }
 
 
-            if (!NonePredicate.ApplyPredicate<TPredicate>(world, entityId))
+            if (world.EntityTable[entityId].Archetype.HasTag<Disable>() || !NonePredicate.ApplyPredicate<TPredicate>(world, entityId))
                 continue;
 
             Unsafe.Add(ref component, denseIndex).Update(uniform);
@@ -192,8 +192,11 @@ public sealed class UniformUpdateRunner<TPredicate, TComp, TUniform, TArg>(Deleg
         Entity entity = world.DefaultWorldEntity;
         TUniform uniform = GetUniformOrValueTuple<TUniform>(world.UniformProvider);
 
-        for (int i = sparseSet.Count; i > 0; i--)
+        for (int i = sparseSet.Count; i > 0; i--, component = ref Unsafe.Add(ref component, 1), entityId = ref Unsafe.Add(ref entityId, 1))
         {
+            if (world.EntityTable[entityId].Archetype.HasTag<Disable>())
+                continue;
+
             entity.EntityID = entityId;
             id = entityId;
             // entity version set in GetCachedLookup
@@ -210,9 +213,6 @@ public sealed class UniformUpdateRunner<TPredicate, TComp, TUniform, TArg>(Deleg
             {
                 component.Update(uniform, ref arg);
             }
-
-            component = ref Unsafe.Add(ref component, 1);
-            entityId = ref Unsafe.Add(ref entityId, 1);
         }
     }
 
@@ -236,7 +236,7 @@ public sealed class UniformUpdateRunner<TPredicate, TComp, TUniform, TArg>(Deleg
 
             int denseIndex = map[entityId];
 
-            if (denseIndex < 0)
+            if (denseIndex < 0 || world.EntityTable[entityId].Archetype.HasTag<Disable>())
                 continue;
 
             entity.EntityID = entityId;

@@ -246,10 +246,12 @@ internal partial class UpdateFilter : IComponentUpdateFilter
             _ => throw new InvalidOperationException()
         });
     }
-    internal void ArchetypeAdded(Archetype archetype)
+    internal void ArchetypeAdded(Archetype archetype, bool enabled = true)
     {
         if (_lastRegisteredComponentID < Component.ComponentTable.Count)
             RegisterNewComponents();
+        if (!enabled)
+            return;
 
         ImmutableArray<ComponentID> components = archetype.ID.Types;
         int start = _methodsCount;
