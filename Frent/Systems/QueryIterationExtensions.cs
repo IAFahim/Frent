@@ -51,7 +51,7 @@ public static partial class QueryIterationExtensions
     public static void Inline<TAction, T>(this Query query, TAction action)
         where TAction : IAction<T> => DoInline<TAction, T>(query.Impl, action);
 
-    /// <summary>Executes a struct action for each matching entity in the typed query.</summary>
+    /// <summary>Executes the supplied action for each matching entity in the typed query.</summary>
     public static void Inline<TAction, T>(this Query<T> query, TAction action)
         where TAction : IAction<T> => DoInline<TAction, T>(query.Impl, action);
 
