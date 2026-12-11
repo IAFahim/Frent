@@ -62,7 +62,8 @@ public sealed class UniformUpdateRunner<TPredicate, TComp, TUniform>(Delegate? f
         ref TComp component = ref UnsafeExtensions.UnsafeCast<ComponentSparseSet<TComp>>(sparseSet).GetComponentDataReference();
         ReadOnlySpan<int> map = sparseSet.SparseSpan();
 
-        TUniform uniform = GetUniformOrValueTuple<TUniform>(world.UniformProvider);
+        TUniform uniform = default!;
+        bool hasUniform = false;
 
         foreach (var entityId in idsToUpdate)
         {
@@ -82,6 +83,12 @@ public sealed class UniformUpdateRunner<TPredicate, TComp, TUniform>(Delegate? f
 
             if (world.EntityTable[entityId].Archetype.HasTag<Disable>() || !NonePredicate.ApplyPredicate<TPredicate>(world, entityId))
                 continue;
+
+            if (!hasUniform)
+            {
+                uniform = GetUniformOrValueTuple<TUniform>(world.UniformProvider);
+                hasUniform = true;
+            }
 
             Unsafe.Add(ref component, denseIndex).Update(uniform);
         }
@@ -227,7 +234,8 @@ public sealed class UniformUpdateRunner<TPredicate, TComp, TUniform, TArg>(Deleg
         ref TArg sparseFirst = ref IRunner.InitSparse<TArg>(ref first, out Span<int> sparseArgArray);
 
         Entity entity = world.DefaultWorldEntity;
-        TUniform uniform = GetUniformOrValueTuple<TUniform>(world.UniformProvider);
+        TUniform uniform = default!;
+        bool hasUniform = false;
 
         foreach (var entityId in idsToUpdate)
         {
@@ -251,6 +259,12 @@ public sealed class UniformUpdateRunner<TPredicate, TComp, TUniform, TArg>(Deleg
                 continue;
 
             ref TArg arg = ref VariadicHelpers.GetRefSparseOrArchetypical(ref sparseFirst, sparseArgArray, in entity, in entityData);
+
+            if (!hasUniform)
+            {
+                uniform = GetUniformOrValueTuple<TUniform>(world.UniformProvider);
+                hasUniform = true;
+            }
 
             Unsafe.Add(ref component, denseIndex).Update(uniform, ref arg);
         }
