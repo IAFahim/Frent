@@ -101,6 +101,26 @@ internal sealed class DeferredSparseUniformTests
         }
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public void ProviderCanGrowDenseArgumentsBeforeTheFirstDeferredWrite(bool entityAware)
+    {
+        var provider = new DeferredUniformProvider(true);
+        using var world = new World(provider, updateDeferredCreationEntities: true);
+        var archetype = EntityType.EntityTypeOf([Component<DeferredUniformArgA>.ID, Component<DeferredUniformArgB>.ID], []);
+        provider.OnRequest = () => world.EnsureCapacity(archetype, 512);
+        Entity child = default;
+        CreateOnce(world, () =>
+        {
+            object updater = entityAware ? new DeferredResizeEntity() : new DeferredResizePlain();
+            child = world.CreateFromObjects([new DeferredUniformArgA(2), new DeferredUniformArgB(3), updater]);
+        });
+
+        world.Update();
+        Assert.That(provider.Requests, Is.EqualTo(1));
+        Assert.That((child.Get<DeferredUniformArgA>().Value, child.Get<DeferredUniformArgB>().Value), Is.EqualTo((9, 10)));
+    }
+
     private static void CreateOnce(World world, Action callback)
     {
         bool first = true;
@@ -162,13 +182,33 @@ internal struct DeferredEntityUniformVariadic : ISparseComponent, IEntityUniform
     }
 }
 
+internal struct DeferredResizePlain : ISparseComponent, IUniformUpdate<int, DeferredUniformArgA, DeferredUniformArgB>
+{
+    public void Update(int uniform, ref DeferredUniformArgA a, ref DeferredUniformArgB b)
+    {
+        a = new(a.Value + uniform);
+        b = new(b.Value + uniform);
+    }
+}
+
+internal struct DeferredResizeEntity : ISparseComponent, IEntityUniformUpdate<int, DeferredUniformArgA, DeferredUniformArgB>
+{
+    public void Update(Entity self, int uniform, ref DeferredUniformArgA a, ref DeferredUniformArgB b)
+    {
+        a = new(a.Value + uniform);
+        b = new(b.Value + uniform);
+    }
+}
+
 internal sealed class DeferredUniformProvider(bool hasUniform) : IUniformProvider
 {
     public int Requests { get; private set; }
+    public Action? OnRequest { get; set; }
 
     public T GetUniform<T>()
     {
         Requests++;
+        OnRequest?.Invoke();
         return hasUniform && typeof(T) == typeof(int)
             ? (T)(object)7
             : throw new InvalidOperationException("Missing deferred uniform.");
