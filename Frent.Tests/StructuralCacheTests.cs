@@ -3,6 +3,16 @@ namespace Frent.Tests;
 public class StructuralCacheTests
 {
     [Test]
+    public void TransitionCachesContainNoManagedReferences()
+    {
+        static bool HasReferences<T>(in T _) => System.Runtime.CompilerServices.RuntimeHelpers.IsReferenceOrContainsReferences<T>();
+
+        using var world = new World();
+        Assert.That(HasReferences(in world.AddComponentLookup) || HasReferences(in world.RemoveComponentLookup) ||
+            HasReferences(in world.AddTagLookup) || HasReferences(in world.RemoveTagLookup), Is.False);
+    }
+
+    [Test]
     public void DynamicTransitionsKeepValuesAndEventsAcrossCacheRollover()
     {
         static object Registered<T>(T value) where T : struct
