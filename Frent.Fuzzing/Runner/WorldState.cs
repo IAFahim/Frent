@@ -276,6 +276,7 @@ internal partial class WorldState : IDisposable
                 !e.Has<T2>())
                 .Declare(out var x)
                 .Count());
+            Assert(enumerable.Select(t => t.Entity).ToHashSet().SetEquals(x));
         }
     }
 
