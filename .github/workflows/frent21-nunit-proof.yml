@@ -1,0 +1,84 @@
+name: Frent 21 NUnit A-B proof
+on:
+  push:
+    branches: [dot/frent21-first-creation-proof]
+    paths: [.github/workflows/frent21-nunit-proof.yml]
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.repository == 'IAFahim/Frent' && github.ref == 'refs/heads/dot/frent21-first-creation-proof'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+      DOTNET_MULTILEVEL_LOOKUP: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 3852660cb4e4fb3216910442e590570b4ce1bf0a
+          persist-credentials: false
+          path: before
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 38bde07a355cbae5591ae806175893a379c52e66
+          persist-credentials: false
+          path: after
+      - name: Run the same 460 Release tests in both arms
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$RUNNER_TEMP/frent21-sdk"
+          receipts="$RUNNER_TEMP/frent21-receipts"
+          mkdir -p "$sdk" "$receipts"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 --max-time 300 -o "$RUNNER_TEMP/sdk.tgz" https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.403/dotnet-sdk-10.0.403-linux-x64.tar.gz
+          printf '%s  %s\n' b7b3d8461cf98b07d2552ce9199702fa3ad010ac2671a5f8cd5136f7534e50f6855ba7bbb02b11494563f1d04156276a31cda1103b900e5eecd0d9473dc7b9c5 "$RUNNER_TEMP/sdk.tgz" | sha512sum --strict --check -
+          tar -xzf "$RUNNER_TEMP/sdk.tgz" -C "$sdk" --no-same-owner
+          export DOTNET_ROOT="$sdk" DOTNET_ROOT_X64="$sdk"
+          "$sdk/dotnet" --info > "$receipts/dotnet.txt"
+          test "$(git -C before rev-parse HEAD)" = 3852660cb4e4fb3216910442e590570b4ce1bf0a
+          test "$(git -C after rev-parse HEAD)" = 38bde07a355cbae5591ae806175893a379c52e66
+          test "$(git -C after rev-parse 'HEAD^{tree}')" = cabcf799cba89ef8ca0f655255a63a5ba9bde6a0
+          fixture=Frent.Tests/SparseComponents/DeferredSparseFirstTickTests.cs
+          test "$(git -C after hash-object "$fixture")" = ba3a6f73ebbfa9b8420f63416aec85f5d627d1d7
+          test ! -e "before/$fixture"
+          cp "after/$fixture" "before/$fixture"
+          for arm in before after; do
+            (cd "$arm" && git rev-parse HEAD 'HEAD^{tree}' && git status --porcelain) > "$receipts/$arm-refs.txt"
+            rc=0
+            (cd "$arm" && "$sdk/dotnet" test Frent.Tests/Frent.Tests.csproj -c Release --logger "trx;LogFileName=$arm.trx" --results-directory "$receipts") > "$receipts/$arm.log" 2>&1 || rc=$?
+            echo "$rc" > "$receipts/$arm-exit.txt"
+            test "$rc" -eq 1 || { cat "$receipts/$arm.log"; exit 1; }
+          done
+          cd "$receipts"
+          python3 - <<'PY' | tee comparison.txt
+          from collections import Counter
+          from xml.etree import ElementTree as E
+          fixture = "NewSparseUpdaterRunsOnCreationTickInExistingArchetypes"
+          inherited = {"ComponentHandle_Disposes", "EnsureCapacityGeneric_Allocates"}
+          def read(arm):
+              rows = E.parse(arm + ".trx").findall(".//{*}UnitTestResult")
+              assert len(rows) == 460, (arm, len(rows))
+              failed = [r for r in rows if r.get("outcome") == "Failed"]
+              assert {r.get("testName") for r in failed} == (inherited | ({fixture} if arm == "before" else set())), [(r.get("testName"), r.get("outcome")) for r in failed]
+              for r in failed:
+                  msg = r.findtext("./{*}Output/{*}ErrorInfo/{*}Message", "")
+                  if r.get("testName") == fixture:
+                      assert "(1, 0)" in msg and "(0, 0)" in msg, msg
+                  else:
+                      assert "24" in msg, msg
+              assert all(r.get("outcome") in {"Passed","Failed"} for r in rows)
+              print(arm, f"{len(rows)-len(failed)}/{len(rows)}", "failed:", sorted(r.get("testName") for r in failed))
+              return Counter((r.get("testName"),r.get("outcome")) for r in rows)
+          before, after = read("before"), read("after")
+          assert before - after == Counter({(fixture, "Failed"):1})
+          assert after - before == Counter({(fixture, "Passed"):1})
+          PY
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: frent21-nunit-receipts
+          path: ${{ runner.temp }}/frent21-receipts
+          if-no-files-found: error
+          retention-days: 7
