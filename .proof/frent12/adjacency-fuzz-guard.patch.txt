@@ -1,0 +1,29 @@
+--- a/Frent.Fuzzing/Runner/WorldState.cs
++++ b/Frent.Fuzzing/Runner/WorldState.cs
+@@ -224,6 +224,9 @@
+         Assert(allQueriedEntities.Count() == _componentValues.Count);
+         Assert(allQueriedEntities.ToHashSet().SetEquals(_componentValues.Keys));
+ 
++        CheckLinks(incoming: false);
++        CheckLinks(incoming: true);
++
+         TestQuery2<C1, C2>();
+         TestQuery2<C2, S1>();
+         TestQuery2<S3, S2>();
+@@ -281,6 +284,16 @@
+         }
+     }
+ 
++    private void CheckLinks(bool incoming)
++    {
++        HashSet<(Entity Source, Entity Target, LinkID Kind)> actual = [];
++        foreach (var node in _componentValues.Keys)
++        foreach (var kind in _linkKinds)
++        foreach (var peer in incoming ? node.EnumerateIncomingWithEntities(kind) : node.EnumerateOutgoingWithEntities(kind))
++            Assert(actual.Add(incoming ? (peer, node, kind) : (node, peer, kind)));
++        Assert(actual.SetEquals(_links), incoming ? "Incoming link rows differ." : "Outgoing link rows differ.");
++    }
++
+     [DebuggerHidden]
+     public void Assert(bool pass, [CallerArgumentExpression(nameof(pass))] string? message = null)
+     {
