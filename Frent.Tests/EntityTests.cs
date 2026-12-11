@@ -598,7 +598,7 @@ internal class EntityTests
     }
 
     [Test]
-    public void GenericTagDetach_MoreSourceArchetypesThanCache()
+    public void GenericTagUntag_MoreSourceArchetypesThanCache()
     {
         using World world = new();
         Entity[] entities = CreateMarkerSpread(world, 64);
@@ -615,7 +615,7 @@ internal class EntityTests
             }
 
             for (int i = 0; i < entities.Length; i++)
-                entities[i].Detach<CacheTag>();
+                entities[i].Untag<CacheTag>();
 
             for (int i = 0; i < entities.Length; i++)
             {
@@ -660,12 +660,17 @@ internal class EntityTests
                 entities[i].Add(
                     new AddedComponent { V = i + round },
                     new AddedComponent2(),
-                    new AddedComponent3(),
-                    new AddedComponent4(),
-                    new AddedComponent5());
+                    new AddedComponent3 { V = i + 3 * round },
+                    new AddedComponent4 { V = i + 4 * round },
+                    new AddedComponent5 { V = i + 5 * round });
 
             for (int i = 0; i < entities.Length; i++)
+            {
                 That(entities[i].Get<AddedComponent>().V, Is.EqualTo(i + round));
+                That(entities[i].Get<AddedComponent3>().V, Is.EqualTo(i + 3 * round));
+                That(entities[i].Get<AddedComponent4>().V, Is.EqualTo(i + 4 * round));
+                That(entities[i].Get<AddedComponent5>().V, Is.EqualTo(i + 5 * round));
+            }
 
             for (int i = 0; i < entities.Length; i++)
                 entities[i].Remove<AddedComponent, AddedComponent2, AddedComponent3, AddedComponent4, AddedComponent5>();
@@ -676,7 +681,7 @@ internal class EntityTests
     }
 
     [Test]
-    public void GenericTagDetach_MoreSourceArchetypesThanCache_MultipleTags()
+    public void GenericTagUntag_MoreSourceArchetypesThanCache_MultipleTags()
     {
         using World world = new();
         Entity[] entities = CreateMarkerSpread(world, 64);
@@ -693,7 +698,7 @@ internal class EntityTests
             }
 
             for (int i = 0; i < entities.Length; i++)
-                entities[i].Detach<CacheTag, CacheTag2>();
+                entities[i].Untag<CacheTag, CacheTag2>();
 
             for (int i = 0; i < entities.Length; i++)
             {
