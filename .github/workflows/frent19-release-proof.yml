@@ -1,0 +1,108 @@
+name: Frent 19 Release allocation control
+on:
+  push:
+    branches: [dot/frent19-release-proof]
+    paths:
+      - .github/workflows/frent19-release-proof.yml
+permissions:
+  contents: read
+concurrency:
+  group: frent19-release-proof
+  cancel-in-progress: false
+jobs:
+  release-vstest:
+    if: github.repository == 'IAFahim/Frent' && github.ref == 'refs/heads/dot/frent19-release-proof'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      DOTNET_NOLOGO: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - name: Check out exact Frent base
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: 88e388ad3de7b2d7f5add30d97136d7db94b5732
+          persist-credentials: false
+          path: base
+      - name: Extract the checksum-pinned .NET SDK
+        shell: bash
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/frent19-dotnet
+          SDK_URL: https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.403/dotnet-sdk-10.0.403-linux-x64.tar.gz
+          # https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json
+          SDK_SHA512: b7b3d8461cf98b07d2552ce9199702fa3ad010ac2671a5f8cd5136f7534e50f6855ba7bbb02b11494563f1d04156276a31cda1103b900e5eecd0d9473dc7b9c5
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          archive="$(mktemp "$RUNNER_TEMP/dotnet-sdk-10.0.403.XXXXXX")"
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' \
+            --retry 3 --connect-timeout 20 --max-time 300 --output "$archive" "$SDK_URL"
+          printf '%s  %s\n' "$SDK_SHA512" "$archive" | sha512sum --strict --check -
+          mkdir "$DOTNET_INSTALL_DIR"
+          tar --extract --gzip --file "$archive" --directory "$DOTNET_INSTALL_DIR" --no-same-owner
+      - name: Check out exact PR source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 3852660cb4e4fb3216910442e590570b4ce1bf0a
+          persist-credentials: false
+          path: candidate
+      - name: Test exact base and head, then only the meter correction
+        shell: bash
+        env:
+          DOTNET_ROOT: ${{ runner.temp }}/frent19-dotnet
+        run: |
+          set -euo pipefail
+          d="$DOTNET_ROOT/dotnet"
+          test "$("$d" --version)" = 10.0.403
+          receipts="$RUNNER_TEMP/frent19-evidence"
+          mkdir "$receipts"
+          p=Frent.Tests/Frent.Tests.csproj
+          test "$(git -C base rev-parse HEAD)" = 88e388ad3de7b2d7f5add30d97136d7db94b5732
+          test "$(git -C candidate rev-parse HEAD)" = 3852660cb4e4fb3216910442e590570b4ce1bf0a
+          run() {
+            local directory=$1 name=$2 status=0
+            (cd "$directory" && "$d" test "$p" -c Release --logger "trx;LogFileName=$name.trx" --results-directory "$receipts") >"$receipts/$name.log" 2>&1 || status=$?
+            cat "$receipts/$name.log"
+            printf '%s\n' "$status" > "$receipts/$name.exit"
+          }
+          run base base
+          run candidate stock
+          lib=candidate/Frent.Tests/bin/Release/net10.0/Frent.dll
+          before="$(sha256sum "$lib" | cut -d ' ' -f 1)"
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("candidate/Frent.Tests/Helpers/Memory.cs")
+          data = p.read_bytes()
+          old = b"Assert.That(MeasureAllocated(), Is.EqualTo(0));"
+          assert data.count(old) == 1
+          p.write_bytes(data.replace(old, b"Assert.That(MeasureAllocated(), Is.Zero);"))
+          PY
+          test "$(git -C candidate diff --name-only HEAD)" = Frent.Tests/Helpers/Memory.cs
+          run candidate corrected
+          test "$before" = "$(sha256sum "$lib" | cut -d ' ' -f 1)"
+          python3 - "$receipts" <<'PY'
+          import collections
+          from pathlib import Path
+          import sys
+          import xml.etree.ElementTree as ET
+          folder = Path(sys.argv[1])
+          expected = {"ComponentHandle_Disposes", "EnsureCapacityGeneric_Allocates"}
+          regression = "FirstSeenOnDisabledArchetypeDoesNotSkipEnabledSparseChild"
+          for arm, total, expected_exit, names in (("base", 458, "1", expected), ("stock", 459, "1", expected), ("corrected", 459, "0", set())):
+              rows = [(r.attrib["testName"].split("(", 1)[0].rsplit(".", 1)[-1], r.attrib["outcome"])
+                      for r in ET.parse(folder / (arm + ".trx")).iter() if r.tag.split("}")[-1] == "UnitTestResult"]
+              assert len(rows) == total, (arm, len(rows))
+              assert (folder / (arm + ".exit")).read_text().strip() == expected_exit, arm
+              assert collections.Counter(name for name, value in rows if value != "Passed") == collections.Counter(names), arm
+              if arm != "base":
+                  assert rows.count((regression, "Passed")) == 1, arm
+              print(arm, total - len(names), "/", total)
+          PY
+      - name: Upload exact-head receipts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: frent19-release-vstest-${{ github.sha }}
+          path: ${{ runner.temp }}/frent19-evidence/
+          if-no-files-found: error
+          retention-days: 7
