@@ -41,14 +41,14 @@ public sealed class UniformUpdateRunner<TPredicate, TComp, TUniform>(Delegate? f
         }
     }
 
-    void IRunner.RunSparse(ComponentSparseSetBase sparseSet, World world, ref int _)
+    void IRunner.RunSparse(ComponentSparseSetBase sparseSet, World world, int count, ref int _)
     {
         ref int entityId = ref sparseSet.GetEntityIDsDataReference();
         ref TComp component = ref UnsafeExtensions.UnsafeCast<ComponentSparseSet<TComp>>(sparseSet).GetComponentDataReference();
 
         TUniform uniform = GetUniformOrValueTuple<TUniform>(world.UniformProvider);
 
-        for (int i = sparseSet.Count; i > 0; i--, component = ref Unsafe.Add(ref component, 1), entityId = ref Unsafe.Add(ref entityId, 1))
+        for (int i = count; i > 0; i--, component = ref Unsafe.Add(ref component, 1), entityId = ref Unsafe.Add(ref entityId, 1))
         {
             if (world.EntityTable[entityId].Archetype.HasTag<Disable>() || !NonePredicate.ApplyPredicate<TPredicate>(world, entityId))
                 continue;
@@ -189,7 +189,7 @@ public sealed class UniformUpdateRunner<TPredicate, TComp, TUniform, TArg>(Deleg
         }
     }
 
-    void IRunner.RunSparse(ComponentSparseSetBase sparseSet, World world, ref int id)
+    void IRunner.RunSparse(ComponentSparseSetBase sparseSet, World world, int count, ref int id)
     {
         ref int entityId = ref sparseSet.GetEntityIDsDataReference();
         ref TComp component = ref UnsafeExtensions.UnsafeCast<ComponentSparseSet<TComp>>(sparseSet).GetComponentDataReference();
@@ -202,7 +202,7 @@ public sealed class UniformUpdateRunner<TPredicate, TComp, TUniform, TArg>(Deleg
         Entity entity = world.DefaultWorldEntity;
         TUniform uniform = GetUniformOrValueTuple<TUniform>(world.UniformProvider);
 
-        for (int i = sparseSet.Count; i > 0; i--, component = ref Unsafe.Add(ref component, 1), entityId = ref Unsafe.Add(ref entityId, 1))
+        for (int i = count; i > 0; i--, component = ref Unsafe.Add(ref component, 1), entityId = ref Unsafe.Add(ref entityId, 1))
         {
             if (world.EntityTable[entityId].Archetype.HasTag<Disable>())
                 continue;
