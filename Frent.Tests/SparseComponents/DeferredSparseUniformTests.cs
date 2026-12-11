@@ -108,9 +108,14 @@ internal sealed class DeferredSparseUniformTests
         {
             if (!first) return;
             first = false;
-            callback();
+            world.Create(new DeferredUniformRelay(callback));
         }, 0));
     }
+}
+
+internal struct DeferredUniformRelay(Action callback) : IUpdate
+{
+    public void Update() => callback();
 }
 
 internal readonly struct DeferredUniformMarker;
