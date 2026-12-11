@@ -1,0 +1,97 @@
+name: Frent 20 exact Release allocation proof
+on:
+  push:
+    branches: [dot/frent20-release-proof]
+    paths:
+      - .github/workflows/frent20-release-proof.yml
+permissions:
+  contents: read
+concurrency:
+  group: frent20-release-proof
+  cancel-in-progress: false
+jobs:
+  release-vstest:
+    if: github.repository == 'IAFahim/Frent' && github.ref == 'refs/heads/dot/frent20-release-proof'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      DOTNET_NOLOGO: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - name: Check out exact Frent base
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: 88e388ad3de7b2d7f5add30d97136d7db94b5732
+          persist-credentials: false
+          path: base
+      - name: Extract the checksum-pinned .NET SDK
+        shell: bash
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/frent20-dotnet
+          SDK_URL: https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.403/dotnet-sdk-10.0.403-linux-x64.tar.gz
+          # https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json
+          SDK_SHA512: b7b3d8461cf98b07d2552ce9199702fa3ad010ac2671a5f8cd5136f7534e50f6855ba7bbb02b11494563f1d04156276a31cda1103b900e5eecd0d9473dc7b9c5
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          archive="$(mktemp "$RUNNER_TEMP/dotnet-sdk-10.0.403.XXXXXX")"
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' \
+            --retry 3 --connect-timeout 20 --max-time 300 --output "$archive" "$SDK_URL"
+          printf '%s  %s\n' "$SDK_SHA512" "$archive" | sha512sum --strict --check -
+          mkdir "$DOTNET_INSTALL_DIR"
+          tar --extract --gzip --file "$archive" --directory "$DOTNET_INSTALL_DIR" --no-same-owner
+      - name: Check out exact PR source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: d01984c5f7f33ecbf8d1a65bc0cad7a92b4870a7
+          persist-credentials: false
+          path: candidate
+      - name: Test unchanged base and exact test-helper PR head
+        shell: bash
+        env:
+          DOTNET_ROOT: ${{ runner.temp }}/frent20-dotnet
+        run: |
+          set -euo pipefail
+          d="$DOTNET_ROOT/dotnet"
+          test "$("$d" --version)" = 10.0.403
+          receipts="$RUNNER_TEMP/frent20-evidence"
+          mkdir "$receipts"
+          p=Frent.Tests/Frent.Tests.csproj
+          test "$(git -C base rev-parse HEAD)" = 88e388ad3de7b2d7f5add30d97136d7db94b5732
+          test "$(git -C candidate rev-parse HEAD)" = d01984c5f7f33ecbf8d1a65bc0cad7a92b4870a7
+          run() {
+            local directory=$1 name=$2 status=0
+            (cd "$directory" && "$d" test "$p" -c Release --logger "trx;LogFileName=$name.trx" --results-directory "$receipts") >"$receipts/$name.log" 2>&1 || status=$?
+            cat "$receipts/$name.log"
+            printf '%s\n' "$status" > "$receipts/$name.exit"
+          }
+          run base base
+          run candidate candidate
+          test "$(git -C candidate diff --name-only HEAD)" = ""
+          python3 - "$receipts" <<'PY'
+          import collections
+          from pathlib import Path
+          import sys
+          import xml.etree.ElementTree as ET
+          folder = Path(sys.argv[1])
+          expected = {"ComponentHandle_Disposes", "EnsureCapacityGeneric_Allocates"}
+          tests = {}
+          for arm, exit_code, failures in (("base", "1", expected), ("candidate", "0", set())):
+              rows = [(r.attrib["testName"], r.attrib["outcome"])
+                      for r in ET.parse(folder / (arm + ".trx")).iter() if r.tag.split("}")[-1] == "UnitTestResult"]
+              assert len(rows) == 458, (arm, len(rows))
+              assert (folder / (arm + ".exit")).read_text().strip() == exit_code, arm
+              assert collections.Counter(name.split("(", 1)[0].rsplit(".", 1)[-1]
+                  for name, outcome in rows if outcome != "Passed") == collections.Counter(failures), arm
+              tests[arm] = collections.Counter(name for name, outcome in rows)
+              print(arm, 458 - len(failures), "/", 458)
+          assert tests["base"] == tests["candidate"]
+          PY
+      - name: Upload exact-head receipts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: frent20-release-vstest-${{ github.sha }}
+          path: ${{ runner.temp }}/frent20-evidence/
+          if-no-files-found: error
+          retention-days: 7
