@@ -39,12 +39,12 @@ public sealed class UpdateRunner<TPredicate, TComp>(Delegate? f) : RunnerBase(f)
         }
     }
 
-    void IRunner.RunSparse(ComponentSparseSetBase sparseSet, World world, ref int _)
+    void IRunner.RunSparse(ComponentSparseSetBase sparseSet, World world, int count, ref int _)
     {
         ref int entityId = ref sparseSet.GetEntityIDsDataReference();
         ref TComp component = ref UnsafeExtensions.UnsafeCast<ComponentSparseSet<TComp>>(sparseSet).GetComponentDataReference();
 
-        for (int i = sparseSet.Count; i > 0; i--, component = ref Unsafe.Add(ref component, 1), entityId = ref Unsafe.Add(ref entityId, 1))
+        for (int i = count; i > 0; i--, component = ref Unsafe.Add(ref component, 1), entityId = ref Unsafe.Add(ref entityId, 1))
         {
             if (world.EntityTable[entityId].Archetype.HasTag<Disable>() || !NonePredicate.ApplyPredicate<TPredicate>(world, entityId))
                 continue;
@@ -169,7 +169,7 @@ public sealed class UpdateRunner<TPredicate, TComp, TArg>(Delegate? f) : RunnerB
         }
     }
 
-    void IRunner.RunSparse(ComponentSparseSetBase sparseSet, World world, ref int id)
+    void IRunner.RunSparse(ComponentSparseSetBase sparseSet, World world, int count, ref int id)
     {
         ref int entityId = ref sparseSet.GetEntityIDsDataReference();
         ref TComp component = ref UnsafeExtensions.UnsafeCast<ComponentSparseSet<TComp>>(sparseSet).GetComponentDataReference();
@@ -181,7 +181,7 @@ public sealed class UpdateRunner<TPredicate, TComp, TArg>(Delegate? f) : RunnerB
 
         Entity entity = world.DefaultWorldEntity;
 
-        for (int i = sparseSet.Count; i > 0; i--, component = ref Unsafe.Add(ref component, 1), entityId = ref Unsafe.Add(ref entityId, 1))
+        for (int i = count; i > 0; i--, component = ref Unsafe.Add(ref component, 1), entityId = ref Unsafe.Add(ref entityId, 1))
         {
             if (world.EntityTable[entityId].Archetype.HasTag<Disable>())
                 continue;
