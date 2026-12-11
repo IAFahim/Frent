@@ -21,6 +21,7 @@ public static partial class QueryIterationExtensions
     /// <variadic />
     public static void Delegate<T>(this Query query, QueryDelegates.Execute<T> action) => Inline<Bridge<T>, T>(query, new(action));
 
+    /// <summary>Executes a delegate for each matching entity in the typed query.</summary>
     public static void Delegate<T>(this Query<T> typedQuery, QueryDelegates.Execute<T> action) => Inline<Bridge<T>, T>(typedQuery, new(action));
 
     private struct Bridge<T>(QueryDelegates.Execute<T> q) : IAction<T>
@@ -50,6 +51,7 @@ public static partial class QueryIterationExtensions
     public static void Inline<TAction, T>(this Query query, TAction action)
         where TAction : IAction<T> => DoInline<TAction, T>(query.Impl, action);
 
+    /// <summary>Executes a struct action for each matching entity in the typed query.</summary>
     public static void Inline<TAction, T>(this Query<T> query, TAction action)
         where TAction : IAction<T> => DoInline<TAction, T>(query.Impl, action);
 
