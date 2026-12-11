@@ -1,0 +1,94 @@
+name: Frent 21 deferred creation proof
+on:
+  push:
+    branches: [dot/frent21-first-creation-proof]
+    paths: [.github/workflows/frent21-proof.yml, .proof/frent21/**]
+permissions:
+  contents: read
+jobs:
+  first-tick:
+    if: github.repository == 'IAFahim/Frent' && github.ref == 'refs/heads/dot/frent21-first-creation-proof'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+      DOTNET_MULTILEVEL_LOOKUP: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          path: diagnostic
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 3852660cb4e4fb3216910442e590570b4ce1bf0a
+          persist-credentials: false
+          path: exact
+      - name: Replay stock and candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$RUNNER_TEMP/frent21-dotnet"
+          evidence="$RUNNER_TEMP/frent21-evidence"
+          mkdir -p "$sdk" "$evidence"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 --max-time 300 -o "$RUNNER_TEMP/sdk.tgz" https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.403/dotnet-sdk-10.0.403-linux-x64.tar.gz
+          printf '%s  %s\n' b7b3d8461cf98b07d2552ce9199702fa3ad010ac2671a5f8cd5136f7534e50f6855ba7bbb02b11494563f1d04156276a31cda1103b900e5eecd0d9473dc7b9c5 "$RUNNER_TEMP/sdk.tgz" | sha512sum --strict --check -
+          tar -xzf "$RUNNER_TEMP/sdk.tgz" -C "$sdk" --no-same-owner
+          export DOTNET_ROOT="$sdk" DOTNET_ROOT_X64="$sdk"
+          "$sdk/dotnet" --info > "$evidence/dotnet.txt"
+          cd exact
+          test "$(git rev-parse HEAD)" = 3852660cb4e4fb3216910442e590570b4ce1bf0a
+          git rev-parse HEAD HEAD^{tree} > "$evidence/refs.txt"
+          git diff --exit-code
+          printf '%s  %s\n' c73c7c198da9d35d7f2d8e5dfd21f09e58510ddeaa3c5303f2e959f354cc5bd1 Frent/Updating/UpdateFilter.cs | sha256sum --strict --check -
+          mkdir ProofProbe
+          cp ../diagnostic/.proof/frent21/Probe.cs.txt ProofProbe/Probe.cs
+          printf '%s  %s\n' 7b7274528249d9bbb56c7acedbe32c4e6a5601c84a7afaa1666dc8d86c6aa69e ProofProbe/Probe.cs | sha256sum --strict --check -
+          cat > ProofProbe/Probe.csproj <<'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net10.0</TargetFramework>
+              <Nullable>enable</Nullable>
+            </PropertyGroup>
+            <ItemGroup>
+              <ProjectReference Include="../Frent/Frent.csproj" />
+              <ProjectReference Include="../Frent.Generator/Frent.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+            </ItemGroup>
+          </Project>
+          EOF
+          replay() {
+            local arm=$1 mode rc expected
+            "$sdk/dotnet" build ProofProbe/Probe.csproj -c Release -t:Rebuild -p:GeneratePackageOnBuild=false > "$evidence/$arm-build.txt" 2>&1 || { cat "$evidence/$arm-build.txt"; return 1; }
+            sha256sum ProofProbe/bin/Release/net10.0/{Frent,Probe}.dll > "$evidence/$arm-il.txt"
+            for mode in {0..7}; do
+              expected=0
+              if [[ $arm == stock && $mode =~ ^(0|1|2|5)$ ]]; then expected=1; fi
+              rc=0
+              "$sdk/dotnet" ProofProbe/bin/Release/net10.0/Probe.dll "$mode" >> "$evidence/$arm-matrix.txt" 2>&1 || rc=$?
+              printf '%s expected=%s actual=%s\n' "$mode" "$expected" "$rc" >> "$evidence/$arm-exits.txt"
+              test "$rc" = "$expected" || { cat "$evidence/$arm-matrix.txt"; return 1; }
+            done
+            cat "$evidence/$arm-matrix.txt"
+            test "$(wc -l < "$evidence/$arm-matrix.txt")" = 8
+          }
+          replay stock
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("Frent/Updating/UpdateFilter.cs")
+          original = p.read_bytes()
+          marker = b"    public void UpdateSubset(ReadOnlySpan<ArchetypeDeferredUpdateRecord> archetypes, ReadOnlySpan<int> ids)\n    {\n"
+          assert original.count(marker) == 1
+          p.write_bytes(original.replace(marker, marker + b"        if (_lastRegisteredComponentID < Component.ComponentTable.Count)\n            RegisterNewComponents();\n\n", 1))
+          PY
+          test "$(git diff --name-only)" = Frent/Updating/UpdateFilter.cs
+          git diff --check
+          git diff > "$evidence/candidate.patch"
+          replay candidate
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: frent21-first-creation-proof
+          path: ${{ runner.temp }}/frent21-evidence
+          if-no-files-found: error
+          retention-days: 7
