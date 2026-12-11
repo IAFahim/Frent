@@ -212,6 +212,7 @@ internal partial class WorldState : IDisposable
 
         foreach(var kvp in _tagValues)
         {
+            (kvp.Key.TagTypes.Length == kvp.Value.Count).Assert(this);
             kvp.Value.All(kvp.Key.Tagged).Assert(this);
         }
 
