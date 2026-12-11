@@ -56,7 +56,10 @@ public static class WorldMarshal
     }
 
     /// <summary>Gets the live sparse rows, including appended rows during a stable update.</summary>
-    /// <remarks>Reacquire references after any structural change and when leaving the current callback.</remarks>
+    /// <remarks>
+    /// Reacquire row indexes and component references after structural changes. Do not retain either beyond the callback that obtained them.
+    /// This view does not make references stable when a standalone query callback grows a sparse set.
+    /// </remarks>
     public static SparseRows<T> GetSparseRows<T>(World world) where T : ISparseComponent
     {
         int index = Component<T>.SparseSetComponentIndex;
@@ -64,6 +67,7 @@ public static class WorldMarshal
     }
 
     /// <summary>A stack-only view of live sparse rows. It does not own or copy the component data.</summary>
+    /// <remarks>Structural changes can invalidate row indexes and references returned by this view.</remarks>
     public readonly ref struct SparseRows<T> where T : ISparseComponent
     {
         private readonly ComponentSparseSet<T>? _set;
@@ -112,7 +116,8 @@ public static class WorldMarshal
     /// <param name="ids">A record of which entity a component belongs to in the <paramref name="components"/> span.</param>
     /// <param name="sparse">A mapping from an entity's id to the component index in the <paramref name="components"/> span.</param>
     /// <returns>The number of entities with a component of type <typeparamref name="T"/> in the <paramref name="world"/>.</returns>
-    /// <exception cref="InvalidOperationException">A stable update has split this set. Use GetSparseRows for writable access.</exception>
+    /// <remarks>Discard the returned spans after a structural change or when the callback that obtained them returns.</remarks>
+    /// <exception cref="InvalidOperationException">A stable update has split this set. Use <see cref="GetSparseRows{T}(World)"/> for writable access.</exception>
     public static int GetSparseSet<T>(World world, out Span<T> components, out Span<int> ids, out Span<int> sparse)
         where T : ISparseComponent
     {

@@ -96,6 +96,55 @@ internal sealed class StableSparseUpdateTests
     }
 
     [Test]
+    public void ClearKeepsBufferedRowsIntactUntilAfterAStandaloneQuery([Values] bool enumerate)
+    {
+        using var world = new World { UseStableSparseUpdates = true };
+        var state = new StableSparseWriteState(world, queryWritesFirst: false);
+        var buffer = new CommandBuffer(world);
+        Entity placeholder = buffer.Entity().With(42).End();
+        placeholder.Add(new StableSparseWrite(state, -1, 7));
+        Entity survivor = world.Create(new StableSparseWrite(state, -2, 31));
+
+        int calls = 0;
+        void Check()
+        {
+            calls++;
+            Assert.Throws<InvalidOperationException>(new CommandBuffer(world).Clear);
+            Assert.Throws<InvalidOperationException>(buffer.Clear);
+            Assert.That(buffer.HasBufferItems, Is.True);
+            Assert.That(placeholder.Get<StableSparseWrite>().Value, Is.EqualTo(7));
+            Assert.That(survivor.Get<StableSparseWrite>().Value, Is.EqualTo(31));
+        }
+
+        if (enumerate)
+        {
+            foreach (ref var row in world.Query<StableSparseWrite>())
+                if (row.Value == 7)
+                    Check();
+        }
+        else
+        {
+            world.Query<StableSparseWrite>().Delegate<StableSparseWrite>((ref StableSparseWrite row) =>
+            {
+                if (row.Value == 7)
+                    Check();
+            });
+        }
+
+        Assert.That(calls, Is.EqualTo(1));
+        Assert.That(buffer.HasBufferItems, Is.True);
+        Assert.That(placeholder.IsAlive, Is.True);
+        AssertContiguous(world, 2);
+
+        buffer.Clear();
+
+        Assert.That(buffer.HasBufferItems, Is.False);
+        Assert.That(placeholder.IsAlive, Is.False);
+        Assert.That(survivor.Get<StableSparseWrite>().Value, Is.EqualTo(31));
+        AssertContiguous(world, 1);
+    }
+
+    [Test]
     public void ParallelDispatchIsRejectedOnlyForAnOptedInWorld([Values] bool optedIn, [Values] bool byType)
     {
         using var world = new World { UseStableSparseUpdates = optedIn };

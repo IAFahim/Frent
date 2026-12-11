@@ -74,8 +74,12 @@ public partial class World : IDisposable
     /// Preserves sparse update receivers and arguments across same-type creation in a single-threaded runner.
     /// </summary>
     /// <remarks>
-    /// Off by default. In this mode parallel update attributes are unsupported, and disposing the world or clearing a command buffer during a live update or query throws.
+    /// Off by default. The guarantee covers only sparse receivers and arguments supplied to single-threaded update callbacks.
+    /// It does not guarantee reference stability when a standalone query callback creates entities or grows a sparse set.
+    /// Reacquire other component references, sparse spans, and row indexes after structural changes.
+    /// Do not retain references obtained during a callback beyond that callback's return.
     /// Use <see cref="Marshalling.WorldMarshal.GetSparseRows{T}(World)"/> rather than the contiguous raw span for a split set.
+    /// In this mode parallel update attributes are unsupported. Disposing the world or clearing a command buffer during an update or active query throws.
     /// </remarks>
     public bool UseStableSparseUpdates { get; init; }
 
@@ -398,6 +402,7 @@ public partial class World : IDisposable
     /// <summary>
     /// Updates all component instances in the world that implement a component interface, e.g., <see cref="IUpdate"/>
     /// </summary>
+    /// <exception cref="InvalidOperationException">An update is already active on this world. In stable sparse mode, this includes deferred updates and command playback.</exception>
     public void Update(bool exclusiveUpdate = false)
     {
         EnterWorldUpdateMethod();
@@ -419,12 +424,16 @@ public partial class World : IDisposable
     /// Updates all component instances in the world that implement a component interface and have update methods with the <typeparamref name="T"/> attribute
     /// </summary>
     /// <typeparam name="T">The type of attribute to filter</typeparam>
+    /// <exception cref="InvalidOperationException">An update is already active on this world. In stable sparse mode, this includes deferred updates and command playback.</exception>
+    /// <exception cref="NotSupportedException">Stable sparse updates are enabled and the selected attribute requests parallel dispatch.</exception>
     public void Update<T>() where T : UpdateTypeAttribute => Update(typeof(T));
 
     /// <summary>
     /// Updates all component instances in the world that implement a component interface and have update methods with an attribute of type <paramref name="attributeType"/>
     /// </summary>
     /// <param name="attributeType">The attribute type to filter</param>
+    /// <exception cref="InvalidOperationException">An update is already active on this world. In stable sparse mode, this includes deferred updates and command playback.</exception>
+    /// <exception cref="NotSupportedException">Stable sparse updates are enabled and the selected attribute requests parallel dispatch.</exception>
     public void Update(Type attributeType)
     {
         if (UseStableSparseUpdates && typeof(MultithreadUpdateTypeAttribute).IsAssignableFrom(attributeType))
@@ -447,6 +456,7 @@ public partial class World : IDisposable
     /// Updates all instances of a specific component type.
     /// </summary>
     /// <param name="componentType"></param>
+    /// <exception cref="InvalidOperationException">An update is already active on this world. In stable sparse mode, this includes deferred updates and command playback.</exception>
     public void UpdateComponent(ComponentID componentType)
     {
         EnterWorldUpdateMethod();
@@ -683,6 +693,7 @@ public partial class World : IDisposable
     /// <summary>
     /// Disposes of the <see cref="World"/>.
     /// </summary>
+    /// <exception cref="InvalidOperationException">Stable sparse updates are enabled and an update or query is active on this world.</exception>
     public void Dispose()
     {
         if (_isDisposed)
