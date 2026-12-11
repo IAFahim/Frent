@@ -222,6 +222,7 @@ internal partial class WorldState : IDisposable
             .AsEntityEnumerable();
 
         Assert(allQueriedEntities.Count() == _componentValues.Count);
+        Assert(allQueriedEntities.ToHashSet().SetEquals(_componentValues.Keys));
 
         TestQuery2<C1, C2>();
         TestQuery2<C2, S1>();
