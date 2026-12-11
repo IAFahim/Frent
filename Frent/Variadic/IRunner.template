@@ -1,5 +1,10 @@
 arity: 16
 from:
+        using var argumentLease = ComponentSparseSet<TArg>.Borrow(world);
+to:
+|        using var argumentLease$ = ComponentSparseSet<TArg$>.Borrow(world);
+|
+from:
         ref TArg sparseFirst = ref IRunner.InitSparse<TArg>(ref first, out Span<int> sparseArgArray);
 to:
 |        ref TArg$ sparseFirst$ = ref IRunner.InitSparse<TArg$>(ref first, out Span<int> sparseArgArray$);

@@ -13,6 +13,95 @@ internal sealed class ComponentSparseSet<T>() : ComponentSparseSetBase(new T[Ini
 {
     internal ref T[] Dense => ref Unsafe.As<Array, T[]>(ref _dense);
 
+    private List<T[]>? _overflow;
+    private int _borrowDepth;
+
+    internal bool IsSplit => _overflow is not null;
+
+    internal static StableLease Borrow(World world)
+    {
+        if (!world.UseStableSparseUpdates || !Component<T>.IsSparseComponent)
+            return default;
+        var set = (ComponentSparseSet<T>)world.WorldSparseSetTable[Component<T>.SparseSetComponentIndex];
+        if (set.IsSplit)
+            throw new InvalidOperationException("Reentrant dispatch cannot borrow a split sparse set.");
+        return set.Borrow();
+    }
+
+    private StableLease Borrow()
+    {
+        _borrowDepth++;
+        return new(this);
+    }
+
+    internal readonly struct StableLease(ComponentSparseSet<T>? set) : IDisposable
+    {
+        public void Dispose() => set?.ExitStableBorrow();
+    }
+
+    internal void ExitStableBorrow()
+    {
+        if (--_borrowDepth != 0 || _overflow is not { } overflow)
+            return;
+        T[] merged = new T[overflow[^1].Length * 2];
+        Dense.CopyTo(merged, 0);
+        int offset = Dense.Length;
+        foreach (T[] part in overflow)
+        {
+            part.CopyTo(merged, offset);
+            offset += part.Length;
+        }
+        Dense = merged;
+        _overflow = null;
+    }
+
+    internal ref T DenseRow(int index)
+    {
+        if ((uint)index < (uint)Dense.Length)
+            return ref Dense[index];
+        return ref OverflowRow(index);
+    }
+
+    private ref T OverflowRow(int index)
+    {
+        var segment = OverflowSegment(index, out int local);
+        return ref segment[local];
+    }
+
+    private T[] OverflowSegment(int index, out int local)
+    {
+        int start = Dense.Length;
+        if (_overflow is { } overflow)
+        {
+            foreach (T[] part in overflow)
+            {
+                if ((uint)(index - start) < (uint)part.Length)
+                {
+                    local = index - start;
+                    return part;
+                }
+                start += part.Length;
+            }
+        }
+        throw new IndexOutOfRangeException();
+    }
+
+    private ref T AddRow(int index)
+    {
+        if (index < Dense.Length)
+            return ref Dense[index];
+        if (_borrowDepth == 0)
+            return ref MemoryHelpers.GetValueOrResize(ref Dense, index);
+        var overflow = _overflow ??= [];
+        int capacity = overflow.Count == 0 ? Dense.Length : overflow[^1].Length * 2;
+        while (index >= capacity)
+        {
+            overflow.Add(new T[capacity]);
+            capacity *= 2;
+        }
+        return ref OverflowRow(index);
+    }
+
     public ref T this[int id]
     {
         get
@@ -25,7 +114,7 @@ internal sealed class ComponentSparseSet<T>() : ComponentSparseSetBase(new T[Ini
                 MemoryHelpers.GetValueOrResize(ref _ids, denseIndex) = id;
             }
 
-            return ref MemoryHelpers.GetValueOrResize(ref Dense, denseIndex);
+            return ref AddRow(denseIndex);
         }
     }
 
@@ -40,7 +129,7 @@ internal sealed class ComponentSparseSet<T>() : ComponentSparseSetBase(new T[Ini
         denseIndex = _nextIndex++;
 
         MemoryHelpers.GetValueOrResize(ref _ids, denseIndex) = id;
-        return ref MemoryHelpers.GetValueOrResize(ref Dense, denseIndex);
+        return ref AddRow(denseIndex);
     }
 
     public override void AddOrSet(int id, ComponentHandle value) => this[id] = value.Retrieve<T>();
@@ -70,27 +159,30 @@ internal sealed class ComponentSparseSet<T>() : ComponentSparseSetBase(new T[Ini
         }
     }
 
-#if NETSTANDARD
-    public Ref<T> GetUnsafe(int id) => new Ref<T>(Dense, _sparse.UnsafeArrayIndex(id));
-#else
-    public Ref<T> GetUnsafe(int id) => new Ref<T>(ref Dense.UnsafeArrayIndex(_sparse.UnsafeArrayIndex(id)));
-#endif
+    private Ref<T> WrappedRow(int index)
+    {
+        if ((uint)index < (uint)Dense.Length)
+            return new Ref<T>(Dense, index);
+        var segment = OverflowSegment(index, out int local);
+        return new Ref<T>(segment, local);
+    }
+
+    public Ref<T> GetUnsafe(int id) => WrappedRow(_sparse.UnsafeArrayIndex(id));
 
     public ref T GetExisting(int id)
     {
         var sparse = _sparse;
-        var dense = Dense;
         Unsafe.SkipInit(out int denseIndex);
 
         if (!((uint)id < (uint)sparse.Length) || (uint)(denseIndex = sparse[id]) >= (uint)_nextIndex)
             FrentExceptions.Throw_ComponentNotFoundException<T>();
 
-        return ref dense[denseIndex];
+        return ref DenseRow(denseIndex);
     }
 
     public override object Get(int id) => GetExisting(id)!;
 
-    public override void InvokeGenericEvent(Entity entity, GenericEvent @event) => @event.Invoke(entity, ref Dense[_sparse[entity.EntityID]]);
+    public override void InvokeGenericEvent(Entity entity, GenericEvent @event) => @event.Invoke(entity, ref GetExisting(entity.EntityID));
     public override void InvokeGenericActionWith(IGenericAction action, int id) => action.Invoke(ref GetExisting(id));
 
     public override void Remove(int id, bool call)
@@ -137,14 +229,13 @@ internal sealed class ComponentSparseSet<T>() : ComponentSparseSetBase(new T[Ini
     public Ref<T> TryGet(int id, out bool value)
     {
         var sparse = _sparse;
-        var dense = Dense;
         if ((uint)id < (uint)sparse.Length)
         {
             int denseIndex = sparse[id];
             if ((uint)denseIndex < (uint)_nextIndex)
             {
                 value = true;
-                return new Ref<T>(dense, denseIndex);
+                return WrappedRow(denseIndex);
             }
         }
         value = false;

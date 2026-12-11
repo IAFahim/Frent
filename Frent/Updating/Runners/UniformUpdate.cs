@@ -43,6 +43,7 @@ public sealed class UniformUpdateRunner<TPredicate, TComp, TUniform>(Delegate? f
 
     void IRunner.RunSparse(ComponentSparseSetBase sparseSet, World world, int count, ref int _)
     {
+        using var receiverLease = ComponentSparseSet<TComp>.Borrow(world);
         ref int entityId = ref sparseSet.GetEntityIDsDataReference();
         ref TComp component = ref UnsafeExtensions.UnsafeCast<ComponentSparseSet<TComp>>(sparseSet).GetComponentDataReference();
 
@@ -59,6 +60,7 @@ public sealed class UniformUpdateRunner<TPredicate, TComp, TUniform>(Delegate? f
 
     void IRunner.RunSparseSubset(ComponentSparseSetBase sparseSet, World world, ReadOnlySpan<int> idsToUpdate, ref int _)
     {
+        using var receiverLease = ComponentSparseSet<TComp>.Borrow(world);
         var components = UnsafeExtensions.UnsafeCast<ComponentSparseSet<TComp>>(sparseSet);
         ref TComp component = ref Unsafe.NullRef<TComp>();
         ReadOnlySpan<int> map = sparseSet.SparseSpan();
@@ -106,6 +108,7 @@ public sealed class UniformUpdateRunner<TPredicate, TComp, TUniform, TArg>(Deleg
 {
     void IRunner.RunArchetypical(Array array, Archetype b, World world, int start, int length)
     {
+        using var argumentLease = ComponentSparseSet<TArg>.Borrow(world);
         // specialize no sparse components and filter predicates:
         if (typeof(TPredicate) == typeof(NonePredicate))
         {
@@ -191,6 +194,8 @@ public sealed class UniformUpdateRunner<TPredicate, TComp, TUniform, TArg>(Deleg
 
     void IRunner.RunSparse(ComponentSparseSetBase sparseSet, World world, int count, ref int id)
     {
+        using var receiverLease = ComponentSparseSet<TComp>.Borrow(world);
+        using var argumentLease = ComponentSparseSet<TArg>.Borrow(world);
         ref int entityId = ref sparseSet.GetEntityIDsDataReference();
         ref TComp component = ref UnsafeExtensions.UnsafeCast<ComponentSparseSet<TComp>>(sparseSet).GetComponentDataReference();
 
@@ -228,6 +233,8 @@ public sealed class UniformUpdateRunner<TPredicate, TComp, TUniform, TArg>(Deleg
 
     void IRunner.RunSparseSubset(ComponentSparseSetBase sparseSet, World world, ReadOnlySpan<int> idsToUpdate, ref int id)
     {
+        using var receiverLease = ComponentSparseSet<TComp>.Borrow(world);
+        using var argumentLease = ComponentSparseSet<TArg>.Borrow(world);
         var components = UnsafeExtensions.UnsafeCast<ComponentSparseSet<TComp>>(sparseSet);
         ref TComp component = ref Unsafe.NullRef<TComp>();
 
