@@ -35,6 +35,7 @@ public sealed class EntityUniformUpdateRunner<TPredicate, TComp, TUniform>(Deleg
 
     void IRunner.RunSparse(ComponentSparseSetBase sparseSet, World world, int count, ref int _)
     {
+        using var receiverLease = ComponentSparseSet<TComp>.Borrow(world);
         ref int entityId = ref sparseSet.GetEntityIDsDataReference();
         ref TComp component = ref UnsafeExtensions.UnsafeCast<ComponentSparseSet<TComp>>(sparseSet).GetComponentDataReference();
 
@@ -59,6 +60,7 @@ public sealed class EntityUniformUpdateRunner<TPredicate, TComp, TUniform>(Deleg
 
     void IRunner.RunSparseSubset(ComponentSparseSetBase sparseSet, World world, ReadOnlySpan<int> idsToUpdate, ref int _)
     {
+        using var receiverLease = ComponentSparseSet<TComp>.Borrow(world);
         var components = UnsafeExtensions.UnsafeCast<ComponentSparseSet<TComp>>(sparseSet);
         ref TComp component = ref Unsafe.NullRef<TComp>();
         ReadOnlySpan<int> map = sparseSet.SparseSpan();
@@ -111,6 +113,7 @@ public sealed class EntityUniformUpdateRunner<TPredicate, TComp, TUniform, TArg>
 {
     void IRunner.RunArchetypical(Array array, Archetype b, World world, int start, int length)
     {
+        using var argumentLease = ComponentSparseSet<TArg>.Borrow(world);
         ref EntityIDOnly entityIds = ref Unsafe.Add(ref b.GetEntityDataReference(), start);
         ref TComp comp = ref Unsafe.Add(ref IRunner.GetComponentStorageDataReference<TComp>(array), start);
 
@@ -174,6 +177,8 @@ public sealed class EntityUniformUpdateRunner<TPredicate, TComp, TUniform, TArg>
 
     void IRunner.RunSparse(ComponentSparseSetBase sparseSet, World world, int count, ref int id)
     {
+        using var receiverLease = ComponentSparseSet<TComp>.Borrow(world);
+        using var argumentLease = ComponentSparseSet<TArg>.Borrow(world);
         ref int entityId = ref sparseSet.GetEntityIDsDataReference();
         ref TComp component = ref UnsafeExtensions.UnsafeCast<ComponentSparseSet<TComp>>(sparseSet).GetComponentDataReference();
 
@@ -213,6 +218,8 @@ public sealed class EntityUniformUpdateRunner<TPredicate, TComp, TUniform, TArg>
 
     void IRunner.RunSparseSubset(ComponentSparseSetBase sparseSet, World world, ReadOnlySpan<int> idsToUpdate, ref int id)
     {
+        using var receiverLease = ComponentSparseSet<TComp>.Borrow(world);
+        using var argumentLease = ComponentSparseSet<TArg>.Borrow(world);
         var components = UnsafeExtensions.UnsafeCast<ComponentSparseSet<TComp>>(sparseSet);
         ref TComp component = ref Unsafe.NullRef<TComp>();
 

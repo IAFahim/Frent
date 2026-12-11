@@ -288,8 +288,11 @@ public class CommandBuffer
     /// Removes all commands without playing them back.
     /// </summary>
     /// <remarks>This command also removes all empty entities (without events) that have been created by this command buffer.</remarks>
+    /// <exception cref="InvalidOperationException">An opted-in stable sparse world is in an update or query.</exception>
     public void Clear()
     {
+        if (_world.StableUpdateOrQueryActive)
+            throw new InvalidOperationException("Cannot clear a command buffer during an update or query in a stable-sparse world.");
         _isInactive = true;
 
         foreach (var component in _createEntityComponents.AsSpan())

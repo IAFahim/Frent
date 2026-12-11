@@ -70,6 +70,15 @@ public partial class World : IDisposable
     internal readonly Entity DefaultWorldEntity;
     private bool _isDisposed = false;
 
+    /// <summary>
+    /// Preserves sparse update receivers and arguments across same-type creation in a single-threaded runner.
+    /// </summary>
+    /// <remarks>
+    /// Off by default. In this mode parallel update attributes are unsupported, and disposing the world or clearing a command buffer during a live update or query throws.
+    /// Use <see cref="Marshalling.WorldMarshal.GetSparseRows{T}(World)"/> rather than the contiguous raw span for a split set.
+    /// </remarks>
+    public bool UseStableSparseUpdates { get; init; }
+
     internal volatile bool _worldUpdateMethodCalled;
 
     internal void EnterWorldUpdateMethod()
@@ -402,8 +411,7 @@ public partial class World : IDisposable
         }
         finally
         {
-            ExitWorldUpdateMethod();
-            ExitDisallowState(appliesTo, UpdateDeferredCreationEntities);
+            CompleteUpdate(appliesTo);
         }
     }
 
@@ -419,6 +427,8 @@ public partial class World : IDisposable
     /// <param name="attributeType">The attribute type to filter</param>
     public void Update(Type attributeType)
     {
+        if (UseStableSparseUpdates && typeof(MultithreadUpdateTypeAttribute).IsAssignableFrom(attributeType))
+            throw new NotSupportedException("Stable sparse updates require single-threaded dispatch.");
         EnterWorldUpdateMethod();
         EnterDisallowState();
         UpdateFilter? appliesTo = default;
@@ -429,8 +439,7 @@ public partial class World : IDisposable
         }
         finally
         {
-            ExitWorldUpdateMethod();
-            ExitDisallowState(appliesTo, UpdateDeferredCreationEntities);
+            CompleteUpdate(appliesTo);
         }
     }
 
@@ -451,8 +460,26 @@ public partial class World : IDisposable
         }
         finally
         {
+            CompleteUpdate(singleComponent);
+        }
+    }
+
+    private void CompleteUpdate(IComponentUpdateFilter? filter)
+    {
+        if (!UseStableSparseUpdates)
+        {
             ExitWorldUpdateMethod();
-            ExitDisallowState(singleComponent, UpdateDeferredCreationEntities);
+            ExitDisallowState(filter, UpdateDeferredCreationEntities);
+            return;
+        }
+
+        try
+        {
+            ExitDisallowState(filter, UpdateDeferredCreationEntities);
+        }
+        finally
+        {
+            ExitWorldUpdateMethod();
         }
     }
 
@@ -651,6 +678,7 @@ public partial class World : IDisposable
     }
 
     internal bool AllowStructualChanges => _allowStructuralChanges == -1;
+    internal bool StableUpdateOrQueryActive => UseStableSparseUpdates && (_worldUpdateMethodCalled || !AllowStructualChanges);
 
     /// <summary>
     /// Disposes of the <see cref="World"/>.
@@ -659,6 +687,8 @@ public partial class World : IDisposable
     {
         if (_isDisposed)
             return;
+        if (StableUpdateOrQueryActive)
+            throw new InvalidOperationException("Cannot dispose a stable-sparse world during an update or query.");
         _isDisposed = true;
 
         Span<EntityLocation> tableItems = EntityTable.AsSpan();
