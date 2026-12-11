@@ -9,12 +9,15 @@ else
 {
     InconsistencyException? e = WorldState.Fuzz(args, true, out int seed);
 
-    if(e is not null)
+    if (e is not null)
     {
-        Console.Write($"Seed {e.Seed} failed at {e.FailedStep}");
+        Console.Error.WriteLine(e.Message);
+        return 1;
     }
     else
     {
-        Console.Write($"Seed {seed} passed");
+        Console.WriteLine($"Seed {seed} passed");
     }
 }
+
+return 0;
