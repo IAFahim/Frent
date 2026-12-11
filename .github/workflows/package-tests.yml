@@ -1,0 +1,76 @@
+name: Package tests
+on: [pull_request]
+permissions:
+  contents: read
+jobs:
+  release:
+    name: Frent.Tests (Release)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install pinned .NET SDK
+        env:
+          SDK_SHA512: b7b3d8461cf98b07d2552ce9199702fa3ad010ac2671a5f8cd5136f7534e50f6855ba7bbb02b11494563f1d04156276a31cda1103b900e5eecd0d9473dc7b9c5
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/frent-dotnet"
+          mkdir "$dir"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 --max-time 300 \
+            -o "$dir/sdk.tgz" https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.403/dotnet-sdk-10.0.403-linux-x64.tar.gz
+          printf '%s  %s\n' "$SDK_SHA512" "$dir/sdk.tgz" | sha512sum --strict --check -
+          tar -xzf "$dir/sdk.tgz" -C "$dir" --no-same-owner
+      - name: Run the full Release suite
+        env:
+          DOTNET_ROOT_X64: ${{ runner.temp }}/frent-dotnet
+          DOTNET_ROOT: ${{ runner.temp }}/frent-dotnet
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$("$DOTNET_ROOT/dotnet" --version)" = 10.0.403
+          test "$("$DOTNET_ROOT/dotnet" --list-runtimes | awk '$1 == "Microsoft.NETCore.App" { print $2 }')" = 10.0.14
+          mkdir "$RUNNER_TEMP/frent-results"
+          "$DOTNET_ROOT/dotnet" test Frent.Tests/Frent.Tests.csproj -c Release \
+            --logger 'trx;LogFileName=frent.trx' --results-directory "$RUNNER_TEMP/frent-results"
+          python3 - "$RUNNER_TEMP/frent-results/frent.trx" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          from collections import Counter
+
+          root = ET.parse(sys.argv[1]).getroot()
+          ns = {'t': 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010'}
+          summary = root.find('t:ResultSummary', ns)
+          if summary is None or summary.find('t:Counters', ns) is None:
+              sys.exit('Missing VSTest result summary or counters')
+          counters = summary.find('t:Counters', ns).attrib
+          rows = root.findall('t:Results/t:UnitTestResult', ns)
+          n = len(rows)
+          if root.tag != '{' + ns['t'] + '}TestRun' or summary.get('outcome') != 'Completed' or n < 458:
+              sys.exit(f'Incomplete package suite: {n} results; the verified suite has at least 458')
+          if any(int(counters[k]) != n for k in ('total', 'executed', 'passed')):
+              sys.exit('Mismatched result counts')
+          if any(int(v) != 0 for k, v in counters.items() if k not in ('total', 'executed', 'passed')):
+              sys.exit('A nonpassing result was counted')
+          if any(r.get('outcome') != 'Passed' for r in rows):
+              sys.exit('A test did not pass')
+          for key in ('executionId', 'testId'):
+              ids = [r.get(key) for r in rows]
+              if not all(ids) or len(set(ids)) != n:
+                  sys.exit(f'Missing or duplicate {key}')
+          names = Counter(r.attrib['testName'] for r in rows)
+          required = ('ComponentHandle_Disposes', 'EnsureCapacityGeneric_Allocates')
+          for name in required:
+              if names[name] != 1:
+                  sys.exit(f'Expected one {name} result, found {names[name]}')
+          print(f'{n}/{n} Release tests passed on the PR merge commit')
+          PY
+      - name: Save the test receipt
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: frent-tests-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/frent-results/frent.trx
+          if-no-files-found: error
+          retention-days: 7

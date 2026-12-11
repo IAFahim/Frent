@@ -458,12 +458,15 @@ public partial class World : IDisposable
 
     internal void ArchetypeAdded(Archetype archetype, Archetype temporaryCreationArchetype)
     {
-        if (!GlobalWorldTables.HasTag(archetype.ID, Tag<Disable>.ID))
+        bool enabled = !GlobalWorldTables.HasTag(archetype.ID, Tag<Disable>.ID);
+        if (enabled)
             EnabledArchetypes.Push(archetype.ID);
         foreach (var qkvp in QueryCache)
             qkvp.TryAttachArchetype(archetype);
         foreach (var fkvp in _updatesByAttributes)
-            fkvp.Value.ArchetypeAdded(archetype);
+            fkvp.Value.ArchetypeAdded(archetype, enabled);
+        if (!enabled)
+            return;
         foreach (var fkvp in _singleComponentUpdates)
             fkvp.Value.ArchetypeAdded(archetype);
     }

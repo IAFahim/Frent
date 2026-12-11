@@ -82,6 +82,7 @@ internal partial class UpdateFilter
                 }
 
                 int start = i;
+                sparseMethods[i].InitialCount = set.Count;
                 do
                 {
                     i++;
@@ -210,7 +211,7 @@ internal partial class UpdateFilter
                         foreach (SparseUpdateMethod method in methods)
                         {
                             int entityId = 0;
-                            method.Runner.RunSparse(set, world, ref entityId);
+                            method.Runner.RunSparse(set, world, methods[0].InitialCount, ref entityId);
                         }
                     }
                     break;

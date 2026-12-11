@@ -31,14 +31,14 @@ public sealed class EntityUpdateRunner<TPredicate, TComp>(Delegate? f) : RunnerB
         }
     }
 
-    void IRunner.RunSparse(ComponentSparseSetBase sparseSet, World world, ref int _)
+    void IRunner.RunSparse(ComponentSparseSetBase sparseSet, World world, int count, ref int _)
     {
         ref int entityId = ref sparseSet.GetEntityIDsDataReference();
         ref TComp component = ref UnsafeExtensions.UnsafeCast<ComponentSparseSet<TComp>>(sparseSet).GetComponentDataReference();
 
         Entity entity = world.DefaultWorldEntity;
 
-        for (int i = sparseSet.Count; i > 0; i--, component = ref Unsafe.Add(ref component, 1), entityId = ref Unsafe.Add(ref entityId, 1))
+        for (int i = count; i > 0; i--, component = ref Unsafe.Add(ref component, 1), entityId = ref Unsafe.Add(ref entityId, 1))
         {
             entity.EntityID = entityId;
             // I'm ok with pulling from the entity table
@@ -47,7 +47,7 @@ public sealed class EntityUpdateRunner<TPredicate, TComp>(Delegate? f) : RunnerB
             ref var record = ref world.EntityTable[entityId];
             entity.EntityVersion = record.Version;
 
-            if (!NonePredicate.ApplyPredicate<TPredicate>(world, entity.EntityID))
+            if (record.Archetype.HasTag<Disable>() || !NonePredicate.ApplyPredicate<TPredicate>(world, entity.EntityID))
                 continue;
 
             component.Update(entity);
@@ -68,10 +68,6 @@ public sealed class EntityUpdateRunner<TPredicate, TComp>(Delegate? f) : RunnerB
                 continue;
             }
 
-            entity.EntityID = entityId;
-            ref var record = ref world.EntityTable[entityId];
-            entity.EntityVersion = world.EntityTable[entityId].Version;
-
             int denseIndex = map[entityId];
 
             // ids in idsToUpdate are not guarenteed to be in this set
@@ -80,7 +76,11 @@ public sealed class EntityUpdateRunner<TPredicate, TComp>(Delegate? f) : RunnerB
                 continue;
             }
 
-            if (!NonePredicate.ApplyPredicate<TPredicate>(world, entity.EntityID))
+            entity.EntityID = entityId;
+            ref var record = ref world.EntityTable[entityId];
+            entity.EntityVersion = record.Version;
+
+            if (record.Archetype.HasTag<Disable>() || !NonePredicate.ApplyPredicate<TPredicate>(world, entity.EntityID))
                 continue;
 
             Unsafe.Add(ref component, denseIndex).Update(entity);
@@ -154,7 +154,7 @@ public sealed class EntityUpdateRunner<TPredicate, TComp, TArg>(Delegate? f) : R
         }
     }
 
-    void IRunner.RunSparse(ComponentSparseSetBase sparseSet, World world, ref int id)
+    void IRunner.RunSparse(ComponentSparseSetBase sparseSet, World world, int count, ref int id)
     {
         ref int entityId = ref sparseSet.GetEntityIDsDataReference();
         ref TComp component = ref UnsafeExtensions.UnsafeCast<ComponentSparseSet<TComp>>(sparseSet).GetComponentDataReference();
@@ -166,8 +166,11 @@ public sealed class EntityUpdateRunner<TPredicate, TComp, TArg>(Delegate? f) : R
 
         Entity entity = world.DefaultWorldEntity;
 
-        for (int i = sparseSet.Count; i > 0; i--)
+        for (int i = count; i > 0; i--, component = ref Unsafe.Add(ref component, 1), entityId = ref Unsafe.Add(ref entityId, 1))
         {
+            if (world.EntityTable[entityId].Archetype.HasTag<Disable>())
+                continue;
+
             entity.EntityID = entityId;
             id = entityId;
             // entity version set in GetCachedLookup
@@ -185,8 +188,6 @@ public sealed class EntityUpdateRunner<TPredicate, TComp, TArg>(Delegate? f) : R
                 component.Update(entity, ref arg);
             }
 
-            component = ref Unsafe.Add(ref component, 1);
-            entityId = ref Unsafe.Add(ref entityId, 1);
         }
     }
 
@@ -209,7 +210,7 @@ public sealed class EntityUpdateRunner<TPredicate, TComp, TArg>(Delegate? f) : R
 
             int denseIndex = map[entityId];
 
-            if (denseIndex < 0)
+            if (denseIndex < 0 || world.EntityTable[entityId].Archetype.HasTag<Disable>())
                 continue;
 
             entity.EntityID = entityId;
