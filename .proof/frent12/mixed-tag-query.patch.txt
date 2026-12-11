@@ -1,0 +1,62 @@
+diff --git a/Frent.Tests/MixedTagQueryTests.cs b/Frent.Tests/MixedTagQueryTests.cs
+new file mode 100644
+index 0000000..d2a6a50
+--- /dev/null
++++ b/Frent.Tests/MixedTagQueryTests.cs
+@@ -0,0 +1,56 @@
++using System.Collections.Generic;
++using Frent.Systems;
++using NUnit.Framework;
++
++namespace Frent.Tests;
++
++internal class MixedTagQueryTests
++{
++    private struct IncludeTag { }
++    private struct ExcludeTag { }
++    private struct NewArchetypeTag { }
++
++    [TestCase(true)]
++    [TestCase(false)]
++    public static void MixedTagQueryTracksExistingAndNewArchetypes(bool queryFirst)
++    {
++        using World world = new();
++        Query? earlyQuery = queryFirst ? Build() : null;
++
++        Entity neither = world.Create();
++        Entity includeOnly = world.Create();
++        Entity excludeOnly = world.Create();
++        Entity both = world.Create();
++        includeOnly.Tag<IncludeTag>();
++        excludeOnly.Tag<ExcludeTag>();
++        both.Tag<IncludeTag>();
++        both.Tag<ExcludeTag>();
++
++        Query query = earlyQuery ?? Build();
++        Check("four tag populations", includeOnly);
++        both.Untag<ExcludeTag>();
++        Check("removing the excluded tag joins", includeOnly, both);
++        includeOnly.Tag<ExcludeTag>();
++        Check("adding the excluded tag leaves", both);
++        both.Tag<NewArchetypeTag>();
++        Check("new matching archetype", both);
++        both.Untag<IncludeTag>();
++        Check("removing the required tag leaves");
++        both.Tag<IncludeTag>();
++        Check("readding the required tag joins", both);
++        both.Tag<ExcludeTag>();
++        Check("readding the excluded tag leaves");
++
++        Assert.That(neither.IsAlive && excludeOnly.IsAlive, Is.True);
++
++        Query Build() => world.CreateQuery().Tagged<IncludeTag>().Untagged<ExcludeTag>().Build();
++
++        void Check(string step, params Entity[] expected)
++        {
++            List<Entity> actual = [];
++            foreach (Entity entity in query.EnumerateWithEntities())
++                actual.Add(entity);
++            Assert.That(actual, Is.EquivalentTo(expected), step);
++        }
++    }
++}
