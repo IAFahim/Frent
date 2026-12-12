@@ -123,6 +123,7 @@ internal class SerializationTests
     public void Deserialize_StreamSplitBeforeMetadataArray_RoundTrips(string property)
     {
         using World world = new();
+        _ = Component<ChildClass>.ID;
         world.Create((BaseClass)new ChildClass()).Tag<Tag>();
         var serializer = JsonWorldSerializer.Default;
         string json = serializer.Serialize(world);
