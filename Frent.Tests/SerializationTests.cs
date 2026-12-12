@@ -350,6 +350,53 @@ internal class SerializationTests
         That(GetFirstEntity(restored.Query<DeclaredValue>()).Get<DeclaredValue>(), Is.EqualTo(new DeclaredValue(22)));
     }
 
+    private sealed record NestedRead(int Count);
+
+    private sealed class EmptyWorldConverter : JsonConverter<NestedRead>
+    {
+        internal JsonWorldSerializer Serializer = null!;
+        internal string EmptyWorld = null!;
+        internal int NestedReads;
+
+        public override NestedRead Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            using World nested = Serializer.Deserialize(EmptyWorld);
+            That(nested.EntityCount, Is.Zero);
+            NestedReads++;
+            return new NestedRead(reader.GetInt32());
+        }
+
+        public override void Write(Utf8JsonWriter writer, NestedRead value, JsonSerializerOptions options)
+            => writer.WriteNumberValue(value.Count);
+    }
+
+    [Test]
+    public void Deserialize_ConverterReadsEmptyWorld_RetainsOuterImplementationNames()
+    {
+        _ = Component<RegisteredVariant>.ID;
+        var options = new JsonSerializerOptions(JsonSerializerOptions.Default);
+        var converter = new EmptyWorldConverter();
+        options.Converters.Add(converter);
+        var serializer = new JsonWorldSerializer(options);
+        converter.Serializer = serializer;
+        using World empty = new();
+        converter.EmptyWorld = serializer.Serialize(empty);
+        using World outer = new();
+        outer.Create<NestedRead, DeclaredValue>(new NestedRead(6), new RegisteredVariant(22));
+
+        using var stream = new MemoryStream();
+        serializer.Serialize(stream, outer);
+        stream.Position = 0;
+        using World restored = serializer.Deserialize(stream);
+
+        That(converter.NestedReads, Is.EqualTo(1));
+        That(stream.CanRead, Is.True);
+        That(restored.EntityCount, Is.EqualTo(1));
+        Entity entity = GetFirstEntity(restored.Query<DeclaredValue>());
+        That(entity.Get<NestedRead>(), Is.EqualTo(new NestedRead(6)));
+        That(entity.Get<DeclaredValue>(), Is.EqualTo(new RegisteredVariant(22)));
+    }
+
     [Test]
     public void Deserialize_InvokeInitersTrue_InvokesEachIniterOnce()
     {
