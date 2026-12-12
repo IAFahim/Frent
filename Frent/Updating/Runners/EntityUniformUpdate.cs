@@ -36,11 +36,11 @@ public sealed class EntityUniformUpdateRunner<TPredicate, TComp, TUniform>(Deleg
     void IRunner.RunSparse(ComponentSparseSetBase sparseSet, World world, int count, ref int _)
     {
         using var receiverLease = ComponentSparseSet<TComp>.Borrow(world);
-        ref int entityId = ref sparseSet.GetEntityIDsDataReference();
-        ref TComp component = ref UnsafeExtensions.UnsafeCast<ComponentSparseSet<TComp>>(sparseSet).GetComponentDataReference();
-
         Entity entity = world.DefaultWorldEntity;
         TUniform uniform = GetUniformOrValueTuple<TUniform>(world.UniformProvider);
+
+        ref int entityId = ref sparseSet.GetEntityIDsDataReference();
+        ref TComp component = ref UnsafeExtensions.UnsafeCast<ComponentSparseSet<TComp>>(sparseSet).GetComponentDataReference();
 
         for (int i = count; i > 0; i--, component = ref Unsafe.Add(ref component, 1), entityId = ref Unsafe.Add(ref entityId, 1))
         {
