@@ -113,6 +113,7 @@ public class JsonWorldSerializer
         lock(_lock)
         {
             _entityMap.Clear();
+            _implMetadataNames.Clear();
 
             World? world = null;
             try

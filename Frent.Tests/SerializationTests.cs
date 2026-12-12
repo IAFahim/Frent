@@ -325,6 +325,31 @@ internal class SerializationTests
         }
     }
 
+    private abstract record UnconfiguredBase;
+    private sealed record Unregistered : UnconfiguredBase;
+    private record DeclaredValue(int Count);
+    private sealed record RegisteredVariant(int Count) : DeclaredValue(Count);
+
+    [Test]
+    public void Deserialize_AfterRefusedWorld_DiscardsUnusedImplementationNames()
+    {
+        _ = Component<RegisteredVariant>.ID;
+        using World first = new();
+        first.Create<UnconfiguredBase, DeclaredValue>(new Unregistered(), new RegisteredVariant(7));
+        using World second = new();
+        second.Create(new DeclaredValue(22));
+        var serializer = new JsonWorldSerializer();
+        string rejected = serializer.Serialize(first);
+        string plain = serializer.Serialize(second);
+
+        var error = Throws<InvalidOperationException>(() => { using World world = serializer.Deserialize(rejected); });
+        That(error!.Message, Is.EqualTo($"{typeof(Unregistered)} not registered."));
+        using World restored = serializer.Deserialize(plain);
+
+        That(restored.EntityCount, Is.EqualTo(1));
+        That(GetFirstEntity(restored.Query<DeclaredValue>()).Get<DeclaredValue>(), Is.EqualTo(new DeclaredValue(22)));
+    }
+
     [Test]
     public void Deserialize_InvokeInitersTrue_InvokesEachIniterOnce()
     {
