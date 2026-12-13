@@ -1,3 +1,4 @@
+using Frent.Core;
 using Frent.Tests.Helpers;
 using static NUnit.Framework.Assert;
 
@@ -42,5 +43,20 @@ internal class QueryEnumerationTests
             found.Add((first.Value.Value, second.Value.Value));
 
         That(found, Is.EqualTo(new[] { (3, 4) }));
+    }
+
+    [Test]
+    public static void TaggedDisable_ReturnsDisabledEntities()
+    {
+        using World world = new();
+        Entity disabled = world.Create(new Struct1(1));
+        world.Create(new Struct1(2));
+        disabled.Tag<Disable>();
+
+        List<Entity> found = [];
+        foreach (Entity entity in world.CreateQuery().With<Struct1>().Tagged<Disable>().Build().Entities)
+            found.Add(entity);
+
+        That(found, Is.EqualTo(new[] { disabled }));
     }
 }
