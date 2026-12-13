@@ -45,9 +45,7 @@ public readonly struct NonePredicate : IFilterPredicate
         if (typeof(TPredicate) != typeof(NonePredicate))
         {
             ref EntityLocation location = ref world.EntityTable[entityId];
-            Archetype archetype = location.Archetype;
-
-            return !default(TPredicate)!.SkipEntity(ref MemoryMarshal.GetArrayDataReference(archetype.ComponentTagTable), in archetype.GetBitset(location.Index));
+            return ApplyPredicate<TPredicate>(location.Archetype, location.Index);
         }
         return true;
     }
@@ -59,7 +57,8 @@ public readonly struct NonePredicate : IFilterPredicate
     {
         if (typeof(TPredicate) != typeof(NonePredicate))
         {
-            return !default(TPredicate)!.SkipEntity(ref MemoryMarshal.GetArrayDataReference(archetype.ComponentTagTable), in archetype.GetBitsetNoLazy(index));
+            var bits = archetype.GetBitsetNoLazy(index);
+            return !default(TPredicate)!.SkipEntity(ref MemoryMarshal.GetArrayDataReference(archetype.ComponentTagTable), in bits);
         }
         return true;
     }

@@ -402,7 +402,7 @@ public partial struct Entity : IEquatable<Entity>
             return location.Archetype.ArchetypeTypeArray;
 
         var res = ImmutableArray.CreateBuilder<ComponentID>(ArchetypicalComponentTypes.Length +
-            location.GetBitset().PopCnt());
+            location.ReadBitset().PopCnt());
 
         foreach (var componentID in this)
         {
@@ -442,7 +442,7 @@ public partial struct Entity : IEquatable<Entity>
 
             _archetypical = entityLocation.ArchetypeID.Types.AsSpan();
             _bitset = entityLocation.HasFlag(EntityFlags.HasHadSparseComponents)
-                ? entityLocation.GetBitset()
+                ? entityLocation.ReadBitset()
                 : default;
 
             _expectedVersion = entity.EntityVersion;
@@ -509,7 +509,7 @@ public partial struct Entity : IEquatable<Entity>
         ref var record = ref world.EntityTable[EntityID];
         EntityVersion = record.Version;
         archetype = record.Archetype;
-        Span<Bitset> bitsets = archetype.SparseBitsetSpan();
+        var bitsets = archetype.SparseBits;
 
         int index = record.Index;
         // match behavior of archetypical component missing

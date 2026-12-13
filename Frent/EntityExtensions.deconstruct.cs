@@ -35,7 +35,8 @@ public static partial class EntityExtensions
         if (Component<T>.IsSparseComponent)
         {
             first = ref MemoryMarshal.GetArrayDataReference(w.WorldSparseSetTable);
-            Bitset.AssertHasSparseComponents(ref eloc.GetBitset(), ref Unsafe.AsRef(in BitsetHelper<T>.BitsetOf));
+            var bits = eloc.ReadBitset();
+            Bitset.AssertHasSparseComponents(ref bits, ref Unsafe.AsRef(in BitsetHelper<T>.BitsetOf));
         }
 
         comp = Component<T>.IsSparseComponent ? MemoryHelpers.GetSparseSet<T>(ref first).GetUnsafe(e.EntityID) : GetComp<T>(archetypeTable, comps, eloc.Index);

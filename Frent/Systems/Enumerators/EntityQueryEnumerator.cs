@@ -13,7 +13,7 @@ namespace Frent.Systems;
 public ref struct EntityQueryEnumerator
 {
     private readonly World _world;
-    private Span<Bitset> _archetypeBitsets;
+    private Archetype.BitsetRows _archetypeBitsets;
     private Span<Archetype> _archetypes;
     private Span<EntityIDOnly> _entities;
     private int _archetypeIndex;
@@ -117,7 +117,7 @@ public ref struct EntityQueryEnumerator
 
             if (_hasSparseRules)
             {
-                _archetypeBitsets = currentArchetype.SparseBitsetSpan();
+                _archetypeBitsets = currentArchetype.SparseBits;
             }
 
             goto BeginConsumeEntities;
@@ -146,7 +146,7 @@ public ref struct EntityQueryEnumerator
 public ref struct EntityQueryEnumerator<T>
 {
     private readonly World _world;
-    private Span<Bitset> _archetypeBitsets;
+    private Archetype.BitsetRows _archetypeBitsets;
     private Span<Archetype> _archetypes;
     private Span<EntityIDOnly> _entities;
     private int _archetypeIndex;
@@ -270,7 +270,7 @@ public ref struct EntityQueryEnumerator<T>
 
             if (_hasSparseRules)
             {
-                _archetypeBitsets = currentArchetype.SparseBitsetSpan();
+                _archetypeBitsets = currentArchetype.SparseBits;
             }
 
 #if NETSTANDARD

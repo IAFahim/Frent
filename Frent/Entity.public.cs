@@ -310,9 +310,6 @@ partial struct Entity
 
         ArchetypeID finalArchetype = eloc.ArchetypeID;
 
-        //TODO: setting sparse bits and calling initers.
-        ref Bitset bits = ref eloc.GetBitset();
-
         bool moveArchetypes = false;
         foreach (var componentHandle in componentHandles)
         {
@@ -321,7 +318,7 @@ partial struct Entity
             {
                 world.WorldSparseSetTable.UnsafeArrayIndex(sparseIndex).Add(EntityID, componentHandle);
                 eloc.Flags |= EntityFlags.HasHadSparseComponents;
-                bits.Set(sparseIndex);
+                eloc.GetBitset().Set(sparseIndex);
             }
             else
             {
@@ -1338,7 +1335,7 @@ partial struct Entity
         if (!lookup.HasFlag(EntityFlags.HasHadSparseComponents))
             return;
 
-        ref Bitset bitset = ref lookup.GetBitset();
+        var bitset = lookup.ReadBitset();
         foreach (int sparseComponentId in bitset)
         {
             world.WorldSparseSetTable.UnsafeArrayIndex(sparseComponentId)

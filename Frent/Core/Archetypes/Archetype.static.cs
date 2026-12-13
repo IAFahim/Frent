@@ -66,17 +66,20 @@ partial class Archetype
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void CopyBitset(Archetype from, Archetype to, int fromIndex, int toIndex)
     {
-        var sparseBits = from.BitsetArray;
+        var sparseBits = from.SparseBits;
 
         if ((uint)fromIndex < (uint)sparseBits.Length && !sparseBits[fromIndex].IsDefault)
-            to.GetBitset(toIndex) = sparseBits[fromIndex];
+        {
+            Bitset bits = sparseBits[fromIndex];
+            to.GetBitset(toIndex) = bits;
+        }
         else
             to.ClearBitset(toIndex);
     }
 
     internal static void MoveLinks(World world, Archetype from, Archetype? to, int fromIndex, int deletedIndex, int toIndex)
     {
-        int[] linkIdsFrom = from._worldLinkIDs;
+        var linkIdsFrom = from._worldLinkIDs.Span;
 
         if (!((uint)fromIndex < (uint)linkIdsFrom.Length))
             return;
@@ -100,7 +103,7 @@ partial class Archetype
 
         if (movedLinkId != 0 && to is not null)
         {
-            MemoryHelpers.GetValueOrResize(ref to._worldLinkIDs, toIndex) = movedLinkId;
+            to._worldLinkIDs.GetOrGrow(toIndex) = movedLinkId;
             // the leaving entity now lives at (to, toIndex)
             world.UpdateLinkReferences(movedLinkId, to, toIndex);
         }
