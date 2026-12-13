@@ -47,6 +47,23 @@ internal class CommandBufferTests
     }
 
     [Test]
+    public void Create_DeletedBeforePlaybackDoesNotTouchReusedEntity()
+    {
+        using var world = new World();
+        var buffer = new CommandBuffer(world);
+        var survivor = buffer.Entity().With(17).End();
+        var removed = buffer.Entity().With(31).End();
+        removed.Delete();
+        var replacement = world.Create("untouched");
+
+        That(replacement.EntityID, Is.EqualTo(removed.EntityID));
+        That(buffer.Playback(), Is.True);
+        That(survivor.Get<int>(), Is.EqualTo(17));
+        That(replacement.Has<int>(), Is.False);
+        That(replacement.Get<string>(), Is.EqualTo("untouched"));
+    }
+
+    [Test]
     public void HasBufferItem_ReturnsTrueIfBufferItemExists()
     {
         using World world = new World();
