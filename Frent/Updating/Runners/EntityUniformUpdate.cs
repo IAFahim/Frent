@@ -125,7 +125,7 @@ public sealed class EntityUniformUpdateRunner<TPredicate, TComp, TUniform, TArg>
         Entity entity = world.DefaultWorldEntity;
         TUniform uniform = GetUniformOrValueTuple<TUniform>(world.UniformProvider);
 
-        Span<Bitset> bitsets = b.SparseBitsetSpan();
+        var bitsets = b.SparseBits;
         // TODO: double check that the jit register promotes this.
         // This needs to stay in a ymm register on x86
         Bitset includeBits = BitsetHelper<TArg>.BitsetOf;
@@ -139,7 +139,7 @@ public sealed class EntityUniformUpdateRunner<TPredicate, TComp, TUniform, TArg>
             {
                 if ((uint)i < (uint)bitsets.Length)
                 {
-                    ref var bitset = ref bitsets[i];
+                    var bitset = bitsets[i];
                     Bitset.AssertHasSparseComponents(ref bitset, ref includeBits);
 
                     // we source our bitset from here so no double lookup
@@ -251,7 +251,7 @@ public sealed class EntityUniformUpdateRunner<TPredicate, TComp, TUniform, TArg>
                 ? entity.GetCachedLookupAndAssertSparseComponent(world, BitsetHelper<TArg>.BitsetOf, out archetype)
                 : entity.GetCachedLookup(world, out archetype);
 
-            if (typeof(TPredicate) != typeof(NonePredicate) && default(TPredicate)!.SkipEntity(ref MemoryMarshal.GetArrayDataReference(archetype.ComponentTagTable), in archetype.GetBitset((int)entityData.Index)))
+            if (!NonePredicate.ApplyPredicate<TPredicate>(archetype, (int)entityData.Index))
                 continue;
 
             if (!hasUniform)

@@ -15,7 +15,7 @@ namespace Frent.Systems;
 public ref struct QueryEnumerator<T>
 {
     private readonly World _world;
-    private Span<Bitset> _archetypeBitsets;
+    private Archetype.BitsetRows _archetypeBitsets;
     private Span<Archetype> _archetypes;
     private Span<EntityIDOnly> _entities;
     private int _archetypeIndex;
@@ -142,7 +142,7 @@ public ref struct QueryEnumerator<T>
 
             if (_hasSparseRules)
             {
-                _archetypeBitsets = currentArchetype.SparseBitsetSpan();
+                _archetypeBitsets = currentArchetype.SparseBits;
             }
 
 #if NETSTANDARD

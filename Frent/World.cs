@@ -68,7 +68,8 @@ public partial class World : IDisposable
 
     internal readonly ushort WorldID;
     internal readonly Entity DefaultWorldEntity;
-    private bool _isDisposed = false;
+    private bool _isDisposed;
+    private bool _metadataReleased;
 
     /// <summary>
     /// Preserves sparse update receivers and arguments across same-type creation in a single-threaded runner.
@@ -495,6 +496,12 @@ public partial class World : IDisposable
 
     internal void ArchetypeAdded(Archetype archetype, Archetype temporaryCreationArchetype)
     {
+        if (_metadataReleased)
+        {
+            archetype.ReleaseMetadata();
+            temporaryCreationArchetype.ReleaseMetadata();
+            throw new ObjectDisposedException(nameof(World));
+        }
         bool enabled = !GlobalWorldTables.HasTag(archetype.ID, Tag<Disable>.ID);
         if (enabled)
             EnabledArchetypes.Push(archetype.ID);
@@ -702,22 +709,30 @@ public partial class World : IDisposable
             throw new InvalidOperationException("Cannot dispose a stable-sparse world during an update or query.");
         _isDisposed = true;
 
-        Span<EntityLocation> tableItems = EntityTable.AsSpan();
-        for (int i = 0; i < tableItems.Length; i++)
+        try
         {
-            ref EntityLocation item = ref tableItems[i];
-            if (item.Archetype is null)
-                continue;
-            DeleteEntity(new Entity(WorldID, item.Version, i), ref item);
+            Span<EntityLocation> tableItems = EntityTable.AsSpan();
+            for (int i = 0; i < tableItems.Length; i++)
+            {
+                ref EntityLocation item = ref tableItems[i];
+                if (item.Archetype is null)
+                    continue;
+                DeleteEntity(new Entity(WorldID, item.Version, i), ref item);
+            }
         }
-
-
-        GlobalWorldTables.Worlds[WorldID] = null!;
-        _queryDisposeCallbacks?.Invoke(WorldID);
-        _queryDisposeCallbacks = null;
-        _sharedCountdown.Dispose();
-
-        //EntityTable.Dispose();
+        finally
+        {
+            _metadataReleased = true;
+            foreach (ref var pair in WorldArchetypeTable.AsSpan())
+            {
+                pair.Archetype?.ReleaseMetadata();
+                pair.DeferredCreationArchetype?.ReleaseMetadata();
+            }
+            GlobalWorldTables.Worlds[WorldID] = null!;
+            _queryDisposeCallbacks?.Invoke(WorldID);
+            _queryDisposeCallbacks = null;
+            _sharedCountdown.Dispose();
+        }
     }
 
     /// <summary>
@@ -804,13 +819,10 @@ public partial class World : IDisposable
         archetypeEntityRecord.ID = id;
 
         #region Set Components & Bits
-        ref Bitset bitset = ref Unsafe.NullRef<Bitset>();
-
         if (hasSparseComponent)
         {
             eloc.Flags |= EntityFlags.HasHadSparseComponents;
-            bitset = ref inserted.GetBitset(eloc.Index);
-            bitset = default;
+            inserted.GetBitset(eloc.Index) = default;
         }
         else
         {
@@ -828,7 +840,7 @@ public partial class World : IDisposable
             else
             {
                 WorldSparseSetTable[sparseIndex].Add(id, componentHandles[i]);
-                bitset.Set(sparseIndex);
+                inserted.GetBitset(eloc.Index).Set(sparseIndex);
             }
         }
         #endregion

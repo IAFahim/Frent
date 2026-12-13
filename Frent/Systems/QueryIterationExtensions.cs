@@ -100,7 +100,7 @@ public static partial class QueryIterationExtensions
 
         foreach (var archetype in query.AsSpan())
         {
-            Span<Bitset> bitset = archetype.SparseBitsetSpan();
+            var bitset = archetype.SparseBits;
 
             //use ref instead of span to avoid extra locals
             scoped ref T c1 = ref Component<T>.IsSparseComponent ?
@@ -193,7 +193,7 @@ public static partial class QueryIterationExtensions
 
         foreach (var archetype in query.AsSpan())
         {
-            Span<Bitset> bitset = archetype.SparseBitsetSpan();
+            var bitset = archetype.SparseBits;
 
             //use ref instead of span to avoid extra locals
             scoped ref T c1 = ref Component<T>.IsSparseComponent ?

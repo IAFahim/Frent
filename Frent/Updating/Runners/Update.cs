@@ -123,7 +123,7 @@ public sealed class UpdateRunner<TPredicate, TComp, TArg>(Delegate? f) : RunnerB
         ref TArg sparseFirst = ref IRunner.InitSparse<TArg>(ref first, out Span<int> sparseArgArray);
         ref TArg arg = ref VariadicHelpers.ArchetypeRefOrNullRef<TArg>(b, start);
 
-        Span<Bitset> bitsets = b.SparseBitsetSpan();
+        var bitsets = b.SparseBits;
         // TODO: double check that the jit register promotes this.
         // This needs to stay in a ymm register on x86
         Bitset includeBits = BitsetHelper<TArg>.BitsetOf;
@@ -138,7 +138,7 @@ public sealed class UpdateRunner<TPredicate, TComp, TArg>(Delegate? f) : RunnerB
             {
                 if ((uint)i < (uint)bitsets.Length)
                 {
-                    ref var bitset = ref bitsets[i];
+                    var bitset = bitsets[i];
                     Bitset.AssertHasSparseComponents(ref bitset, ref includeBits);
 
                     if (typeof(TPredicate) != typeof(NonePredicate) && default(TPredicate)!.SkipEntity(ref MemoryMarshal.GetArrayDataReference(b.ComponentTagTable), in bitset))
@@ -242,7 +242,7 @@ public sealed class UpdateRunner<TPredicate, TComp, TArg>(Delegate? f) : RunnerB
                 ? entity.GetCachedLookupAndAssertSparseComponent(world, BitsetHelper<TArg>.BitsetOf, out Archetype archetype)
                 : entity.GetCachedLookup(world, out archetype);
 
-            if (typeof(TPredicate) != typeof(NonePredicate) && default(TPredicate)!.SkipEntity(ref MemoryMarshal.GetArrayDataReference(archetype.ComponentTagTable), in archetype.GetBitset((int)entityData.Index)))
+            if (!NonePredicate.ApplyPredicate<TPredicate>(archetype, (int)entityData.Index))
                 continue;
 
             ref TArg arg = ref VariadicHelpers.GetRefSparseOrArchetypical(ref sparseFirst, sparseArgArray, in entity, in entityData);

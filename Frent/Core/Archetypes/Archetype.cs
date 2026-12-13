@@ -18,36 +18,37 @@ internal sealed partial class Archetype
     internal ImmutableArray<ComponentID> ArchetypeTypeArray => _archetypeID.Types;
     internal ImmutableArray<TagID> ArchetypeTagArray => _archetypeID.Tags;
     internal EntityIDOnly[] EntityIDArray => _entities;
-    internal Bitset[] BitsetArray => _sparseBits;
     internal string DebuggerDisplayString => $"Archetype Count: {EntityCount} Types: {string.Join(", ", ArchetypeTypeArray.Select(t => t.Type.Name))} Tags: {string.Join(", ", ArchetypeTagArray.Select(t => t.Type.Name))}";
     internal int EntityCount => NextComponentIndex;
-    internal ref Bitset GetBitset(int index) => ref MemoryHelpers.GetValueOrResize(ref _sparseBits, index);
+    internal ref Bitset GetBitset(int index) => ref _sparseBits.GetOrGrow(index);
+
     internal ref readonly Bitset GetBitsetNoLazy(int index)
     {
-        var arr = _sparseBits;
-        if ((uint)index < (uint)arr.Length)
-        {
-            return ref arr[index];
-        }
-
+        if ((uint)index < (uint)_sparseBits.Length)
+            return ref _sparseBits[index];
         return ref Bitset.Zero;
     }
 
     internal void ClearBitset(int index)
     {
-        var sparseBits = _sparseBits;
-
-        if (!((uint)index < (uint)sparseBits.Length))
-            return;
-
-        sparseBits[index] = default;
+        if ((uint)index < (uint)_sparseBits.Length)
+            _sparseBits[index] = default;
     }
 
-#if NETSTANDARD
-    internal Span<Bitset> SparseBitsetSpan() => _sparseBits;
-#else
-    internal Span<Bitset> SparseBitsetSpan() => MemoryMarshal.CreateSpan(ref MemoryMarshal.GetArrayDataReference(_sparseBits), _sparseBits.Length);
-#endif
+    internal readonly struct BitsetRows(Archetype owner)
+    {
+        internal int Length => owner._sparseBits.Length;
+        internal ref Bitset this[int index] => ref owner._sparseBits[index];
+    }
+
+    internal BitsetRows SparseBits => new(this);
+
+    internal void ReleaseMetadata()
+    {
+        _sparseBits.Dispose();
+        _worldLinkIDs.Dispose();
+    }
+
     internal Span<T> GetComponentSpan<T>()
     {
         var components = Components;
@@ -146,14 +147,14 @@ internal sealed partial class Archetype
 
     internal int GetExistingOrCreateLinkID(World world, int row)
     {
-        ref int slot = ref MemoryHelpers.GetValueOrResize(ref _worldLinkIDs, row);
+        ref int slot = ref _worldLinkIDs.GetOrGrow(row);
         return slot != 0 ? slot : (slot = world.CreateLinkID());
     }
 
     internal int GetExistingLinkID(int row)
     {
         Debug.Assert((uint)row < (uint)_worldLinkIDs.Length);
-        return _worldLinkIDs.UnsafeArrayIndex(row);
+        return _worldLinkIDs[row];
     }
 
     internal void ResolveDeferredEntityCreations(World world, Archetype deferredCreationArchetype)
@@ -190,13 +191,12 @@ internal sealed partial class Archetype
             int copiedEnd = spillStart + numBitsetsToCopy;
             if (numBitsetsToCopy != 0)
             {
-                if (_sparseBits.Length < copiedEnd)
-                    Array.Resize(ref _sparseBits, copiedEnd);
-                deferredCreationArchetype._sparseBits.AsSpan(0, numBitsetsToCopy)
-                    .CopyTo(_sparseBits.AsSpan(spillStart));
+                _sparseBits.EnsureLength(copiedEnd);
+                deferredCreationArchetype._sparseBits.Span.Slice(0, numBitsetsToCopy)
+                    .CopyTo(_sparseBits.Span.Slice(spillStart));
             }
             if (copiedEnd < _sparseBits.Length)
-                _sparseBits.AsSpan(copiedEnd, Math.Min(_sparseBits.Length, totalCount) - copiedEnd).Clear();
+                _sparseBits.Span.Slice(copiedEnd, Math.Min(_sparseBits.Length, totalCount) - copiedEnd).Clear();
         }
 
         NextComponentIndex = totalCount;

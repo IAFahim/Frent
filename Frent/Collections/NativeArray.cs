@@ -1,64 +1,56 @@
-﻿using System.Runtime.CompilerServices;
+using System.Numerics;
 using System.Runtime.InteropServices;
 
 namespace Frent.Collections;
 
-#if !NETSTANDARD2_1
-//Do not pass around this struct by value!!!
-//You must use the constructor when initalizating!!!
-
-#pragma warning disable CS8500 // This takes the address of, gets the size of, or declares a pointer to a managed type
-//As long as the user always uses the ctor, it would throw when managed type is used
-internal unsafe struct NativeArray<T> : IDisposable
+internal unsafe struct NativeArray<T> : IDisposable where T : unmanaged
 {
-    public int Length => _length;
-
-    private static readonly nuint Size = (nuint)Unsafe.SizeOf<T>();
-    private T* _array;
+    private nint _allocation;
     private int _length;
+    private bool _disposed;
 
-    public ref T this[int index]
+    internal readonly int Length => _length;
+    internal readonly nuint Address => Align(_allocation);
+    internal readonly Span<T> Span => new((void*)Address, _length);
+    internal readonly ref T this[int index] => ref Span[index];
+
+    private static nuint Align(nint allocation) => ((nuint)allocation + 63) & ~(nuint)63;
+
+    internal ref T GetOrGrow(int index)
     {
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        get
-        {
-#if DEBUG
-            if (index >= _length || index < 0)
-                throw new IndexOutOfRangeException();
-#endif
-            return ref _array[index];
-        }
+        if ((uint)index >= (uint)_length)
+            Grow(index);
+        return ref this[index];
     }
 
-    public NativeArray(int length)
+    private void Grow(int index)
     {
-        if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
-            throw new InvalidOperationException("Cannot store managed objects in native code");
-        if (length < 1)
-            throw new ArgumentOutOfRangeException();
+        if (index < 0)
+            throw new ArgumentOutOfRangeException(nameof(index));
+        EnsureLength(checked((int)BitOperations.RoundUpToPowerOf2((uint)index + 1)));
+    }
 
+    internal void EnsureLength(int length)
+    {
+        if (_disposed)
+            throw new ObjectDisposedException(nameof(NativeArray<T>));
+        if (length <= _length)
+            return;
+        nint bytes = checked((nint)length * sizeof(T) + 63);
+        nint next = Marshal.AllocHGlobal(bytes);
+        var target = new Span<T>((void*)Align(next), length);
+        Span.CopyTo(target);
+        target.Slice(_length).Clear();
+        Marshal.FreeHGlobal(_allocation);
+        _allocation = next;
         _length = length;
-        _array = (T*)NativeMemory.Alloc((nuint)length * Size);
-    }
-
-    public void Resize(int size)
-    {
-        _length = size;
-        _array = (T*)NativeMemory.Realloc(_array, Size * (nuint)size);
     }
 
     public void Dispose()
     {
-        NativeMemory.Free(_array);
-        //null reference isnt as bad as a use after free, right?
-        _array = (T*)0;
-    }
-
-    public Span<T> AsSpan() => MemoryMarshal.CreateSpan(ref Unsafe.AsRef<T>(_array), _length);
-    public Span<T> AsSpanLen(int len)
-    {
-        System.Diagnostics.Debug.Assert(len <= _length);
-        return MemoryMarshal.CreateSpan(ref Unsafe.AsRef<T>(_array), len);
+        Marshal.FreeHGlobal(_allocation);
+        _allocation = 0;
+        _length = 0;
+        _disposed = true;
     }
 }
-#endif

@@ -268,7 +268,7 @@ partial class World
 
     internal void CleanupSparseComponents(Entity entity, ref EntityLocation currentLookup)
     {
-        ref var bitset = ref currentLookup.GetBitset();
+        var bitset = currentLookup.ReadBitset();
 
         Span<ComponentSparseSetBase> lookup = WorldSparseSetTable.AsSpan();
         foreach (int offset in bitset)

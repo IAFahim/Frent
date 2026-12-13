@@ -5,7 +5,6 @@ using System.Runtime.CompilerServices;
 
 namespace Frent.Core.Archetypes;
 
-//56 bytes total - 16 header + mt, 8 comps, 8 entities, 8 table, 8 sparse bits, 6 ids and tracking, 2 padding
 partial class Archetype(ArchetypeID archetypeID, ComponentStorageRecord[] components, bool isTempCreateArchetype)
 {
     //8
@@ -29,11 +28,11 @@ partial class Archetype(ArchetypeID archetypeID, ComponentStorageRecord[] compon
     // we store this here since it's used in entity filtering in systems
     // also get to save some memory
     // even if it does increase archetype overhead a bit
-    private Bitset[] _sparseBits = [];
+    private NativeArray<Bitset> _sparseBits;
     // lazy per entity data on an entity's world link table id
     // entities do not have a link id until a link is created which is permanent after it is set
     // Usage is roughly World.LinkTables[LinkID][_globalLinkIDs[Archetype Row]];
-    private int[] _worldLinkIDs = [];
+    private NativeArray<int> _worldLinkIDs;
     //2
     private readonly ArchetypeID _archetypeID = archetypeID;
     //4

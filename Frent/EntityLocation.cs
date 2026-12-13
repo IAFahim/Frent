@@ -56,6 +56,7 @@ internal struct EntityLocation
     /// May resize the internal bitset buffer
     /// </remarks>
     public ref Bitset GetBitset() => ref Archetype.GetBitset(Index);
+    public readonly Bitset ReadBitset() => Archetype.GetBitsetNoLazy(Index);
 }
 
 [Flags]
