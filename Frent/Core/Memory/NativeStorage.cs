@@ -1,4 +1,4 @@
-using System.Runtime.CompilerServices;
+﻿using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace Frent.Core.Memory;
@@ -16,6 +16,13 @@ internal static unsafe class NativeStorage
 
     public static void* Allocate(nuint bytes, void* previous = null)
     {
+        void* data = AllocateUninitialized(bytes, previous);
+        Unsafe.InitBlockUnaligned(data, 0, checked((uint)bytes));
+        return data;
+    }
+
+    private static void* AllocateUninitialized(nuint bytes, void* previous)
+    {
         nuint total = bytes + (nuint)sizeof(Header) + Alignment;
         nint raw = Marshal.AllocHGlobal(checked((nint)total));
         nuint data = ((nuint)raw + (nuint)sizeof(Header) + Alignment - 1) & ~(nuint)(Alignment - 1);
@@ -23,7 +30,6 @@ internal static unsafe class NativeStorage
         header->Raw = raw;
         header->Previous = previous;
         header->Bytes = bytes;
-        Unsafe.InitBlockUnaligned((void*)data, 0, checked((uint)bytes));
         return (void*)data;
     }
 
@@ -31,14 +37,13 @@ internal static unsafe class NativeStorage
 
     public static void* Grow(void* data, nuint bytes)
     {
-        void* next = Allocate(bytes, data);
-        if (data is not null)
-        {
-            nuint copy = Capacity(data);
-            if (copy > bytes)
-                copy = bytes;
+        void* next = AllocateUninitialized(bytes, data);
+        nuint copy = Capacity(data);
+        if (copy > bytes)
+            copy = bytes;
+        if (copy != 0)
             Buffer.MemoryCopy(data, next, bytes, copy);
-        }
+        Unsafe.InitBlockUnaligned((byte*)next + copy, 0, checked((uint)(bytes - copy)));
         return next;
     }
 
