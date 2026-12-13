@@ -44,7 +44,7 @@ public partial class World : IDisposable
     internal ComponentSparseSetBase[] WorldSparseSetTable;
     // linkID -> link table entry
     internal LinkTable[] WorldLinkTable = [];
-    internal FastStack<LinkID>[] AssociatedLinks = [];
+    private NativeArray<NativeLinkKinds> _associatedLinks;
 
     internal struct WorldArchetypeTableItem(Archetype archetype, Archetype temp)
     {
@@ -728,6 +728,9 @@ public partial class World : IDisposable
                 pair.Archetype?.ReleaseMetadata();
                 pair.DeferredCreationArchetype?.ReleaseMetadata();
             }
+            foreach (ref var kinds in _associatedLinks.Span)
+                kinds.Dispose();
+            _associatedLinks.Dispose();
             GlobalWorldTables.Worlds[WorldID] = null!;
             _queryDisposeCallbacks?.Invoke(WorldID);
             _queryDisposeCallbacks = null;
@@ -927,26 +930,20 @@ public partial class World : IDisposable
             return recycled;
 
         int newId = _nextLinkID++;
-        if (newId >= AssociatedLinks.Length)
-            GrowAssociatedLinkIDArray();
+        _associatedLinks.GetOrGrow(newId);
         return newId;
     }
 
-    private void GrowAssociatedLinkIDArray()
-    {
-        int oldLength = AssociatedLinks.Length;
-        Array.Resize(ref AssociatedLinks, Math.Max(1, oldLength) * 2);
-        var links = AssociatedLinks;
-        for (int i = oldLength; i < links.Length; i++)
-        {
-            links[i] = FastStack<LinkID>.Create(1);
-        }
-    }
+    internal void RememberAssociatedLinkKind(int linkId, LinkID kind) => _associatedLinks[linkId].Remember(kind);
+
+    internal int AssociatedLinkCount(int linkId) => _associatedLinks[linkId].Count;
+
+    internal LinkID AssociatedLinkKind(int linkId, int index) => _associatedLinks[linkId][index];
 
     internal void RecycleLinkID(int linkID)
     {
         Debug.Assert(linkID != 0);
-        AssociatedLinks[linkID].Clear();
+        _associatedLinks[linkID].Clear();
         _recycledLinkIDs.Push(linkID);
     }
 
@@ -954,8 +951,9 @@ public partial class World : IDisposable
     {
         LinkTable[] tables = WorldLinkTable;
 
-        foreach (LinkID linkKind in AssociatedLinks[worldLinkId])
+        for (int i = 0, count = AssociatedLinkCount(worldLinkId); i < count; ++i)
         {
+            LinkID linkKind = AssociatedLinkKind(worldLinkId, i);
             ref LinkTable table = ref tables.UnsafeArrayIndex(linkKind.RawValue);
             LinkTableEntry[] outgoing = table.Outgoing;
             LinkTableEntry[] incoming = table.Incoming;
@@ -971,8 +969,9 @@ public partial class World : IDisposable
     {
         LinkTable[] tables = WorldLinkTable;
 
-        foreach (LinkID linkKind in AssociatedLinks[worldLinkId])
+        for (int i = 0, count = AssociatedLinkCount(worldLinkId); i < count; ++i)
         {
+            LinkID linkKind = AssociatedLinkKind(worldLinkId, i);
             ref LinkTable table = ref tables.UnsafeArrayIndex(linkKind.RawValue);
             LinkTableEntry[] outgoing = table.Outgoing;
             LinkTableEntry[] incoming = table.Incoming;

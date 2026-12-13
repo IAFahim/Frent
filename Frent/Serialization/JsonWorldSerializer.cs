@@ -479,8 +479,10 @@ public class JsonWorldSerializer
                             return;
 
                         bool wroteObject = false;
-                        foreach (var kind in e.World.AssociatedLinks[linkId])
+                        World world = e.World;
+                        for (int i = 0, count = world.AssociatedLinkCount(linkId); i < count; ++i)
                         {
+                            LinkID kind = world.AssociatedLinkKind(linkId, i);
                             if (!e.HasOutgoingLink(kind))
                                 continue;
 

@@ -144,8 +144,8 @@ public partial struct Entity : IEquatable<Entity>
 
         outgoing.SetMapBack(outIndex, inIndex);
 
-        PushIfNotExisting(ref world.AssociatedLinks.UnsafeArrayIndex(sourceLinkId), linkKind);
-        PushIfNotExisting(ref world.AssociatedLinks.UnsafeArrayIndex(targetLinkId), linkKind);
+        world.RememberAssociatedLinkKind(sourceLinkId, linkKind);
+        world.RememberAssociatedLinkKind(targetLinkId, linkKind);
 
         // events might cause structural changes, so read the flags before invoking anything
         EntityFlags sourceFlags = eloc.Flags;
@@ -155,11 +155,6 @@ public partial struct Entity : IEquatable<Entity>
 
         return true;
 
-        static void PushIfNotExisting(ref FastStack<LinkID> links, LinkID kind)
-        {
-            if (links.AsSpan().IndexOf(kind) == -1)
-                links.Push(kind);
-        }
     }
 
     /// <summary>
@@ -370,10 +365,10 @@ public partial struct Entity : IEquatable<Entity>
                 return [];
 
             int worldLinkID = lookup.Archetype.GetExistingLinkID(lookup.Index);
-            Span<LinkID> linkTypes = world.AssociatedLinks[worldLinkID].AsSpan();
             Dictionary<Type, List<Entity>> links = [];
-            foreach (LinkID linkType in linkTypes)
+            for (int i = 0, count = world.AssociatedLinkCount(worldLinkID); i < count; ++i)
             {
+                LinkID linkType = world.AssociatedLinkKind(worldLinkID, i);
                 if (!HasLinkCore(world, linkType, ref lookup, incoming))
                     continue;
 
