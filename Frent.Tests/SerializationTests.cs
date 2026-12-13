@@ -3,6 +3,7 @@ using Frent.Core;
 using Frent.Systems;
 using Frent.Serialization;
 using Frent.Tests.Helpers;
+using System.Text;
 using System.Text.Json;
 using static NUnit.Framework.Assert;
 using Frent.Components;
@@ -218,6 +219,83 @@ internal class SerializationTests
 
         Entity deserializedEntity = GetFirstEntity(deserialized.Query<BaseClass>());
         That(deserializedEntity.Get<BaseClass>() is ChildClass);
+    }
+
+    [TestCase("$types")]
+    [TestCase("$impl")]
+    [TestCase("Tags")]
+    public void Deserialize_StreamSplitBeforeArray_RoundTrips(string property)
+    {
+        using World world = new();
+        _ = Component<ChildClass>.ID;
+        world.Create((BaseClass)new ChildClass()).Tag<Tag>();
+        byte[] bytes = Encoding.UTF8.GetBytes(JsonWorldSerializer.Default.Serialize(world));
+        byte[] key = Encoding.UTF8.GetBytes($"\"{property}\":");
+        using var stream = new SplitStream(bytes, bytes.AsSpan().IndexOf(key) + key.Length);
+
+        using World restored = JsonWorldSerializer.Default.Deserialize(stream);
+
+        Entity entity = GetFirstEntity(restored.Query<BaseClass>());
+        That(entity.Get<BaseClass>(), Is.TypeOf<ChildClass>());
+        That(entity.Tagged<Tag>(), Is.True);
+    }
+
+    private sealed class SplitStream(byte[] bytes, int split) : MemoryStream(bytes)
+    {
+        public override int Read(byte[] buffer, int offset, int count)
+            => base.Read(buffer, offset, Position == 0 ? Math.Min(split, count) : count);
+    }
+
+    [Test]
+    public void InheritedComponentType_AfterPlainComponent_RoundTrip()
+    {
+        using World world = new();
+        _ = Component<ChildClass>.ID;
+        world.Create(37, (BaseClass)new ChildClass());
+
+        using World restored = JsonWorldSerializer.Default.Deserialize(JsonWorldSerializer.Default.Serialize(world));
+
+        Entity entity = GetFirstEntity(restored.Query<BaseClass>());
+        That(entity.Get<int>(), Is.EqualTo(37));
+        That(entity.Get<BaseClass>(), Is.TypeOf<ChildClass>());
+    }
+
+    [JsonDerivedType(typeof(FirstVariant))]
+    [JsonDerivedType(typeof(SecondVariant))]
+    private abstract record ConfiguredBase;
+    private sealed record FirstVariant(int Amount) : ConfiguredBase;
+    private sealed record SecondVariant(string Label) : ConfiguredBase;
+
+    [Test]
+    public void JsonDerivedType_RoundTrip()
+    {
+        using World world = new();
+        world.Create<ConfiguredBase>(new SecondVariant("saved"));
+
+        using World restored = JsonWorldSerializer.Default.Deserialize(JsonWorldSerializer.Default.Serialize(world));
+
+        That(GetFirstEntity(restored.Query<ConfiguredBase>()).Get<ConfiguredBase>(), Is.EqualTo(new SecondVariant("saved")));
+    }
+
+    private abstract record UnregisteredBase;
+    private sealed record Unregistered : UnregisteredBase;
+
+    [Test]
+    public void Deserialize_AfterFailedRead_IgnoresOldImplementationNames()
+    {
+        _ = Component<ChildClass>.ID;
+        using World first = new();
+        first.Create<UnregisteredBase, BaseClass>(new Unregistered(), new ChildClass());
+        using World second = new();
+        second.Create(new BaseClass());
+        var serializer = new JsonWorldSerializer();
+        string failing = serializer.Serialize(first);
+        string plain = serializer.Serialize(second);
+
+        Throws<InvalidOperationException>(() => serializer.Deserialize(failing).Dispose());
+        using World restored = serializer.Deserialize(plain);
+
+        That(GetFirstEntity(restored.Query<BaseClass>()).Get<BaseClass>(), Is.TypeOf<BaseClass>());
     }
 
     [Test]
