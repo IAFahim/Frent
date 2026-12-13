@@ -48,6 +48,6 @@ partial class EntityExtensions
     private static Ref<TC> GetComp<TC>(byte[] archetypeTable, ComponentStorageRecord[] comps, int index)
     {
         int compIndex = archetypeTable.UnsafeArrayIndex(Component<TC>.ID.RawIndex) & GlobalWorldTables.IndexBits;
-        return new Ref<TC>(UnsafeExtensions.UnsafeCast<TC[]>(comps.UnsafeArrayIndex(compIndex).Buffer), index);
+        return comps.UnsafeArrayIndex(compIndex).RefAt<TC>(index);
     }
 }

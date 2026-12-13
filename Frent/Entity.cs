@@ -530,7 +530,7 @@ public partial struct Entity : IEquatable<Entity>
         public ComponentStorageRecord[] Components = componentStorageRecord;
         public readonly nint Index = index;
 
-        public ref T Get<T>() => ref UnsafeExtensions.UnsafeCast<T[]>(Components.UnsafeArrayIndex(ComponentIndexMap.UnsafeArrayIndex(Component<T>.ID.RawIndex) & GlobalWorldTables.IndexBits).Buffer).UnsafeArrayIndex(Index);
+        public ref T Get<T>() => ref Unsafe.Add(ref Components.UnsafeArrayIndex(ComponentIndexMap.UnsafeArrayIndex(Component<T>.ID.RawIndex) & GlobalWorldTables.IndexBits).DataReference<T>(), Index);
 
         public bool HasComponent<T>()
         {
@@ -555,8 +555,7 @@ public partial struct Entity : IEquatable<Entity>
         public readonly ref T Get<T>()
         {
             var index = Unsafe.Add(ref ComponentIndexMap, Component<T>.ID.RawIndex) & GlobalWorldTables.IndexBits;
-            T[] buffer = UnsafeExtensions.UnsafeCast<T[]>(Unsafe.Add(ref Components, index).Buffer);
-            return ref buffer.UnsafeArrayIndex(Index);
+            return ref Unsafe.Add(ref Unsafe.Add(ref Components, index).DataReference<T>(), Index);
         }
 
         public readonly bool HasComponent<T>()

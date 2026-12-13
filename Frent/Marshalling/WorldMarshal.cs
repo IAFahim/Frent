@@ -34,7 +34,8 @@ public static class WorldMarshal
     {
         EntityLocation location = world.EntityTable.UnsafeIndexNoResize(entity.EntityID);
         index = location.Index;
-        return UnsafeExtensions.UnsafeCast<T[]>(location.Archetype.GetComponentStorage<T>().Buffer).AsSpan();
+        ComponentStorageRecord storage = location.Archetype.GetComponentStorage<T>();
+        return storage.AsSpan<T>(storage.Capacity);
     }
 
     /// <summary>

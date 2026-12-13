@@ -362,7 +362,7 @@ public partial class World : IDisposable
 
         //read source buffers after reserving - the reservation may have resized them
         for (int i = 1; i < write.Length; i++)
-            Array.Copy(sourceLocation.Archetype.Components[i].Buffer, sourceLocation.Index, write[i].Buffer, eloc.Index, 1);
+            sourceLocation.Archetype.Components[i].CopyTo(sourceLocation.Index, in write[i], eloc.Index, 1);
 
         if (sourceLocation.HasFlag(EntityFlags.HasHadSparseComponents))
         {
@@ -711,6 +711,12 @@ public partial class World : IDisposable
             DeleteEntity(new Entity(WorldID, item.Version, i), ref item);
         }
 
+
+        foreach (ref var element in WorldArchetypeTable.AsSpan())
+        {
+            element.Archetype?.FreeStorage();
+            element.DeferredCreationArchetype?.FreeStorage();
+        }
 
         GlobalWorldTables.Worlds[WorldID] = null!;
         _queryDisposeCallbacks?.Invoke(WorldID);

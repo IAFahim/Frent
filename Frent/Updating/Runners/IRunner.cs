@@ -9,14 +9,14 @@ namespace Frent.Updating.Runners;
 /// <inheritdoc cref="GenerationServices"/>
 public interface IRunner
 {
-    internal void RunArchetypical(Array buffer, Archetype b, World world, int start, int length);
+    internal void RunArchetypical(in ComponentStorageRecord storage, Archetype b, World world, int start, int length);
     /// <remarks>entityId is only set if this IRunner represents a runner with depedencies. It is otherwise undefined. It is set to the current entityId that is being updated</remarks>
     internal void RunSparse(ComponentSparseSetBase sparseSet, World world, int count, ref int entityId);
     /// <inheritdoc cref="RunSparse(ComponentSparseSetBase, World, int, ref int)"/>
     internal void RunSparseSubset(ComponentSparseSetBase sparseSet, World world, ReadOnlySpan<int> idsToUpdate, ref int entityId);
-    internal static ref T GetComponentStorageDataReference<T>(Array array)
+    internal static ref T GetComponentStorageDataReference<T>(in ComponentStorageRecord storage)
     {
-        return ref MemoryMarshal.GetArrayDataReference(UnsafeExtensions.UnsafeCast<T[]>(array));
+        return ref storage.DataReference<T>();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

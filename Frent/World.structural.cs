@@ -69,7 +69,7 @@ partial class World
             }
             else
             {
-                destRunners.UnsafeArrayIndex(i).PullComponentFromAndClear(fromRunners.UnsafeArrayIndex(fromIndex).Buffer, nextLocation.Index, currentLookup.Index, deletedIndex);
+                destRunners.UnsafeArrayIndex(i).PullComponentFromAndClear(in fromRunners.UnsafeArrayIndex(fromIndex), nextLocation.Index, currentLookup.Index, deletedIndex);
             }
         }
 
@@ -124,7 +124,7 @@ partial class World
             }
             else
             {
-                destRunners.UnsafeArrayIndex(toIndex).PullComponentFromAndClear(fromRunners.UnsafeArrayIndex(i).Buffer, nextLocation.Index, currentLookup.Index, deletedIndex);
+                destRunners.UnsafeArrayIndex(toIndex).PullComponentFromAndClear(in fromRunners.UnsafeArrayIndex(i), nextLocation.Index, currentLookup.Index, deletedIndex);
             }
         }
 
@@ -165,7 +165,7 @@ partial class World
 
             i++;
 
-            destRunners[toIndex].PullComponentFromAndClear(fromRunners[i].Buffer, nextLocation.Index, currentLookup.Index, deletedIndex);
+            destRunners[toIndex].PullComponentFromAndClear(in fromRunners[i], nextLocation.Index, currentLookup.Index, deletedIndex);
         }
 
         ref var displacedEntityLocation = ref EntityTable.UnsafeIndexNoResize(movedDown.ID);

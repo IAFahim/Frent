@@ -43,8 +43,8 @@ public static class Component<T>
         if (!IsSparseComponent)
         {
             int i = map.UnsafeArrayIndex(ID.RawIndex) & GlobalWorldTables.IndexBits;
-            runners[i] = new ComponentStorageRecord(new T[1], BufferManagerInstance);
-            tmpStorages[i] = new ComponentStorageRecord(Array.Empty<T>(), BufferManagerInstance);
+            runners[i] = BufferManagerInstance.Create(1);
+            tmpStorages[i] = BufferManagerInstance.Create(0);
         }
     }
 

@@ -14,10 +14,10 @@ public sealed class EntityUniformUpdateRunner<TPredicate, TComp, TUniform>(Deleg
     where TComp : IEntityUniformUpdate<TUniform>
 {
 
-    void IRunner.RunArchetypical(Array array, Archetype b, World world, int start, int length)
+    void IRunner.RunArchetypical(in ComponentStorageRecord array, Archetype b, World world, int start, int length)
     {
         ref EntityIDOnly entityIds = ref Unsafe.Add(ref b.GetEntityDataReference(), start);
-        ref TComp comp = ref Unsafe.Add(ref IRunner.GetComponentStorageDataReference<TComp>(array), start);
+        ref TComp comp = ref Unsafe.Add(ref IRunner.GetComponentStorageDataReference<TComp>(in array), start);
 
         Entity entity = world.DefaultWorldEntity;
         TUniform uniform = GetUniformOrValueTuple<TUniform>(world.UniformProvider);
@@ -111,11 +111,11 @@ public sealed class EntityUniformUpdateRunner<TPredicate, TComp, TUniform, TArg>
     where TPredicate : IFilterPredicate
     where TComp : IEntityUniformUpdate<TUniform, TArg>
 {
-    void IRunner.RunArchetypical(Array array, Archetype b, World world, int start, int length)
+    void IRunner.RunArchetypical(in ComponentStorageRecord array, Archetype b, World world, int start, int length)
     {
         using var argumentLease = ComponentSparseSet<TArg>.Borrow(world);
         ref EntityIDOnly entityIds = ref Unsafe.Add(ref b.GetEntityDataReference(), start);
-        ref TComp comp = ref Unsafe.Add(ref IRunner.GetComponentStorageDataReference<TComp>(array), start);
+        ref TComp comp = ref Unsafe.Add(ref IRunner.GetComponentStorageDataReference<TComp>(in array), start);
 
         ref ComponentSparseSetBase first = ref MemoryMarshal.GetArrayDataReference(world.WorldSparseSetTable);
 

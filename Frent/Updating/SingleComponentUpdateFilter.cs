@@ -1,4 +1,4 @@
-using Frent.Collections;
+﻿using Frent.Collections;
 using Frent.Core;
 using Frent.Core.Archetypes;
 using Frent.Updating.Runners;
@@ -106,7 +106,7 @@ internal class SingleComponentUpdateFilter : IComponentUpdateFilter
                         if (archetype.EntityCount == 0)
                             continue;
 
-                        Array buffer = archetype.Components.UnsafeArrayIndex(storageIndex).Buffer;
+                        ref ComponentStorageRecord buffer = ref archetype.Components.UnsafeArrayIndex(storageIndex);
 
                         foreach (var runner in _normalRunners)
                         {
@@ -135,7 +135,7 @@ internal class SingleComponentUpdateFilter : IComponentUpdateFilter
                             continue;
                         }
 
-                        Array buffer = archetype.Components.UnsafeArrayIndex(storageIndex).Buffer;
+                        ref ComponentStorageRecord buffer = ref archetype.Components.UnsafeArrayIndex(storageIndex);
 
                         // average joe methods
                         foreach (var runner in _normalRunners)
@@ -282,7 +282,7 @@ internal class SingleComponentUpdateFilter : IComponentUpdateFilter
                 if (componentIndex == 0)
                     continue;
 
-                Array buffer = archetype.Components.UnsafeArrayIndex(componentIndex).Buffer;
+                ref ComponentStorageRecord buffer = ref archetype.Components.UnsafeArrayIndex(componentIndex);
                 int entitiesToUpdate = archetype.EntityCount - initalEntityCount;
                 if (entitiesToUpdate == 0)
                     continue;

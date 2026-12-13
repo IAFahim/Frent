@@ -237,10 +237,7 @@ partial struct Entity
         if (compIndex == 0)
             goto doesntExist;
 
-        T[] storage = UnsafeExtensions.UnsafeCast<T[]>(
-            entityLocation.Archetype.Components.UnsafeArrayIndex(compIndex).Buffer);
-
-        value = new Ref<T>(storage, entityLocation.Index);
+        value = entityLocation.Archetype.Components.UnsafeArrayIndex(compIndex).RefAt<T>(entityLocation.Index);
         return true;
 
     doesntExist:

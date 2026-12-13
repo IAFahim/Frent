@@ -56,19 +56,14 @@ internal sealed partial class Archetype
         {
             FrentExceptions.Throw_ComponentNotFoundException<T>();
         }
-        var arr = UnsafeExtensions.UnsafeCast<T[]>(components.UnsafeArrayIndex(index).Buffer);
-#if NETSTANDARD
-        return arr.AsSpan(0, NextComponentIndex);
-#else
-        return MemoryMarshal.CreateSpan(ref MemoryMarshal.GetArrayDataReference(arr), NextComponentIndex);
-#endif
+        return components.UnsafeArrayIndex(index).AsSpan<T>(NextComponentIndex);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal ref T GetComponentDataReference<T>()
     {
         int index = GetComponentIndex<T>();
-        return ref MemoryMarshal.GetArrayDataReference(UnsafeExtensions.UnsafeCast<T[]>(Components.UnsafeArrayIndex(index).Buffer));
+        return ref Components.UnsafeArrayIndex(index).DataReference<T>();
     }
 
 
@@ -178,7 +173,7 @@ internal sealed partial class Archetype
             var destination = Components;
             var source = deferredCreationArchetype.Components;
             for (int i = 1; i < destination.Length; i++)
-                Array.Copy(source[i].Buffer, 0, destination[i].Buffer, spillStart, spillCount);
+                source[i].CopyTo(0, in destination[i], spillStart, spillCount);
 
             deferredCreationArchetype._entities
                 .AsSpan(0, spillCount)
@@ -213,7 +208,7 @@ internal sealed partial class Archetype
         if (spillCount > 0)
         {
             foreach (var component in deferredCreationArchetype.Components.AsSpan(1))
-                component.BufferManager.ClearCopiedReferences(component.Buffer, spillCount);
+                component.ClearCopiedReferences(spillCount);
         }
 
         deferredCreationArchetype._deferredSpillStart = 0;
@@ -324,6 +319,13 @@ internal sealed partial class Archetype
         CopyBitset(this, this, args.FromIndex, args.ToIndex);
         MoveLinks(world, this, null, args.ToIndex, args.FromIndex, 0);
         return _entities.UnsafeArrayIndex(args.ToIndex) = _entities.UnsafeArrayIndex(args.FromIndex);
+    }
+
+    internal void FreeStorage()
+    {
+        var components = Components;
+        for (int i = 1; i < components.Length; i++)
+            components[i].Free();
     }
 
     internal void ReleaseArrays(bool isDeferredCreate)

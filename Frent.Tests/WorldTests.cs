@@ -60,8 +60,12 @@ internal class WorldTests
     
         Memory.Record();
         world.EnsureCapacity(EntityType.EntityTypeOf([Component<int>.ID, Component<long>.ID], []), EntitiesToAllocate);
-        world.Create<int, long>(default, default).Delete();
-        Memory.AllocatedAtLeast(EntitiesToAllocate * (sizeof(int) + sizeof(long) + Unsafe.SizeOf<EntityLocation>()));
+        Entity first = world.Create<int, long>(default, default);
+        var archetype = world.EntityTable[first.EntityID].Archetype;
+        first.Delete();
+        Memory.AllocatedAtLeast(EntitiesToAllocate * Unsafe.SizeOf<EntityLocation>());
+        That(archetype.GetComponentStorage<int>().Capacity, Is.GreaterThanOrEqualTo(EntitiesToAllocate));
+        That(archetype.GetComponentStorage<long>().Capacity, Is.GreaterThanOrEqualTo(EntitiesToAllocate));
 
         Memory.Record();
         for (int i = 0; i < EntitiesToAllocate - 1; i++) 

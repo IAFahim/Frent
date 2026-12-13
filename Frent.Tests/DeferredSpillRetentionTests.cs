@@ -1,6 +1,7 @@
-using Frent.Components;
+﻿using Frent.Components;
 using Frent.Core.Archetypes;
 using Frent.Systems;
+using System.Runtime.CompilerServices;
 
 namespace Frent.Tests;
 
@@ -38,12 +39,12 @@ internal sealed class DeferredSpillRetentionTests
 
         Assert.That(slots, Is.EqualTo(new[] { 0, 1, 2 }));
         Assert.That(world.WorldArchetypeTable[live.ID.RawIndex].DeferredCreationArchetype, Is.SameAs(temporary));
-        var classBuffer = (Payload[])temporary!.GetComponentStorage<Payload>().Buffer;
-        var mixedBuffer = (Wrapped[])temporary.GetComponentStorage<Wrapped>().Buffer;
-        var scalarBuffer = (int[])temporary.GetComponentStorage<int>().Buffer;
+        var classBuffer = (Payload[])temporary!.GetComponentStorage<Payload>().Buffer!;
+        var mixedBuffer = (Wrapped[])temporary.GetComponentStorage<Wrapped>().Buffer!;
+        Span<int> scalarBuffer = temporary.GetComponentStorage<int>().AsSpan<int>(rows.Length);
         Assert.That(classBuffer, Is.Not.SameAs(live.GetComponentStorage<Payload>().Buffer));
         Assert.That(mixedBuffer, Is.Not.SameAs(live.GetComponentStorage<Wrapped>().Buffer));
-        Assert.That(scalarBuffer, Is.Not.SameAs(live.GetComponentStorage<int>().Buffer));
+        Assert.That(Unsafe.AreSame(ref temporary.GetComponentStorage<int>().DataReference<int>(), ref live.GetComponentStorage<int>().DataReference<int>()), Is.False);
         Assert.That(seed.Get<Payload>(), Is.SameAs(seedValue));
         Assert.That(seed.Get<int>(), Is.EqualTo(17));
         for (int i = 0; i < rows.Length; i++)
@@ -59,8 +60,8 @@ internal sealed class DeferredSpillRetentionTests
             Assert.That(scalarBuffer[i], Is.EqualTo(100 + i));
         }
         foreach (Entity row in rows) row.Delete();
-        var liveClass = (Payload[])live.GetComponentStorage<Payload>().Buffer;
-        var liveMixed = (Wrapped[])live.GetComponentStorage<Wrapped>().Buffer;
+        var liveClass = (Payload[])live.GetComponentStorage<Payload>().Buffer!;
+        var liveMixed = (Wrapped[])live.GetComponentStorage<Wrapped>().Buffer!;
         for (int i = 0; i < rows.Length; i++)
         {
             Assert.That(values[i].Destroys, Is.EqualTo(1));

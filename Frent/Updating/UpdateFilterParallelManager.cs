@@ -177,7 +177,7 @@ internal partial class UpdateFilter
                             Debug.Assert(method.Index < archetype.Components.Length);
 
                             method.Runner.RunArchetypical(
-                                Unsafe.Add(ref storageStart, method.Index).Buffer,
+                                Unsafe.Add(ref storageStart, method.Index),
                                 archetype,
                                 world,
                                 archetypeStart,
@@ -198,7 +198,7 @@ internal partial class UpdateFilter
                             {
                                 Debug.Assert(method.Index < archetype.Components.Length);
 
-                                method.Runner.RunArchetypical(Unsafe.Add(ref storageStart, method.Index).Buffer, archetype, world, 0, archetype.EntityCount);
+                                method.Runner.RunArchetypical(Unsafe.Add(ref storageStart, method.Index), archetype, world, 0, archetype.EntityCount);
                             }
                         }
                     }
