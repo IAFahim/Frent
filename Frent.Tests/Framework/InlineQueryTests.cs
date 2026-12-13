@@ -159,6 +159,26 @@ internal class InlineQueryTests
     }
 
     [Test]
+    public void Delegate_SparseStorageGrowsDuringQuery_KeepsLaterWrites()
+    {
+        using World world = new();
+        var a = world.Create(new Struct1(1), new SparseValue(5));
+        var b = world.Create(new Struct1(2), new SparseValue(7));
+        int calls = 0;
+
+        world.Query<Struct1, SparseValue>().Delegate((ref SparseValue value) =>
+        {
+            value.Value++;
+            if (++calls == 1)
+                for (int i = 0; i < 16; i++)
+                    world.Create(new Struct1(i), new SparseValue(0));
+        });
+
+        That(a.Get<SparseValue>().Value, Is.EqualTo(6));
+        That(b.Get<SparseValue>().Value, Is.EqualTo(8));
+    }
+
+    [Test]
     public void InlineWithEntities_SparseExclusion_SkipsEntities()
     {
         using World world = new();
