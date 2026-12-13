@@ -17,7 +17,7 @@ internal sealed partial class Archetype
     internal ArchetypeID ID => _archetypeID;
     internal ImmutableArray<ComponentID> ArchetypeTypeArray => _archetypeID.Types;
     internal ImmutableArray<TagID> ArchetypeTagArray => _archetypeID.Tags;
-    internal EntityIDOnly[] EntityIDArray => _entities;
+    internal NativeColumn<EntityIDOnly> EntityIDArray => _entities;
     internal Bitset[] BitsetArray => _sparseBits;
     internal string DebuggerDisplayString => $"Archetype Count: {EntityCount} Types: {string.Join(", ", ArchetypeTypeArray.Select(t => t.Type.Name))} Tags: {string.Join(", ", ArchetypeTagArray.Select(t => t.Type.Name))}";
     internal int EntityCount => NextComponentIndex;
@@ -71,7 +71,7 @@ internal sealed partial class Archetype
     internal ref EntityIDOnly CreateEntityLocation(EntityFlags flags, out EntityLocation entityLocation)
     {
         if (_entities.Length == NextComponentIndex)
-            Resize(_entities.Length * 2);
+            Resize(Math.Max(1, _entities.Length * 2));
 
         entityLocation.Archetype = this;
         entityLocation.Index = NextComponentIndex;
@@ -218,7 +218,7 @@ internal sealed partial class Archetype
 
     private void Resize(int newLen)
     {
-        Array.Resize(ref _entities, newLen);
+        _entities.Resize(newLen);
         var runners = Components;
         for (int i = 1; i < runners.Length; i++)
             runners[i].ResizeBuffer(newLen);
@@ -231,7 +231,7 @@ internal sealed partial class Archetype
 #endif
         int newLen = checked(Math.Max(1, _entities.Length) * 2);
         //we only need to resize the EntityIDOnly array when future total entity count is greater than capacity
-        Array.Resize(ref _entities, newLen);
+        _entities.Resize(newLen);
         var runners = Components;
         for (int i = 1; i < runners.Length; i++)
             runners[i].ResizeBuffer(newLen);
@@ -244,7 +244,7 @@ internal sealed partial class Archetype
             return;
         }
 
-        Array.Resize(ref _entities, count);
+        _entities.Resize(count);
         var runners = Components;
         for (int i = 1; i < runners.Length; i++)
         {
@@ -326,11 +326,11 @@ internal sealed partial class Archetype
         var components = Components;
         for (int i = 1; i < components.Length; i++)
             components[i].Free();
+        _entities.Free();
     }
 
     internal void ReleaseArrays(bool isDeferredCreate)
     {
-        _entities = [];
         var comprunners = Components;
         for (int i = 1; i < comprunners.Length; i++)
             comprunners[i].Release(this, isDeferredCreate);
@@ -378,12 +378,8 @@ internal sealed partial class Archetype
     internal Span<EntityIDOnly> GetEntitySpan()
     {
         Debug.Assert(NextComponentIndex <= _entities.Length);
-#if NETSTANDARD2_1
         return _entities.AsSpan(0, NextComponentIndex);
-#else
-        return MemoryMarshal.CreateSpan(ref MemoryMarshal.GetArrayDataReference(_entities), NextComponentIndex);
-#endif
     }
 
-    internal ref EntityIDOnly GetEntityDataReference() => ref MemoryMarshal.GetArrayDataReference(_entities);
+    internal ref EntityIDOnly GetEntityDataReference() => ref _entities.DataReference;
 }

@@ -15,7 +15,7 @@ partial class Archetype(ArchetypeID archetypeID, ComponentStorageRecord[] compon
     //we include version
     //this is so we dont need to lookup
     //the world table every time
-    private EntityIDOnly[] _entities = isTempCreateArchetype ? Array.Empty<EntityIDOnly>() : new EntityIDOnly[1];
+    private NativeColumn<EntityIDOnly> _entities = new(isTempCreateArchetype ? 0 : 1);
 
     //8
     //information for tag existence & component index per id

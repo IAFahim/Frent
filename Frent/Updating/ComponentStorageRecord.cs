@@ -26,7 +26,6 @@ internal unsafe struct ComponentStorageRecord
         return ref MemoryMarshal.GetArrayDataReference(UnsafeExtensions.UnsafeCast<T[]>(Buffer!));
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
     private static void ThrowMissingStorage() => throw new NullReferenceException();
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
