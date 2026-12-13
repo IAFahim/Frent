@@ -1,0 +1,9 @@
+{
+    "name": "FrentParity.Editor",
+    "references": [
+        "FrentParity"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ]
+}
