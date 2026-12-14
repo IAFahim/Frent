@@ -215,5 +215,7 @@ namespace Frent.Native
         public const int CreateCacheSize = 64;
         public fixed ulong CreateCacheKey[CreateCacheSize];
         public fixed long CreateCacheArch[CreateCacheSize];
+
+        public JobTracker* Jobs;         // job dependency tracker, created by the first scheduled job (null = none)
     }
 }

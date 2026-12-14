@@ -127,7 +127,7 @@ namespace Frent.Native
     /// are handed out in batches through one atomic counter. The caller works too, and it only waits for helpers that
     /// actually joined: a helper that starts after the work is gone leaves without touching it. So a small job never waits
     /// for a thread to wake up, and nested or concurrent calls cannot deadlock on a busy pool.
-    /// One pooled runner per body type; steady-state calls do not allocate on .NET Core 3+.
+    /// A few pooled runners per body type (8 slots); steady-state calls do not allocate on .NET Core 3+.
     /// </summary>
     internal sealed class ParallelRunner<TBody>
 #if NETCOREAPP3_0_OR_GREATER
@@ -137,7 +137,8 @@ namespace Frent.Native
     {
         private const int OpenBit = 1 << 30;
 
-        private static ParallelRunner<TBody>? s_pooled;
+        // a few pooled runners per body type, so jobs of one type that run at the same time (async jobs) do not allocate
+        private static readonly ParallelRunner<TBody>?[] s_pool = new ParallelRunner<TBody>?[8];
 
         private TBody _body;
         private int _total;
@@ -177,7 +178,7 @@ namespace Frent.Native
                 return;
             }
 
-            ParallelRunner<TBody> r = Interlocked.Exchange(ref s_pooled, null) ?? new ParallelRunner<TBody>();
+            ParallelRunner<TBody> r = Rent();
             r._body = body;
             r._total = total;
             r._batch = batch;
@@ -211,9 +212,27 @@ namespace Frent.Native
             Exception? error = r._error;
             r._body = default;
             r._error = null;
-            Volatile.Write(ref s_pooled, r);
+            Return(r);
             if (error != null)
                 throw new AggregateException("A parallel job threw.", error);
+        }
+
+        private static ParallelRunner<TBody> Rent()
+        {
+            ParallelRunner<TBody>?[] pool = s_pool;
+            for (int i = 0; i < pool.Length; i++)
+            {
+                ParallelRunner<TBody>? r = Interlocked.Exchange(ref pool[i], null);
+                if (r != null) return r;
+            }
+            return new ParallelRunner<TBody>();
+        }
+
+        private static void Return(ParallelRunner<TBody> r)
+        {
+            ParallelRunner<TBody>?[] pool = s_pool;
+            for (int i = 0; i < pool.Length; i++)
+                if (Interlocked.CompareExchange(ref pool[i], r, null) == null) return;
         }
 
         /// <summary>Thread-pool entry point.</summary>

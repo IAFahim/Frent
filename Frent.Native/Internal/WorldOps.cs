@@ -50,6 +50,7 @@ namespace Frent.Native
 
         public static void DestroyWorld(WorldData* w)
         {
+            if (w->Jobs != null) JobSync.DisposeWorld(w);
             NativeAllocator a = w->Allocator;
 
             for (int i = 0; i < w->ArchetypeCount; i++)
@@ -650,7 +651,7 @@ namespace Frent.Native
                     if (w->ChunkTableCount == w->ChunkTableCapacity)
                     {
                         int newCap = w->ChunkTableCapacity * 2;
-                        w->ChunkTable = (ChunkSlot*)Mem.Realloc(w->Allocator, w->ChunkTable,
+                        w->ChunkTable = (ChunkSlot*)JobSync.Realloc(w, w->ChunkTable,
                             (long)w->ChunkTableCapacity * sizeof(ChunkSlot), (long)newCap * sizeof(ChunkSlot), (long)w->ChunkTableCount * sizeof(ChunkSlot));
                         w->ChunkTableCapacity = newCap;
                     }
@@ -797,7 +798,7 @@ namespace Frent.Native
             long newBytes = (long)newCap * sizeof(EntityRecord);
             var table = (EntityRecord*)Mem.Alloc(w->Allocator, newBytes, TableAlign(newBytes));
             Mem.Copy(table, w->Entities, (long)w->EntityHighWater * sizeof(EntityRecord));
-            Mem.Free(w->Allocator, w->Entities, oldBytes, TableAlign(oldBytes));
+            JobSync.FreeOrRetire(w, w->Entities, oldBytes, TableAlign(oldBytes));
             w->Entities = table;
             w->EntityCapacity = newCap;
         }
@@ -859,6 +860,7 @@ namespace Frent.Native
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static Entity CreateEntity(WorldData* w, ArchetypeData* a, bool zero, out ChunkHeader* chunk, out int row)
         {
+            if (w->Jobs != null && w->Jobs->InFlight != 0) JobSync.Archetype(w, a);
             int idx = AllocEntityIndex(w, out int version);
             ChunkHeader* c = AddRow(w, a, out row);
             var e = new Entity(idx, version);
@@ -886,6 +888,7 @@ namespace Frent.Native
         public static void CreateEntities(WorldData* w, ArchetypeData* a, Entity* output, int count)
         {
             if (count <= 0) return;
+            if (w->Jobs != null && w->Jobs->InFlight != 0) JobSync.Archetype(w, a);
             int fromHighWater = count - w->FreeCount;
             if (fromHighWater > 0 && w->EntityHighWater + fromHighWater > w->EntityCapacity)
                 GrowEntities(w, w->EntityHighWater + fromHighWater);
@@ -961,6 +964,7 @@ namespace Frent.Native
             EntityRecord* r = GetRecordChecked(w, e);
             uint loc = r->Location;
             ChunkSlot slot = w->ChunkTable[loc >> RowBits];
+            if (w->Jobs != null && w->Jobs->InFlight != 0) JobSync.Archetype(w, slot.Archetype);
             if (slot.Archetype->CleanupCount != 0) { DestroyToCleanup(w, r, e, slot); return; }
             if (slot.Archetype->BufferCount != 0) BufferOps.FreeRow(w, slot.Archetype, slot.Chunk, (int)(loc & RowMask));
             RemoveRow(w, slot.Archetype, slot.Chunk, (int)(loc & RowMask));
@@ -987,6 +991,7 @@ namespace Frent.Native
         /// <summary>Destroys every entity of an archetype without moving any data.</summary>
         public static void DestroyAllInArchetype(WorldData* w, ArchetypeData* a)
         {
+            if (w->Jobs != null && w->Jobs->InFlight != 0) JobSync.Archetype(w, a);
             if (a->CleanupCount != 0)
             {
                 // entities holding cleanup components move to the cleanup archetype in bulk (already there: no-op)
@@ -1049,6 +1054,7 @@ namespace Frent.Native
             ChunkSlot slot = w->ChunkTable[r->ChunkId];
             ArchetypeData* src = slot.Archetype;
             if (type.IsBuffer && value != null) ThrowBufferValue();
+            if (w->Jobs != null && w->Jobs->InFlight != 0) JobSync.ArchetypeAndType(w, src, type.TypeIndex);
             int off = OffsetOf(src, type.TypeIndex);
             if (off >= 0)
             {
@@ -1082,6 +1088,7 @@ namespace Frent.Native
             EntityRecord* r = GetRecordChecked(w, e);
             ChunkSlot slot = w->ChunkTable[r->ChunkId];
             ArchetypeData* src = slot.Archetype;
+            if (w->Jobs != null && w->Jobs->InFlight != 0) JobSync.Archetype(w, src);
             if (OffsetOf(src, type.TypeIndex) < 0)
                 return;
             ArchetypeEdge* edge = GetRemoveEdge(w, src, type);
@@ -1327,6 +1334,7 @@ namespace Frent.Native
             var mask = (ulong*)Mem.AlignUp8(scratch + sizeof(ArchFilter));
             try
             {
+                if (w->Jobs != null && w->Jobs->InFlight != 0) JobSync.Archetypes(w, snapshot, n, type.TypeIndex);
                 if (add) CheckBulkAddForCleanup(w, q, snapshot, n, type, filter, mask);
                 for (int i = 0; i < n; i++)
                 {

@@ -169,6 +169,52 @@ order inside one key. Use one sort key per chunk or per job index, so that one t
 the commands per entity, so an entity that gains three components moves to its final archetype once. A buffer that
 only sets values skips the grouping.
 
+## Async jobs and dependency tracking
+
+The `Schedule*` calls start a job on the thread pool and return a `JobHandle` at once. The blocking calls above stay as
+they are.
+
+```csharp
+// The world tracks what each job reads and writes, so the second job waits for the first one by itself.
+JobHandle move = moving.ScheduleForEach<Move, Position, Velocity>(default);          // writes Position, Velocity
+JobHandle damp = moving.ScheduleForEach<Damp, Velocity, Position>(default);          // runs after move
+JobHandle cull = living.Schedule(new Reap { Writer = ecb.AsParallelWriter(), Health = ComponentType<Health>.Value },
+                                 ComponentAccess.Read<Health>());                    // may run next to both
+world.CreateEntity(new Bullet());       // another archetype: does not wait for any of the jobs
+damp.Complete();                        // runs it here if no thread has started it yet, else waits
+cull.Complete();
+ecb.Playback(ref world);                // complete the jobs that record into a buffer before playing it back
+world.CompleteAllJobs();                // end of frame: wait for the rest and rethrow anything they threw
+```
+
+* `JobHandle` is a blittable pointer plus generation; `default` is complete. `IsCompleted` is job-callable.
+  `Complete()` runs the job (and any dependency nobody started) on the calling thread or waits for the thread that runs
+  it, then rethrows the job's exceptions, and those of finished dependencies that nobody saw, in one `AggregateException`.
+  Each exception is thrown once.
+* `JobHandle.CombineDependencies(a, b)` (also three handles, a pointer and count, or a span) gives one handle for
+  several jobs; `JobHandle.CompleteAll` completes several.
+* Entry points: `query.Schedule(chunkJob, access, dependsOn)`, `query.ScheduleForEach<TJob, T1..T4>` and
+  `ScheduleForEachWithEntity`, `world.ScheduleParallelFor(job, count, access, dependsOn)`, and
+  `NativeJobs.Schedule(job, count, dependsOn)` for work that no world tracks. Each has an overload that takes
+  `ScheduleOptions`. The query's chunk list is copied when the job is scheduled. `ScheduleForEach` applies the query's
+  enabled-state filter row by row at run time, exactly like `ScheduleParallelForEach`; a scheduled chunk job sees the
+  query through `ChunkView.GetEnabledMask`.
+* `ComponentAccess` lists the types a job reads and writes (up to 32 each): `ComponentAccess.Read<T>()`, `Write<T>()`,
+  `FromQuery(desc)`, `AndRead`, `AndWrite`, `|`. `FromQuery` reads the same types as `SystemDesc.ReadQuery`: All, Any,
+  WithDisabled, WithPresent and the enableable Without types (their enable bits), unless the query ignores the enabled
+  state. A job waits for the last writer of every type it reads and for the last
+  writer and the readers of every type it writes. ForEach jobs use the query's types as reads and their `T1..T4` as
+  writes, plus an optional extra set, for example types read through a `ComponentLookup`. An empty set means "touches
+  everything": the job waits for every job in flight and every later job waits for it.
+* Structural changes (create, destroy, add, remove, bulk changes by query, command buffer playback) complete only the jobs
+  whose types or query types meet the archetypes being changed. Jobs on other archetypes keep running. The check is one
+  null check and one counter read when no job is in flight.
+* `world.CompleteJobs(access)` completes the jobs that conflict with an access set, for example before main-thread
+  component reads. `world.CompleteAllJobs()` completes everything and rethrows unobserved exceptions.
+  `world.JobsInFlight` counts unfinished jobs. `Dispose` completes all jobs first.
+* After warm-up, `Schedule` and `Complete` allocate nothing on `net8.0`/`net10.0`. Job records, continuation nodes and
+  the ready queue live in native memory with generation counters, so a stale handle reads as complete.
+
 ## Systems
 
 A system is a struct that implements `ISystem`. You register it with a `SystemDesc` that lists what it reads and
@@ -258,6 +304,7 @@ world.RemoveComponent<NativeHandle>(dead); // last cleanup component removed: th
 | `ComponentLookup<T>` | `ComponentLookup<T>` |
 | `EntityCommandBuffer`, `.AsParallelWriter()` with sort keys | `EntityCommandBuffer`, `.AsParallelWriter()` with sort keys |
 | `ISystem`, system groups, `JobHandle` dependencies | `ISystem`, `SystemDesc`, `SystemScheduler`, `DependencyHandle` |
+| `JobHandle`, `IJobChunk.Schedule`, `CompleteDependency` | `JobHandle`, `query.Schedule` / `ScheduleForEach`, `ComponentAccess`, `world.CompleteJobs` |
 | `IJobParallelFor` | `IParallelForJob` with `NativeJobs.ParallelFor` |
 | `IEnableableComponent`, `SetComponentEnabled`, `IsComponentEnabled` | same names, on `NativeWorld`, `ComponentLookup<T>`, `ChunkView` and the command buffer |
 | `WithDisabled`, `WithPresent`, `EntityQueryOptions.IgnoreComponentEnabledState` | `WithDisabled`, `WithPresent`, `QueryOptions.IgnoreEnabledState` |
@@ -274,7 +321,8 @@ Some behaviour differs from Unity:
 * `chunk.Entities[i]` builds the `Entity` from the 4-byte index stored in the chunk and the version in the entity
   table. `chunk.Entities.Indices` is the raw `int*` index column.
 * Systems declare their access by hand in a `SystemDesc`; nothing checks that a system stays inside it. Safety handles
-  do not exist here. `ScheduleParallel` blocks until the job is done.
+  do not exist here. `ScheduleParallel` blocks until the job is done; the async `Schedule*` calls return a `JobHandle`,
+  and the world derives their dependencies from the `ComponentAccess` you declare, which nothing checks either.
 * Debug builds define `FRENT_NATIVE_CHECKS`, which turns on bounds and liveness checks in `ComponentLookup` and
   `ChunkView`. Release builds compile those checks away. The world's own public methods always check their arguments.
 
@@ -292,8 +340,8 @@ Some behaviour differs from Unity:
   compile, so job code should use the `ComponentType` overloads and stay off these error paths.
 * Job-callable members: `NativeQuery.GetChunk(i)`, `NativeQuery.CachedChunkCount`, everything on `ChunkView` and
   `Archetype`, `ComponentLookup<T>` (indexer, `TryGetComponent`, `HasComponent`, `Exists`, `SetComponent`),
-  `EntityCommandBuffer.ParallelWriter` (with the `ComponentType` overloads, `ForThread`), `SystemDesc.ConflictsWith` and
-  `DependencyHandle.IsCompleted`.
+  `EntityCommandBuffer.ParallelWriter` (with the `ComponentType` overloads, `ForThread`), `SystemDesc.ConflictsWith`,
+  `DependencyHandle.IsCompleted`, `JobHandle.IsCompleted` and `ComponentAccess` (a blittable struct).
 * Main-thread only: anything that creates or destroys entities, changes components or builds queries on `NativeWorld`,
   `NativeQuery.UpdateChunkCache()`, `ForEach`/`RunChunks`/`ScheduleParallel*`, `EntityCommandBuffer.Playback` and
   `SystemScheduler` (a managed class). `ScheduleParallel*` may also be called from inside a running system.
@@ -369,5 +417,11 @@ by reading `ComponentType<T>.Value` once on the main thread.
 * At most 128 components per archetype, 16 types per query list and 65,535 registered component types.
 * At most 1,048,576 chunks (16 GiB of chunk memory) per world, because an entity's location packs the chunk id into
   20 bits.
+* The async job system runs on the .NET thread pool, not on Unity's job system. Blocking calls
+  (`ScheduleParallel`, `ForEach`, `GetComponent`, `SetComponent`, `ComponentLookup` on the main thread) and the `SystemScheduler` do
+  not wait for async jobs: call `CompleteJobs(access)` first. Jobs from `NativeJobs.Schedule` are not tracked by any
+  world. A command buffer that jobs record into must have those jobs completed before `Playback`.
+* An empty async job costs about 0.6 to 1 microsecond end to end on the test machine (see
+  `Frent.Native.Perf/results-jobs.md`), so a job should cover at least tens of microseconds of work.
 * Bulk add, remove and destroy by query run on the main thread. The command buffer has no query-level commands.
 * The tag fast path needs both archetypes to have at most 16 component types. Above that a tag change copies rows.

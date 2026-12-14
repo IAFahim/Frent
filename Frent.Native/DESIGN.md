@@ -111,7 +111,19 @@ public unsafe struct NativeQuery                         // blittable; valid unt
 
 public struct ScheduleOptions { public int MaxThreads; public int MinItemsPerThread; public int BatchesPerThread; }
 public interface IParallelForJob { void Execute(int start, int end, int threadIndex); }
-public static class NativeJobs { ParallelFor<TJob>(ref TJob job, int count[, in ScheduleOptions]); int CurrentThreadIndex { get; } }
+public static class NativeJobs { ParallelFor<TJob>(ref TJob job, int count[, in ScheduleOptions]); int CurrentThreadIndex { get; }
+                                 JobHandle Schedule<TJob>(TJob job, int count, JobHandle dependsOn = default[, in ScheduleOptions]); } // untracked
+
+// async jobs (see "Jobs and dependency tracking" below)
+public readonly unsafe struct JobHandle { bool IsCompleted { get; } void Complete();       // default = complete; IsCompleted job-callable
+    static JobHandle CombineDependencies(a, b[, c]) / (JobHandle*, int) / (ReadOnlySpan<JobHandle>); static void CompleteAll(...); }
+public unsafe struct ComponentAccess { Read<T>(); Write<T>(); Read(ComponentType); Write(ComponentType); FromQuery(in QueryDesc);
+    FromSystem(in SystemDesc); AndRead/AndWrite/AndQuery; operator |; bool ConflictsWith(in ComponentAccess); }  // empty = everything
+// NativeQuery: JobHandle Schedule<TJob>(TJob chunkJob, in ComponentAccess access, JobHandle dependsOn = default[, in ScheduleOptions]);
+//              JobHandle ScheduleForEach<TJob, T1..T4>(job, dependsOn = default) / (job, dependsOn, in options) / (job, in ComponentAccess extra, dependsOn, in options);
+//              JobHandle ScheduleForEachWithEntity<TJob, T1..T4>(...);   same overloads
+// NativeWorld: JobHandle ScheduleParallelFor<TJob>(TJob job, int count, in ComponentAccess access, JobHandle dependsOn = default[, in ScheduleOptions]);
+//              void CompleteAllJobs(); void CompleteJobs(in ComponentAccess access); int JobsInFlight { get; }
 
 // systems (.NET-side orchestration; descriptions and handles are blittable)
 public unsafe struct SystemDesc { FromQuery(in QueryDesc); Read(ComponentType); Write(ComponentType); Read<T>(); Write<T>();
@@ -407,6 +419,38 @@ This section records the choices made while implementing the contract above. See
   to enabled, as a fresh add would), and appends apply after the move in recording order, skipped when a later command
   in the group removes the buffer. Removing and re-adding a buffer in one playback frees the old heap block and starts
   empty. `AddBuffer` on an entity that already has the buffer is a no-op (it does not clear).
+* **Jobs and dependency tracking** (`Jobs.cs`, `JobsForEach.g.cs`, `Internal/JobSystem.cs`, `Internal/JobTracker.cs`):
+  `JobHandle` is `{ JobRecord*, int generation }`. Records (192 bytes) live in process-wide native pages that are
+  never freed (so a stale handle can always read its generation) and hold one 64-bit state word `generation << 32 |
+  state` (Free, Pending, Running, Done); claiming is a CAS on the whole word, so a recycled record cannot be claimed
+  through an old handle. `Pending` counts a start guard plus unfinished dependencies (up to 8 per record; more are
+  folded into "combine" records without a body). A finishing job closes its continuation list under a per-record spin
+  lock, hands each dependent its count, publishes Done and recycles the record; a dependent registered while the list
+  is closing spins until Done, which keeps "Pending == 0 implies every dependency is Done". Ready jobs go to one
+  native ring queue under a spin lock, drained by up to `max(2, ProcessorCount)` pump work items on the .NET thread
+  pool (`IThreadPoolWorkItem`, one cached object); the last pump to run dry lingers about 20 us so bursts of schedules
+  do not wake a pool thread per job, and a pool thread that finishes a job runs one dependent that became ready
+  inline. The job body runs through the same `ParallelRunner` as the blocking calls (pooled runners per body type, 8
+  slots), so one async job still fans out over helpers. `Complete` is claim-or-wait: a depth-first walk with an
+  explicit stack runs unclaimed dependencies on the calling thread and waits (spin, then a monitor with a 1 ms
+  timeout) for ones another thread runs. The managed side of a job (`JobItem<TBody>`: the job struct, the split plan
+  and a native snapshot of the query's chunk list) comes from a per-type pool and goes back as soon as the job
+  finishes, so after warm-up Schedule and Complete allocate nothing on .NET Core. Exceptions are kept in a managed map
+  keyed by record (error path only); an errored record is not recycled until its error is taken by `Complete`,
+  absorbed by a dependent that finished, or swept by `CompleteAllJobs`/`Dispose` of its world. The per-world tracker
+  (`WorldData.Jobs`, created by the first tracked schedule) keeps, under a native spin lock, the last writer and up to
+  8 readers per type index (more fold into a combine record), a "last everything" job for empty access sets, and one
+  in-flight entry per job with its type indices (access plus the query's All, Any, WithDisabled and WithPresent types
+  and the types of its enable-bit constraints, which covers enableable Without types unless the query ignores the
+  enabled state; a query that requires no type marks the entry as touching everything). Structural entry points call a
+  hook guarded by `w->Jobs != null && w->Jobs->InFlight != 0`; the hook waits only for entries whose types meet the
+  archetype(s) being changed (for `AddComponent` also the added type, for command buffer playback the archetypes the
+  commands' entities live in or are created in, plus every type the commands add, remove or set). Async ForEach reuses
+  the blocking range bodies (`ForEachParallel.g.cs`), which carry the query pointer and resolve the enabled-state
+  filter per archetype and chunk while the job runs, so async and blocking ForEach visit the same rows. A per-world
+  bitset of types known to be free of in-flight jobs, stamped with a registration epoch, makes repeated syncs cheap.
+  Entity and chunk tables that grow while jobs are in flight are retired instead of freed (a running `ComponentLookup`
+  may still read them) and freed when the in-flight count reaches zero.
 * **Systems** (`Systems.cs`, `Internal/SystemGraph.cs`, `SystemScheduler.cs`): `SystemDesc` is a 304-byte blittable
   struct with sorted read and write type lists (32 each; declaring a write removes the read), an exclusive flag and up to
   8 explicit `After` predecessors. Two systems conflict when either is exclusive or one writes a type the other reads or

@@ -702,6 +702,7 @@ namespace Frent.Native
                     }
                 }
 
+                if (w->Jobs != null && w->Jobs->InFlight != 0) JobSync.BeforePlayback(w, cmds, n);
                 if (setOnly)
                 {
                     for (int i = 0; i < n; i++) ApplyInPlace(w, cmds[i]);
