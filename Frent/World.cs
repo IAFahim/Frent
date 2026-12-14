@@ -131,10 +131,10 @@ public partial class World : IDisposable
     internal EntityFlags WorldEventFlags;
 
     internal FastStack<ArchetypeDeferredUpdateRecord> DeferredCreationArchetypes = FastStack<ArchetypeDeferredUpdateRecord>.Create(4);
-    private FastStack<ArchetypeDeferredUpdateRecord> _altDeferredCreationArchetypes = FastStack<ArchetypeDeferredUpdateRecord>.Create(4);
+    private FastStack<ArchetypeDeferredUpdateRecord> _altDeferredCreationArchetypes;
 
     internal FastStack<int> DeferredCreationEntities = FastStack<int>.Create(4);
-    private FastStack<int> _altDeferredCreationEntities = FastStack<int>.Create(4);
+    private FastStack<int> _altDeferredCreationEntities;
 
     /// <summary>
     /// The current uniform provider used when updating components/queries with uniforms.
@@ -149,7 +149,22 @@ public partial class World : IDisposable
     /// <summary>
     /// When <see langword="true"/>, entities created during <see cref="World.Update()"/>, <see cref="World.Update(Type)"/>, <see cref="World.Update{T}()"/>, and <see cref="World.UpdateComponent(ComponentID)"/> will also be updated during the same update.
     /// </summary>
-    public bool UpdateDeferredCreationEntities { get; set; }
+    public bool UpdateDeferredCreationEntities
+    {
+        get => _updateDeferredCreationEntities;
+        set
+        {
+            if (value && !_altDeferredCreationArchetypes.IsInitialized)
+            {
+                var archetypes = FastStack<ArchetypeDeferredUpdateRecord>.Create(4);
+                _altDeferredCreationEntities = FastStack<int>.Create(4);
+                _altDeferredCreationArchetypes = archetypes;
+            }
+
+            _updateDeferredCreationEntities = value;
+        }
+    }
+    private bool _updateDeferredCreationEntities;
 
     /// <summary>
     /// Gets the current number of entities managed by the world.
