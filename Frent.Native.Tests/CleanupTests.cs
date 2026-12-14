@@ -154,6 +154,23 @@ public unsafe class CleanupTests : WorldTest
     }
 
     [Test]
+    public void ChangeFilteredBulkAddToPendingEntityThrowsBeforeMoving()
+    {
+        var alive = World.CreateEntity(new CleanupA(1));
+        var pending = World.CreateEntity(new Position(), new CleanupA(2));
+        World.DestroyEntity(pending);
+        var q = World.Query().With<CleanupA>().WithChangeFilter<CleanupA>().Build().WithChangeVersion(0);
+        Assert.Throws<InvalidOperationException>(() => World.AddComponent<TagA>(q));
+        Assert.That(World.HasComponent<TagA>(alive), Is.False, "nothing moves when the add would reach a pending entity");
+        Assert.That(World.HasComponent<TagA>(pending), Is.False);
+
+        // a cleanup type may still be added to both
+        World.AddComponent(q, new CleanupB(7));
+        Assert.That(World.GetComponent<CleanupB>(alive).V, Is.EqualTo(7));
+        Assert.That(World.GetComponent<CleanupB>(pending).V, Is.EqualTo(7));
+    }
+
+    [Test]
     public void AddingToPendingEntity()
     {
         var e = World.CreateEntity(new Position(), new CleanupA(1));

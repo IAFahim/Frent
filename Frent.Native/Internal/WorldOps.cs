@@ -1458,7 +1458,11 @@ namespace Frent.Native
             {
                 // moves mark the chunks they land in, which could make a later archetype's untouched rows pass the change
                 // filter: decide what passes before anything moves
-                try { ChangeComponentForChangeFiltered(w, q, since, snapshot, n, filter, mask, type, value, add); }
+                try
+                {
+                    if (JobSync.Pending(w)) JobSync.Archetypes(w, snapshot, n, type.TypeIndex);
+                    ChangeComponentForChangeFiltered(w, q, since, snapshot, n, filter, mask, type, value, add);
+                }
                 finally { Mem.Free(w->Allocator, snapshot, bytes); }
                 return;
             }
@@ -1524,12 +1528,21 @@ namespace Frent.Native
                     ArchetypeData* a = snapshot[i];
                     if (a->EntityCount == 0) continue;
                     EnableOps.Resolve(q, a, filter, since);
-                    if (AllRowsPass(a, filter, mask)) { kind[i] = 1; continue; }
+                    // a non-cleanup add must not reach a destroyed (cleanup-pending) entity: check before anything moves
+                    bool cleanupBlocks = add && a->HasCleanupTag != 0 && OffsetOf(a, type.TypeIndex) < 0
+                        && GetAddEdge(w, a, type)->Dst->CleanupCount == a->CleanupCount;
+                    if (AllRowsPass(a, filter, mask))
+                    {
+                        if (cleanupBlocks) ThrowAddToCleanupEntity();
+                        kind[i] = 1;
+                        continue;
+                    }
                     for (int ci = 0; ci < a->ChunkCount; ci++)
                     {
                         ChunkHeader* c = a->Chunks[ci];
                         int r = EnableOps.Evaluate(filter, a, c, mask);
                         if (r == 0) continue;
+                        if (cleanupBlocks) ThrowAddToCleanupEntity();
                         int* ents = (int*)((byte*)c + a->EntityOffset);
                         for (int row = 0; row < c->Count; row++)
                         {
