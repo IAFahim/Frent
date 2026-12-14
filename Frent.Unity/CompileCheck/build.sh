@@ -22,4 +22,13 @@ for project in "$here/Runtime/CompileCheck.Runtime.csproj" "$here/TestsAndSample
     status=1
   fi
 done
+# com.frent.views compiles against the Frent project itself (netstandard2.1) in both modes; it does not use Frent.Native.
+for project in "$here/ViewsRuntime/CompileCheck.ViewsRuntime.csproj" "$here/ViewsTests/CompileCheck.ViewsTests.csproj"; do
+  if dotnet build "$project" -c Release -nologo -v:q; then
+    echo "ok   $(basename "$project") against Frent"
+  else
+    echo "FAIL $(basename "$project") against Frent"
+    status=1
+  fi
+done
 exit $status

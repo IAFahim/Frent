@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Compiles com.frent.views/Runtime against the real Frent project (netstandard2.1) and the Unity stubs. -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>9</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>Frent.Views.Unity</AssemblyName>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <FrentProject Condition="'$(FrentProject)' == ''">$(MSBuildThisFileDirectory)../../../Frent/Frent.csproj</FrentProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../com.frent.views/Runtime/**/*.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../UnityStubs/UnityStubs.csproj" />
+    <ProjectReference Include="$(FrentProject)" SetTargetFramework="TargetFramework=netstandard2.1" />
+  </ItemGroup>
+</Project>
