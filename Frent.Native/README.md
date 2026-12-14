@@ -208,6 +208,37 @@ systems.Run(world);   // the two run at the same time; then each system's comman
 * Create queries before the run. Make structural changes through the command buffer, or directly only in an exclusive
   system. The scheduler refreshes query caches before the run and after each exclusive system.
 
+## Cleanup components
+
+A component struct that implements the empty `ICleanupComponent` interface survives destruction. Destroying an entity
+that holds one keeps the entity alive with only its cleanup components plus the `CleanupEntity` tag, so a system can
+find it, release what it owns and then remove the cleanup component, which frees the entity for real.
+
+```csharp
+struct NativeHandle : ICleanupComponent { public long Id; }
+
+Entity e = world.CreateEntity(new Position(), new NativeHandle { Id = 42 });
+world.DestroyEntity(e);                 // e still exists: NativeHandle + CleanupEntity, Position is gone
+world.DestroyEntity(e);                 // no-op
+
+NativeQuery dead = world.Query().With<NativeHandle>().With<CleanupEntity>().Build();
+foreach (ChunkView chunk in dead.GetChunkIterator()) { /* release chunk.GetComponents<NativeHandle>(...)[i].Id */ }
+world.RemoveComponent<NativeHandle>(dead); // last cleanup component removed: the entities are freed
+```
+
+* The pending entity keeps its handle and version, still counts in `EntityCount` and `Exists` returns true.
+* Live code usually filters with `Without<CleanupEntity>()` when it queries a cleanup type.
+* Adding a non-cleanup component to a pending entity throws; adding or setting cleanup components is allowed.
+* `CleanupEntity` cannot be added or removed by user code, or used to build an archetype; queries may use it.
+* The same rules hold for `DestroyEntities(query)`, bulk remove by query and command buffer playback (a destroy and a
+  later remove of the last cleanup component in one buffer free the entity in one step).
+* A cleanup component may also be enableable. Its enabled state survives the destroy, a disabled cleanup component
+  still keeps the entity alive, and queries see pending entities with the usual enabled-state rules (`With<C>` only
+  while C is enabled, `WithDisabled<C>`, `WithPresent<C>`).
+* A dynamic buffer is a cleanup buffer when its element type implements `ICleanupComponent`
+  (`struct Handle : IBufferElementData, ICleanupComponent`). Destroying the entity frees the heap of its other buffers
+  and keeps the cleanup buffers' contents; the entity's buffers are freed when it is freed for real.
+
 ## How it maps to Unity Entities
 
 | Unity Entities | Frent.Native |
@@ -233,7 +264,8 @@ systems.Run(world);   // the two run at the same time; then each system's comman
 | `IJobChunk` arguments `useEnabledMask` / `chunkEnabledMask`, `ChunkEntityEnumerator` | `ChunkView.GetEnabledMask(ulong*)` (returns useMask), `ChunkEntityEnumerator` |
 | `IBufferElementData`, `DynamicBuffer<T>`, `[InternalBufferCapacity]` | same names |
 | `BufferLookup<T>`, `BufferAccessor<T>`, `ecb.AppendToBuffer` | `BufferLookup<T>`, `ChunkView.GetBufferAccessor<T>`, `ecb.AppendToBuffer` |
-| Shared components, blob assets, cleanup components | not implemented |
+| Cleanup components (`ICleanupComponentData`, `ICleanupBufferElementData`, `CleanupEntity`) | `ICleanupComponent` (on a component, or on a buffer element type), `CleanupEntity` |
+| Shared components, blob assets | not implemented |
 
 Some behaviour differs from Unity:
 
@@ -319,7 +351,7 @@ by reading `ComponentType<T>.Value` once on the main thread.
 ## Not done yet
 
 * It has not been compiled or run under Unity or Burst. Burst compatibility follows the rules above but is unverified.
-* Shared components, cleanup components, blob assets and safety handles (job conflict detection) are not implemented.
+* Shared components, blob assets and safety handles (job conflict detection) are not implemented.
   The system scheduler trusts each `SystemDesc`.
 * Enableable components: at most 48 enabled-state constraints per query (16 per list). Bulk add, remove and destroy
   on a query that filters rows move the passing entities one at a time; only queries whose chunks pass whole use the

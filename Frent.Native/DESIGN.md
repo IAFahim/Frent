@@ -309,6 +309,35 @@ This section records the choices made while implementing the contract above. See
   key is recorded by one thread at a time (one key per chunk or per job index). Mixing bound and unbound writers stays
   deterministic, but inside one key the unbound (lane) commands play before the thread-bound ones, so a job should use
   one kind of writer per key.
+* **Cleanup components**: a component struct that implements the empty `ICleanupComponent` interface is a cleanup
+  component (`ComponentType.IsCleanup`, kind flag `FlagCleanup` = 4 in `_info`, recorded at registration; a buffer is
+  a cleanup buffer when its element type implements it, and a type may also be enableable). Destroying an entity that holds
+  cleanup components does not free it: it moves to its cleanup archetype (its cleanup types plus the zero-size
+  `CleanupEntity` tag), keeps its handle, version and cleanup values, drops every other component and still counts in
+  `EntityCount`. Destroying it again is a no-op. Removing its last cleanup component frees it (handle dead, slot reused);
+  adding a non-cleanup component to it throws; adding or setting cleanup components is allowed. User code cannot add or
+  remove `CleanupEntity` or create an archetype with it (direct, by query and by command buffer: constant-message
+  `InvalidOperationException`), but queries may filter on it. Each archetype stores `CleanupCount`, `HasCleanupTag`,
+  `IsCleanupEmpty` (CleanupEntity alone) and a lazily built `CleanupEdge` (an ordinary multi-type edge with a column
+  copy plan); the world stores the `CleanupEntity` type index, so playback reads no managed statics. The destroy path
+  without cleanup costs one int compare. Bulk: `DestroyEntities(query)` moves cleanup archetypes to their cleanup
+  archetype with `MoveAllInArchetype` (relabel or run copy); a bulk remove that lands in the CleanupEntity-only archetype
+  frees it with `DestroyAllInArchetype`; a bulk add of a non-cleanup type that would reach a destroyed entity throws before
+  anything moves. Command buffer playback keeps one archetype change per entity: a destroy of an entity whose walked
+  archetype has cleanup types walks the cleanup edge instead of destroying, a remove that reaches the CleanupEntity-only
+  archetype marks the entity destroyed (later commands on it act as on a dead entity), and pending values of dropped
+  columns are ignored. Deferred entities follow the same rules (a deferred entity whose cleanup ends in the same playback
+  is never created).
+  Enableable cleanup components keep their enable bit across the move (`EnableOps.CopyRow`/`CopyRange`, or the relabel
+  when the layouts match); a disabled cleanup component still keeps the entity alive, since cleanup is structural.
+  Queries treat pending entities like any other: `With<C>` sees only those with C enabled, `WithDisabled<C>`,
+  `WithPresent<C>` and `IgnoreEnabledState` work as usual, and bulk destroy/add/remove by a filtering query only touch
+  the rows that pass (the bulk-add check ignores pending rows the filter skips). Buffers: the move to the cleanup
+  archetype frees the heap of the dropped (non-cleanup) buffers through `BufferOps.FreeDropped` and keeps the cleanup
+  buffers' headers and heap blocks as they are; freeing a pending entity (last cleanup component removed, directly, in
+  bulk or by playback) frees the buffers of its row. Command buffers: SetEnabled and Append on a pending entity work
+  for cleanup types and throw for the dropped ones (missing component), like Set; AddBuffer of a non-cleanup buffer
+  throws like any non-cleanup add.
 * **Parallel scheduler** (`Internal/ParallelRunner.cs`, `QueryParallel.cs`): the matched chunks are flattened into one
   entity range (prefix sums of chunk counts). The number of workers is `clamp(entities / MinItemsPerThread, 1,
   MaxThreads)` (defaults: 16 Ki entities per worker, `Environment.ProcessorCount`), so small queries run inline on the

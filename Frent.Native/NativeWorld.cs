@@ -117,10 +117,17 @@ namespace Frent.Native
                 WorldOps.CreateEntities(_data, archetype._data, p, output.Length);
         }
 
-        /// <summary>Destroys an entity. Throws when it does not exist.</summary>
+        /// <summary>
+        /// Destroys an entity. Throws when it does not exist. An entity holding cleanup components
+        /// (<see cref="ICleanupComponent"/>) is not freed: it keeps only those components plus <see cref="CleanupEntity"/>
+        /// and is freed once its last cleanup component is removed (destroying it again is a no-op).
+        /// </summary>
         public readonly void DestroyEntity(Entity entity) => WorldOps.DestroyEntity(_data, entity);
 
-        /// <summary>Destroys every entity matching <paramref name="query"/> without moving any component data.</summary>
+        /// <summary>
+        /// Destroys every entity matching <paramref name="query"/> without moving any component data. Archetypes with
+        /// cleanup components move to their cleanup archetype in bulk instead (see <see cref="DestroyEntity"/>).
+        /// </summary>
         public readonly void DestroyEntities(NativeQuery query) => query.DestroyAll();
 
         // ------------------------------------------------------------------ bulk structural changes by query
@@ -192,7 +199,7 @@ namespace Frent.Native
         public readonly void AddComponent(Entity entity, ComponentType type, void* value)
             => WorldOps.AddComponent(_data, entity, type, value);
 
-        /// <summary>Removes a component. No-op when absent.</summary>
+        /// <summary>Removes a component. No-op when absent. Removing the last cleanup component of a destroyed entity frees it.</summary>
         public readonly void RemoveComponent(Entity entity, ComponentType type)
             => WorldOps.RemoveComponent(_data, entity, type);
 

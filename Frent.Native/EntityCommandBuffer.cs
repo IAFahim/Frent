@@ -898,12 +898,24 @@ namespace Frent.Native
                 int op = Op(p);
                 if (op == OpDestroy)
                 {
+                    if (alive && cur->CleanupCount != 0)
+                    {
+                        // holds cleanup components: walk to the cleanup archetype and stay alive (already there: no-op)
+                        if (cur->HasCleanupTag == 0)
+                        {
+                            lastEdge = WorldOps.GetCleanupEdge(w, cur);
+                            cur = lastEdge->Dst;
+                            steps++;
+                        }
+                        continue;
+                    }
                     destroyed = true;
                     continue;
                 }
                 if (op == OpCreate) ThrowCorrupt();
                 if (!alive || destroyed) WorldOps.ThrowDead(e);
                 ComponentType type = TypeOf(p);
+                if (type.TypeIndex == w->CleanupEntityType && op != OpSet) WorldOps.ThrowCleanupEntityTag();
                 bool has = WorldOps.OffsetOf(cur, type.TypeIndex) >= 0;
                 switch (op)
                 {
@@ -912,6 +924,7 @@ namespace Frent.Native
                         if (!has)
                         {
                             lastEdge = WorldOps.GetAddEdge(w, cur, type);
+                            if (cur->HasCleanupTag != 0 && lastEdge->Dst->CleanupCount == cur->CleanupCount) WorldOps.ThrowAddToCleanupEntity();
                             cur = lastEdge->Dst;
                             steps++;
                             SetPending(pending, ref pendingCount, cur, type, op == OpAdd ? p + TypedHeader : null);
@@ -930,6 +943,7 @@ namespace Frent.Native
                             steps++;
                             SetPending(pending, ref pendingCount, cur, type, null); // starts zeroed if it comes back
                             SetPendingEnable(pending, pendingCount, type.TypeIndex, true); // and enabled
+                            if (cur->IsCleanupEmpty != 0) destroyed = true; // last cleanup component of a destroyed entity
                         }
                         break;
                     case OpSet:
@@ -964,7 +978,7 @@ namespace Frent.Native
             {
                 if (rec != null)
                 {
-                    WorldOps.DestroyEntity(w, e);
+                    WorldOps.FreeEntity(w, rec, e); // cleanup was already resolved by the walk above
                     d->LastDestroys++;
                 }
                 return;

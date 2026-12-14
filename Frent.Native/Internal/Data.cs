@@ -104,6 +104,12 @@ namespace Frent.Native
         public ArchetypeEdge** RemoveEdgesDense; // [DenseEdgeLength]
         public IntMap AddEdges;          // fallback for type index >= DenseEdgeLength: type index -> ArchetypeEdge*
         public IntMap RemoveEdges;       // fallback: type index -> ArchetypeEdge*
+
+        // cleanup components (computed at creation, main thread)
+        public int CleanupCount;         // number of ICleanupComponent types
+        public int HasCleanupTag;        // 1 when CleanupEntity is one of the types (destroyed, cleanup pending)
+        public int IsCleanupEmpty;       // 1 when CleanupEntity is the only type: an entity landing here is freed
+        public ArchetypeEdge* CleanupEdge; // lazily built edge to (cleanup types + CleanupEntity), null = not built
     }
 
     /// <summary>A block of contiguous chunks. Chunks are carved from slabs and never freed individually.</summary>
@@ -195,6 +201,7 @@ namespace Frent.Native
         public int ArchetypeCount;
         public int ArchetypeCapacity;
         public IntMap ArchetypeByHash;   // hash -> first archetype index
+        public int CleanupEntityType;    // type index of CleanupEntity (copied at creation so playback reads no statics)
 
         // queries
         public QueryData** Queries;

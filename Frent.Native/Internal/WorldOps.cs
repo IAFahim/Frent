@@ -41,6 +41,7 @@ namespace Frent.Native
             w->QueryCapacity = 8;
             w->Queries = (QueryData**)Mem.Alloc(alloc, (long)w->QueryCapacity * sizeof(void*));
             w->GlobalVersion = 1;
+            w->CleanupEntityType = ComponentType<CleanupEntity>.Value.TypeIndex;
 
             // archetype 0: no components
             GetOrCreateArchetypeSorted(w, null, 0);
@@ -68,6 +69,7 @@ namespace Frent.Native
                 ArchetypeData* arch = w->Archetypes[i];
                 FreeEdges(a, arch->AddEdgesDense, arch->DenseEdgeLength, ref arch->AddEdges);
                 FreeEdges(a, arch->RemoveEdgesDense, arch->DenseEdgeLength, ref arch->RemoveEdges);
+                if (arch->CleanupEdge != null) Mem.Free(a, arch->CleanupEdge, arch->CleanupEdge->Bytes);
                 Mem.Free(a, arch->Chunks, (long)arch->ChunkListCapacity * sizeof(void*));
                 Mem.Free(a, arch, arch->BlockBytes, 64);
             }
@@ -212,6 +214,7 @@ namespace Frent.Native
             {
                 ComponentType t = types[i];
                 if (t.TypeIndex <= 0) throw new ArgumentException("Invalid component type (TypeIndex 0).");
+                if (t.TypeIndex == w->CleanupEntityType) ThrowCleanupEntityTag();
                 int j = i - 1;
                 while (j >= 0 && sorted[j].TypeIndex > t.TypeIndex)
                 {
@@ -321,7 +324,10 @@ namespace Frent.Native
                 rowSize += sorted[i].Size;
                 if (sorted[i].Size > 0) a->DataColumns[d++] = i;
                 a->Mask[sorted[i].TypeIndex >> 6] |= 1UL << (sorted[i].TypeIndex & 63);
+                if (sorted[i].TypeIndex == w->CleanupEntityType) a->HasCleanupTag = 1;
+                else if ((infos[i] & ComponentType.FlagCleanup) != 0) a->CleanupCount++;
             }
+            a->IsCleanupEmpty = a->HasCleanupTag != 0 && count == 1 ? 1 : 0;
             for (int i = 0; i < lookupLen; i++)
             {
                 a->OffsetByType[i] = -1;
@@ -545,6 +551,43 @@ namespace Frent.Native
             for (int i = 0; same && i < dst->EnableableCount; i++)
                 same = src->Types[src->EnableColumns[i]] == dst->Types[dst->EnableColumns[i]];
             e->SameLayout = same ? 1 : 0;
+            return e;
+        }
+
+        /// <summary>
+        /// Edge from <paramref name="src"/> (CleanupCount &gt; 0, no CleanupEntity) to its cleanup archetype: its cleanup
+        /// types plus CleanupEntity. Built on first use and cached on the archetype.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ArchetypeEdge* GetCleanupEdge(WorldData* w, ArchetypeData* src)
+        {
+            ArchetypeEdge* e = src->CleanupEdge;
+            return e != null ? e : BuildCleanupEdge(w, src);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static ArchetypeEdge* BuildCleanupEdge(WorldData* w, ArchetypeData* src)
+        {
+            int n = src->TypeCount;
+            ComponentType* types = stackalloc ComponentType[n + 1];
+            var tag = new ComponentType(w->CleanupEntityType, 0, 1);
+            int k = 0;
+            bool inserted = false;
+            for (int i = 0; i < n; i++)
+            {
+                int ti = src->Types[i];
+                if ((src->Infos[i] & ComponentType.FlagCleanup) == 0) continue;
+                if (!inserted && tag.TypeIndex < ti)
+                {
+                    types[k++] = tag;
+                    inserted = true;
+                }
+                types[k++] = GetComponentType(src, i);
+            }
+            if (!inserted) types[k++] = tag;
+            ArchetypeData* dst = GetOrCreateArchetypeSorted(w, types, k);
+            ArchetypeEdge* e = BuildEdge(w, src, dst);
+            src->CleanupEdge = e;
             return e;
         }
 
@@ -918,14 +961,38 @@ namespace Frent.Native
             EntityRecord* r = GetRecordChecked(w, e);
             uint loc = r->Location;
             ChunkSlot slot = w->ChunkTable[loc >> RowBits];
+            if (slot.Archetype->CleanupCount != 0) { DestroyToCleanup(w, r, e, slot); return; }
             if (slot.Archetype->BufferCount != 0) BufferOps.FreeRow(w, slot.Archetype, slot.Chunk, (int)(loc & RowMask));
             RemoveRow(w, slot.Archetype, slot.Chunk, (int)(loc & RowMask));
+            FreeEntityIndex(w, r, e.Index);
+        }
+
+        /// <summary>Destroy of an entity holding cleanup components: moves it to its cleanup archetype (no-op when already there).</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void DestroyToCleanup(WorldData* w, EntityRecord* r, Entity e, ChunkSlot slot)
+        {
+            if (slot.Archetype->HasCleanupTag != 0) return;
+            MoveEntity(w, r, e, slot.Chunk, slot.Archetype, GetCleanupEdge(w, slot.Archetype), out _);
+        }
+
+        /// <summary>Frees a live entity's row, buffers and slot, ignoring cleanup components (command buffer playback).</summary>
+        public static void FreeEntity(WorldData* w, EntityRecord* r, Entity e)
+        {
+            ChunkSlot slot = w->ChunkTable[r->ChunkId];
+            if (slot.Archetype->BufferCount != 0) BufferOps.FreeRow(w, slot.Archetype, slot.Chunk, r->Row);
+            RemoveRow(w, slot.Archetype, slot.Chunk, r->Row);
             FreeEntityIndex(w, r, e.Index);
         }
 
         /// <summary>Destroys every entity of an archetype without moving any data.</summary>
         public static void DestroyAllInArchetype(WorldData* w, ArchetypeData* a)
         {
+            if (a->CleanupCount != 0)
+            {
+                // entities holding cleanup components move to the cleanup archetype in bulk (already there: no-op)
+                if (a->HasCleanupTag == 0) MoveAllInArchetype(w, a, GetCleanupEdge(w, a), null);
+                return;
+            }
             int total = a->EntityCount;
             BufferOps.FreeArchetype(w, a);
             if (w->FreeCount + total > w->FreeStackCapacity) GrowFreeStack(w, w->FreeCount + total);
@@ -977,6 +1044,7 @@ namespace Frent.Native
 
         public static void AddComponent(WorldData* w, Entity e, ComponentType type, void* value)
         {
+            if (type.TypeIndex == w->CleanupEntityType) ThrowCleanupEntityTag();
             EntityRecord* r = GetRecordChecked(w, e);
             ChunkSlot slot = w->ChunkTable[r->ChunkId];
             ArchetypeData* src = slot.Archetype;
@@ -994,6 +1062,7 @@ namespace Frent.Native
             }
             ArchetypeEdge* edge = GetAddEdge(w, src, type);
             ArchetypeData* dst = edge->Dst;
+            if (src->HasCleanupTag != 0 && dst->CleanupCount == src->CleanupCount) ThrowAddToCleanupEntity();
             ChunkHeader* dc = MoveEntity(w, r, e, slot.Chunk, src, edge, out int row);
             if (type.Size > 0)
             {
@@ -1009,12 +1078,51 @@ namespace Frent.Native
 
         public static void RemoveComponent(WorldData* w, Entity e, ComponentType type)
         {
+            if (type.TypeIndex == w->CleanupEntityType) ThrowCleanupEntityTag();
             EntityRecord* r = GetRecordChecked(w, e);
             ChunkSlot slot = w->ChunkTable[r->ChunkId];
             ArchetypeData* src = slot.Archetype;
             if (OffsetOf(src, type.TypeIndex) < 0)
                 return;
-            MoveEntity(w, r, e, slot.Chunk, src, GetRemoveEdge(w, src, type), out _);
+            ArchetypeEdge* edge = GetRemoveEdge(w, src, type);
+            if (edge->Dst->IsCleanupEmpty != 0)
+            {
+                // last cleanup component of a destroyed entity: free it for real
+                FreeEntity(w, r, e);
+                return;
+            }
+            MoveEntity(w, r, e, slot.Chunk, src, edge, out _);
+        }
+
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        public static void ThrowCleanupEntityTag()
+            => throw new InvalidOperationException("Frent.Native: CleanupEntity is managed by the world; it cannot be added, removed or used to create an archetype.");
+
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        public static void ThrowAddToCleanupEntity()
+            => throw new InvalidOperationException("Frent.Native: only cleanup components can be added to a destroyed entity that still holds cleanup components.");
+
+        /// <summary>
+        /// Throws before a bulk add when it would add a non-cleanup type to a destroyed entity that passes the query
+        /// (rows the enabled-state filter skips are not changed, so they do not count).
+        /// </summary>
+        private static void CheckBulkAddForCleanup(WorldData* w, QueryData* q, ArchetypeData** archetypes, int n, ComponentType type, ArchFilter* filter, ulong* mask)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                ArchetypeData* a = archetypes[i];
+                if (a->HasCleanupTag == 0 || a->EntityCount == 0 || OffsetOf(a, type.TypeIndex) >= 0) continue;
+                if (GetAddEdge(w, a, type)->Dst->CleanupCount != a->CleanupCount) continue;
+                if (HasFilter(q, a))
+                {
+                    EnableOps.Resolve(q, a, filter);
+                    bool any = false;
+                    for (int ci = 0; !any && ci < a->ChunkCount; ci++)
+                        any = EnableOps.Evaluate(filter, a, a->Chunks[ci], mask) != 0;
+                    if (!any) continue;
+                }
+                ThrowAddToCleanupEntity();
+            }
         }
 
         // ------------------------------------------------------------------ whole-archetype structural changes
@@ -1206,6 +1314,7 @@ namespace Frent.Native
         {
             if (type.TypeIndex <= 0) throw new ArgumentException("Invalid component type (TypeIndex 0).");
             if (type.IsBuffer && value != null) ThrowBufferValue();
+            if (type.TypeIndex == w->CleanupEntityType) ThrowCleanupEntityTag();
             UpdateMatches(w, q);
             int n = q->MatchCount;
             if (n == 0) return;
@@ -1218,6 +1327,7 @@ namespace Frent.Native
             var mask = (ulong*)Mem.AlignUp8(scratch + sizeof(ArchFilter));
             try
             {
+                if (add) CheckBulkAddForCleanup(w, q, snapshot, n, type, filter, mask);
                 for (int i = 0; i < n; i++)
                 {
                     ArchetypeData* a = snapshot[i];
@@ -1240,7 +1350,9 @@ namespace Frent.Native
                     }
                     else if (has)
                     {
-                        MoveAllInArchetype(w, a, GetRemoveEdge(w, a, type), null);
+                        ArchetypeEdge* edge = GetRemoveEdge(w, a, type);
+                        MoveAllInArchetype(w, a, edge, null);
+                        if (edge->Dst->IsCleanupEmpty != 0) DestroyAllInArchetype(w, edge->Dst); // last cleanup component removed
                     }
                 }
             }
