@@ -1,0 +1,19 @@
+{
+    "name": "Frent.Native.Unity",
+    "rootNamespace": "Frent.Native.UnityBridge",
+    "references": [
+        "Unity.Burst",
+        "Unity.Collections"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": true,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "Frent.Native.dll"
+    ],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

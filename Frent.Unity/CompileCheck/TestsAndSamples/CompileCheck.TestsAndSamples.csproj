@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>9</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>Frent.Native.Unity.TestsAndSamples</AssemblyName>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../com.frent.native/Tests/Editor/**/*.cs" />
+    <Compile Include="../../com.frent.native/Tests/Runtime/**/*.cs" />
+    <Compile Include="../../com.frent.native/Samples~/**/*.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Runtime/CompileCheck.Runtime.csproj" />
+    <ProjectReference Include="../UnityStubs/UnityStubs.csproj" />
+    <ProjectReference Include="../FrentNativeContractStub/FrentNativeContractStub.csproj" Condition="'$(UseRealFrentNative)' != 'true'" />
+  </ItemGroup>
+</Project>

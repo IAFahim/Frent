@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>9</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>Frent.Native.Unity</AssemblyName>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <FrentNativeProject>$(MSBuildThisFileDirectory)../../../Frent.Native/Frent.Native.csproj</FrentNativeProject>
+    <UseRealFrentNative Condition="'$(UseRealFrentNative)' == ''">false</UseRealFrentNative>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../com.frent.native/Runtime/**/*.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../UnityStubs/UnityStubs.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UseRealFrentNative)' != 'true'">
+    <ProjectReference Include="../FrentNativeContractStub/FrentNativeContractStub.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UseRealFrentNative)' == 'true'">
+    <ProjectReference Include="$(FrentNativeProject)" SetTargetFramework="TargetFramework=netstandard2.1" />
+  </ItemGroup>
+</Project>
