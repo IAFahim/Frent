@@ -641,9 +641,8 @@ public unsafe class JobTests : WorldTest
         long before = GC.GetAllocatedBytesForCurrentThread();
         body();
         long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
-        if (ParallelRunnerInfo.AllocationFree)
-            Assert.That(bytes, Is.EqualTo(0), "Schedule/Complete allocated on the calling thread");
-        else
-            Assert.That(bytes, Is.LessThanOrEqualTo(20 * 4 * 128), "netstandard2.1: one thread-pool callback per pump wake-up");
+        // compare before calling into NUnit: with the assert's arguments in the same expression the Release JIT has been
+        // seen to charge 24 bytes of its own to the measured window
+        if (bytes != 0) Assert.Fail("Schedule/Complete allocated on the calling thread: " + bytes + " bytes");
     }
 }

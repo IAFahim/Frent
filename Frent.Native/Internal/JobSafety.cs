@@ -76,6 +76,7 @@ namespace Frent.Native
         public const string LookupReadOnly = "Job safety: the ComponentLookup was created read-only and cannot write.";
         public const string BufferLookupReadOnly = "Job safety: the BufferLookup was created read-only and cannot write.";
         public const string BufferReadOnly = "Job safety: the DynamicBuffer comes from a read-only BufferLookup and cannot be changed.";
+        public const string BufferStale = "DynamicBuffer used after its entity moved to another row or was destroyed (a structural change since the handle was taken). Get the buffer again.";
 
         /// <summary>True when an uncompleted job of the world writes the type (or, for a write, reads or writes it).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1079,6 +1080,17 @@ namespace Frent.Native
             SystemAccessRecorder? r = SystemAccessRecorder.Current;
             if (r != null) r.Read(w, type);
             if (SafetyChecks.Blocked(w, type, write: true)) ThrowMain(w, type, write: true);
+        }
+
+        /// <summary><see cref="MainRun{TBody}(WorldData*, QueryData*, int, int, int, int, ref TBody)"/> for jobs over five or six components.</summary>
+        public static void MainRun<TBody>(WorldData* w, QueryData* query, int w1, int w2, int w3, int w4, int w5, int w6, ref TBody body)
+        {
+            if (w != null)
+            {
+                if (w5 > 0) MainTouch(w, w5);
+                if (w6 > 0) MainTouch(w, w6);
+            }
+            MainRun(w, query, w1, w2, w3, w4, ref body);
         }
 
         /// <summary>

@@ -482,7 +482,7 @@ namespace Frent.Native
             if (col < 0) WorldOps.ThrowMissing(e, type.TypeIndex);
             int idx = Intern(w, type, value);
             if (src->SharedValues[col] == idx) return;
-            if (w->Jobs != null && w->Jobs->InFlight != 0) JobSync.ArchetypeAndType(w, src, type.TypeIndex);
+            if (JobSync.Pending(w)) JobSync.ArchetypeAndType(w, src, type.TypeIndex);
             WorldOps.MoveEntity(w, r, e, slot.Chunk, src, GetEdge(w, src, type, idx), out _);
         }
 
@@ -564,7 +564,7 @@ namespace Frent.Native
             var mask = (ulong*)Mem.AlignUp8(scratch + sizeof(ArchFilter));
             try
             {
-                if (w->Jobs != null && w->Jobs->InFlight != 0) JobSync.Archetypes(w, snapshot, n, type.TypeIndex);
+                if (JobSync.Pending(w)) JobSync.Archetypes(w, snapshot, n, type.TypeIndex);
                 if (addMissing) WorldOps.CheckBulkAddForCleanup(w, q, snapshot, n, type, filter, mask);
                 if (q->ChangeCount != 0)
                 {

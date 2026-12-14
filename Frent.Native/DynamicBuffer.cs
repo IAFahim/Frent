@@ -29,6 +29,12 @@ namespace Frent.Native
         public WorldData* World;
         public int ColumnSize;
         public int Pad;
+#if FRENT_SAFETY
+        public int EntitySlot;   // DynamicBuffer._entitySlot: 0 = not tied to an entity (not checked)
+        public int EntityVersion;
+        public uint Location;
+        public int Pad2;
+#endif
     }
 
     internal struct AlignProbe<T> where T : unmanaged
@@ -62,6 +68,9 @@ namespace Frent.Native
                 raw->World = world;
                 raw->ColumnSize = stride;
                 raw->Pad = 0;
+#if FRENT_SAFETY
+                raw->EntitySlot = 0;
+#endif
                 return ref *tmp;
             }
             return ref ((T*)column)[row];
@@ -80,7 +89,8 @@ namespace Frent.Native
     /// <summary>
     /// A per-entity, variable-length list of <typeparamref name="T"/> elements (a dynamic buffer component). The handle
     /// points at the buffer header inside the chunk, so it is valid only until the next structural change of the world
-    /// (moving the entity moves the header; the elements on the heap stay put). Job-callable: growth allocates through the
+    /// (moving the entity moves the header; the elements on the heap stay put). In safety builds a handle taken by entity
+    /// (<c>GetBuffer</c>, <c>AddBuffer</c>, <see cref="BufferLookup{T}"/>) throws when used after its entity moved or died. Job-callable: growth allocates through the
     /// world's <see cref="NativeAllocator"/>. Different entities' buffers may be changed from different threads at once.
     /// </summary>
     [StructLayout(LayoutKind.Sequential)]
@@ -90,14 +100,54 @@ namespace Frent.Native
         internal WorldData* _world;
         internal int _columnSize;
         internal int _pad; // safety builds: ReadOnlyFlag when the handle came from a read-only BufferLookup
+#if FRENT_SAFETY
+        // safety builds: the entity the handle was taken for and where it was, so a handle used after the entity moved
+        // (its header moved with it) or died throws instead of touching another entity's row
+        internal int _entitySlot; // entity index + 1; 0 = not tied to an entity (ForEach rows, accessors), not checked
+        internal int _entityVersion;
+        internal uint _location;
+        internal int _pad2;
+#endif
 
         internal const int ReadOnlyFlag = 1;
+
+        /// <summary>Safety builds: ties the handle to <paramref name="index"/> where it is now (see <see cref="CheckLive"/>).</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        [System.Diagnostics.Conditional("FRENT_SAFETY")]
+        internal void Stamp(int index)
+        {
+#if FRENT_SAFETY
+            EntityRecord* r = _world->Entities + index;
+            _entitySlot = index + 1;
+            _entityVersion = r->Version;
+            _location = r->Location;
+#endif
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        [System.Diagnostics.Conditional("FRENT_SAFETY")]
+        private readonly void CheckLive()
+        {
+#if FRENT_SAFETY
+            if (_entitySlot != 0)
+            {
+                EntityRecord* r = _world->Entities + (_entitySlot - 1);
+                if (r->Version != _entityVersion | r->Location != _location) ThrowStale();
+            }
+#endif
+        }
+
+#if FRENT_SAFETY
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        private static void ThrowStale() => throw new System.InvalidOperationException(SafetyChecks.BufferStale);
+#endif
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         [System.Diagnostics.Conditional("FRENT_SAFETY")]
         private readonly void CheckWritable()
         {
 #if FRENT_SAFETY
+            CheckLive();
             if ((_pad & ReadOnlyFlag) != 0) throw new System.InvalidOperationException(SafetyChecks.BufferReadOnly);
 #endif
         }
@@ -108,6 +158,12 @@ namespace Frent.Native
             _world = world;
             _columnSize = columnSize;
             _pad = 0;
+#if FRENT_SAFETY
+            _entitySlot = 0;
+            _entityVersion = 0;
+            _location = 0;
+            _pad2 = 0;
+#endif
         }
 
         /// <summary>True when the handle refers to a buffer.</summary>
@@ -117,26 +173,27 @@ namespace Frent.Native
         public readonly int Length
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => _header->Length;
+            get { CheckLive(); return _header->Length; }
         }
 
         /// <summary>Number of elements that fit without growing.</summary>
         public readonly int Capacity
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => _header->Pointer != null ? _header->Capacity : InlineCapacity;
+            get { CheckLive(); return _header->Pointer != null ? _header->Capacity : InlineCapacity; }
         }
 
         /// <summary>Elements stored inside the chunk before the buffer moves to the heap.</summary>
         public readonly int InlineCapacity => (_columnSize - BufferHeader.Size) / sizeof(T);
 
         /// <summary>True while the elements live inside the chunk.</summary>
-        public readonly bool IsInline => _header->Pointer == null;
+        public readonly bool IsInline { get { CheckLive(); return _header->Pointer == null; } }
 
         /// <summary>Pointer to the first element. Valid until the buffer grows or the entity moves (inline buffers).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public readonly T* AsPointer()
         {
+            CheckLive();
             byte* p = _header->Pointer;
             return p != null ? (T*)p : (T*)((byte*)_header + BufferHeader.Size);
         }
@@ -147,6 +204,7 @@ namespace Frent.Native
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
+                CheckLive();
                 Checks.Assert((uint)index < (uint)_header->Length, "DynamicBuffer index out of range.");
                 return ref AsPointer()[index];
             }
@@ -415,6 +473,7 @@ namespace Frent.Native
                 return false;
             }
             buffer = new DynamicBuffer<T>(h, _world, slot->Archetype->Sizes[col]);
+            buffer.Stamp(e.Index);
 #if FRENT_SAFETY
             if (_readOnly) buffer._pad |= DynamicBuffer<T>.ReadOnlyFlag;
 #endif
@@ -434,6 +493,7 @@ namespace Frent.Native
                 if (!_readOnly) ((uint*)((byte*)slot->Chunk + ChunkHeader.VersionsOffset))[col] = _version;
 #if FRENT_SAFETY
                 var b = new DynamicBuffer<T>(h, _world, slot->Archetype->Sizes[col]);
+                b.Stamp(e.Index);
                 if (_readOnly) b._pad |= DynamicBuffer<T>.ReadOnlyFlag;
                 return b;
 #else
@@ -551,6 +611,25 @@ namespace Frent.Native
             byte* data = h->Pointer != null ? h->Pointer : (byte*)h + BufferHeader.Size;
             Mem.CopySmall(data + (long)n * elemSize, value, elemSize);
             h->Length = n + 1;
+        }
+
+        /// <summary>Replaces the buffer's elements with <paramref name="count"/> elements from <paramref name="src"/>, growing it once when needed.</summary>
+        public static void Assign(WorldData* w, ArchetypeData* a, int col, BufferHeader* h, byte* src, int count)
+        {
+            int elemSize = a->Infos[col] >> 8;
+            int inline = (a->Sizes[col] - BufferHeader.Size) / elemSize;
+            int cap = h->Pointer != null ? h->Capacity : inline;
+            if (count > cap)
+            {
+                int align = HeapAlign(a, col);
+                byte* p = (byte*)Mem.Alloc(w->Allocator, (long)count * elemSize, align); // old contents are replaced: no copy
+                if (h->Pointer != null) Mem.Free(w->Allocator, h->Pointer, (long)h->Capacity * elemSize, align);
+                h->Pointer = p;
+                h->Capacity = count;
+            }
+            byte* data = h->Pointer != null ? h->Pointer : (byte*)h + BufferHeader.Size;
+            Mem.Copy(data, src, (long)count * elemSize);
+            h->Length = count;
         }
     }
 }

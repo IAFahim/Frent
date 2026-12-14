@@ -32,6 +32,8 @@ namespace Frent.Native
     public sealed unsafe class SystemScheduler : IDisposable
 #if NETCOREAPP3_0_OR_GREATER
         , IThreadPoolWorkItem
+#else
+        , IBackgroundWork
 #endif
     {
         internal abstract class Box
@@ -80,14 +82,12 @@ namespace Frent.Native
         private NativeWorld _world;
         private ScheduleOptions _options;
         private readonly ManualResetEventSlim _allDone = new ManualResetEventSlim(true);
-        private readonly WaitCallback _helper;
 
         /// <summary>Creates a scheduler whose native data (graph, command buffers) uses <paramref name="allocator"/>.</summary>
         public SystemScheduler(NativeAllocator allocator)
         {
             if (!allocator.IsValid) throw new ArgumentException("Allocator is not valid.");
             _allocator = allocator;
-            _helper = _ => Work(helper: true);
         }
 
         /// <summary>Creates a scheduler that uses the default allocator.</summary>
@@ -350,7 +350,7 @@ namespace Frent.Native
 #if NETCOREAPP3_0_OR_GREATER
             for (int i = 0; i < toStart; i++) ThreadPool.UnsafeQueueUserWorkItem(this, preferLocal: false);
 #else
-            for (int i = 0; i < toStart; i++) ThreadPool.UnsafeQueueUserWorkItem(_helper, null);
+            for (int i = 0; i < toStart; i++) BackgroundThreads.Post(this);
 #endif
         }
 
@@ -591,6 +591,8 @@ namespace Frent.Native
 
 #if NETCOREAPP3_0_OR_GREATER
         void IThreadPoolWorkItem.Execute() => Work(helper: true);
+#else
+        void IBackgroundWork.RunBackground() => Work(helper: true);
 #endif
 
         private void FreeGraph()

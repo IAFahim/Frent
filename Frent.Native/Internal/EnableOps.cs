@@ -200,6 +200,22 @@ namespace Frent.Native
             }
         }
 
+        /// <summary>Recomputes a chunk's disabled counts from its bits over its current rows (after rows left or moved in bulk).</summary>
+        public static void Recount(ArchetypeData* a, ChunkHeader* c)
+        {
+            int n = c->Count;
+            int full = n >> 6, rest = n & 63;
+            int* counts = Counts(a, c);
+            for (int s = 0; s < a->EnableableCount; s++)
+            {
+                ulong* b = BitsOf(a, c, s);
+                int ones = 0;
+                for (int i = 0; i < full; i++) ones += Bits.PopCount(b[i]);
+                if (rest != 0) ones += Bits.PopCount(b[full] & ((1UL << rest) - 1));
+                counts[s] = n - ones;
+            }
+        }
+
         /// <summary>Moves the bits of a row between two chunks of one archetype: <paramref name="fromRow"/> already left <paramref name="from"/>.</summary>
         public static void MoveRowWithin(ArchetypeData* a, ChunkHeader* from, int fromRow, ChunkHeader* to, int toRow)
         {
@@ -220,7 +236,7 @@ namespace Frent.Native
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int SourceSlot(ArchetypeData* src, ArchetypeData* dst, int dstSlot)
+        public static int SourceSlot(ArchetypeData* src, ArchetypeData* dst, int dstSlot)
         {
             int col = WorldOps.ColumnOf(src, dst->Types[dst->EnableColumns[dstSlot]]);
             return col < 0 ? -1 : src->EnableSlot[col];

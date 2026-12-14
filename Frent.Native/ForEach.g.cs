@@ -59,6 +59,34 @@ namespace Frent.Native
         void Execute(Entity entity, ref T1 c1, ref T2 c2, ref T3 c3, ref T4 c4);
     }
 
+    /// <summary>Per-entity job over 5 component(s); implement on a struct so the call is inlined.</summary>
+    public interface IForEach<T1, T2, T3, T4, T5> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged
+    {
+        /// <summary>Processes one entity's components.</summary>
+        void Execute(ref T1 c1, ref T2 c2, ref T3 c3, ref T4 c4, ref T5 c5);
+    }
+
+    /// <summary>Per-entity job over 5 component(s) that also receives the entity.</summary>
+    public interface IForEachWithEntity<T1, T2, T3, T4, T5> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged
+    {
+        /// <summary>Processes one entity's components.</summary>
+        void Execute(Entity entity, ref T1 c1, ref T2 c2, ref T3 c3, ref T4 c4, ref T5 c5);
+    }
+
+    /// <summary>Per-entity job over 6 component(s); implement on a struct so the call is inlined.</summary>
+    public interface IForEach<T1, T2, T3, T4, T5, T6> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged where T6 : unmanaged
+    {
+        /// <summary>Processes one entity's components.</summary>
+        void Execute(ref T1 c1, ref T2 c2, ref T3 c3, ref T4 c4, ref T5 c5, ref T6 c6);
+    }
+
+    /// <summary>Per-entity job over 6 component(s) that also receives the entity.</summary>
+    public interface IForEachWithEntity<T1, T2, T3, T4, T5, T6> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged where T6 : unmanaged
+    {
+        /// <summary>Processes one entity's components.</summary>
+        void Execute(Entity entity, ref T1 c1, ref T2 c2, ref T3 c3, ref T4 c4, ref T5 c5, ref T6 c6);
+    }
+
     /// <summary>Row loops of the generated ForEach and ScheduleParallelForEach bodies: rows [first, last) of one chunk.</summary>
     internal static unsafe class ForEachRows
     {
@@ -370,6 +398,179 @@ namespace Frent.Native
                 } while (m != 0);
             }
             if (re > rs) Run<TJob, T1, T2, T3, T4>(ref job, p1, s1, p2, s2, p3, s3, p4, s4, rs, re, world);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
+        public static void Run<TJob, T1, T2, T3, T4, T5>(ref TJob job, byte* p1, int s1, byte* p2, int s2, byte* p3, int s3, byte* p4, int s4, byte* p5, int s5, int first, int last, WorldData* world)
+            where TJob : struct, IForEach<T1, T2, T3, T4, T5> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged
+        {
+            if (!ParamKind<T1>.IsBuffer && !ParamKind<T2>.IsBuffer && !ParamKind<T3>.IsBuffer && !ParamKind<T4>.IsBuffer && !ParamKind<T5>.IsBuffer)
+            {
+                T1* r1 = (T1*)p1 + first;
+                T2* r2 = (T2*)p2 + first;
+                T3* r3 = (T3*)p3 + first;
+                T4* r4 = (T4*)p4 + first;
+                T5* r5 = (T5*)p5 + first;
+                T1* end = (T1*)p1 + last;
+                T1* end4 = r1 + ((last - first) & ~3);
+                for (; r1 < end4; r1 += 4, r2 += 4, r3 += 4, r4 += 4, r5 += 4)
+                {
+                    job.Execute(ref r1[0], ref r2[0], ref r3[0], ref r4[0], ref r5[0]);
+                    job.Execute(ref r1[1], ref r2[1], ref r3[1], ref r4[1], ref r5[1]);
+                    job.Execute(ref r1[2], ref r2[2], ref r3[2], ref r4[2], ref r5[2]);
+                    job.Execute(ref r1[3], ref r2[3], ref r3[3], ref r4[3], ref r5[3]);
+                }
+                for (; r1 < end; r1++, r2++, r3++, r4++, r5++)
+                    job.Execute(ref r1[0], ref r2[0], ref r3[0], ref r4[0], ref r5[0]);
+            }
+            else
+            {
+                T1 tmp1 = default;
+                T2 tmp2 = default;
+                T3 tmp3 = default;
+                T4 tmp4 = default;
+                T5 tmp5 = default;
+                for (int i = first; i < last; i++)
+                    job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world), ref ForEachArg.Get<T4>(p4, i, s4, &tmp4, world), ref ForEachArg.Get<T5>(p5, i, s5, &tmp5, world));
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Row<TJob, T1, T2, T3, T4, T5>(ref TJob job, byte* p1, int s1, byte* p2, int s2, byte* p3, int s3, byte* p4, int s4, byte* p5, int s5, int i, WorldData* world)
+            where TJob : struct, IForEach<T1, T2, T3, T4, T5> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged
+        {
+            if (!ParamKind<T1>.IsBuffer && !ParamKind<T2>.IsBuffer && !ParamKind<T3>.IsBuffer && !ParamKind<T4>.IsBuffer && !ParamKind<T5>.IsBuffer)
+                job.Execute(ref ((T1*)p1)[i], ref ((T2*)p2)[i], ref ((T3*)p3)[i], ref ((T4*)p4)[i], ref ((T5*)p5)[i]);
+            else
+            {
+                T1 tmp1 = default;
+                T2 tmp2 = default;
+                T3 tmp3 = default;
+                T4 tmp4 = default;
+                T5 tmp5 = default;
+                job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world), ref ForEachArg.Get<T4>(p4, i, s4, &tmp4, world), ref ForEachArg.Get<T5>(p5, i, s5, &tmp5, world));
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
+        public static void RunMasked<TJob, T1, T2, T3, T4, T5>(ref TJob job, byte* p1, int s1, byte* p2, int s2, byte* p3, int s3, byte* p4, int s4, byte* p5, int s5, ulong* mask, int first, int last, WorldData* world)
+            where TJob : struct, IForEach<T1, T2, T3, T4, T5> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged
+        {
+            int rs = 0, re = -1;
+            int wEnd = (last + 63) >> 6;
+            for (int wi = first >> 6; wi < wEnd; wi++)
+            {
+                int b = wi << 6;
+                ulong m = mask[wi];
+                if (first > b) m &= ~0UL << (first - b);
+                if (last - b < 64) m &= (1UL << (last - b)) - 1;
+                if (m == 0) continue;
+                int s = Bits.TrailingZeroCount(m);
+                ulong x = m >> s;
+                if ((x & (x + 1)) == 0)
+                {
+                    int a0 = b + s, a1 = a0 + Bits.PopCount(m);
+                    if (a0 == re) { re = a1; continue; }
+                    if (re > rs) Run<TJob, T1, T2, T3, T4, T5>(ref job, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, rs, re, world);
+                    rs = a0; re = a1;
+                    continue;
+                }
+                if (re > rs) { Run<TJob, T1, T2, T3, T4, T5>(ref job, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, rs, re, world); re = -1; }
+                do
+                {
+                    Row<TJob, T1, T2, T3, T4, T5>(ref job, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, b + Bits.TrailingZeroCount(m), world);
+                    m &= m - 1;
+                } while (m != 0);
+            }
+            if (re > rs) Run<TJob, T1, T2, T3, T4, T5>(ref job, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, rs, re, world);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
+        public static void Run<TJob, T1, T2, T3, T4, T5, T6>(ref TJob job, byte* p1, int s1, byte* p2, int s2, byte* p3, int s3, byte* p4, int s4, byte* p5, int s5, byte* p6, int s6, int first, int last, WorldData* world)
+            where TJob : struct, IForEach<T1, T2, T3, T4, T5, T6> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged where T6 : unmanaged
+        {
+            if (!ParamKind<T1>.IsBuffer && !ParamKind<T2>.IsBuffer && !ParamKind<T3>.IsBuffer && !ParamKind<T4>.IsBuffer && !ParamKind<T5>.IsBuffer && !ParamKind<T6>.IsBuffer)
+            {
+                T1* r1 = (T1*)p1 + first;
+                T2* r2 = (T2*)p2 + first;
+                T3* r3 = (T3*)p3 + first;
+                T4* r4 = (T4*)p4 + first;
+                T5* r5 = (T5*)p5 + first;
+                T6* r6 = (T6*)p6 + first;
+                T1* end = (T1*)p1 + last;
+                T1* end4 = r1 + ((last - first) & ~3);
+                for (; r1 < end4; r1 += 4, r2 += 4, r3 += 4, r4 += 4, r5 += 4, r6 += 4)
+                {
+                    job.Execute(ref r1[0], ref r2[0], ref r3[0], ref r4[0], ref r5[0], ref r6[0]);
+                    job.Execute(ref r1[1], ref r2[1], ref r3[1], ref r4[1], ref r5[1], ref r6[1]);
+                    job.Execute(ref r1[2], ref r2[2], ref r3[2], ref r4[2], ref r5[2], ref r6[2]);
+                    job.Execute(ref r1[3], ref r2[3], ref r3[3], ref r4[3], ref r5[3], ref r6[3]);
+                }
+                for (; r1 < end; r1++, r2++, r3++, r4++, r5++, r6++)
+                    job.Execute(ref r1[0], ref r2[0], ref r3[0], ref r4[0], ref r5[0], ref r6[0]);
+            }
+            else
+            {
+                T1 tmp1 = default;
+                T2 tmp2 = default;
+                T3 tmp3 = default;
+                T4 tmp4 = default;
+                T5 tmp5 = default;
+                T6 tmp6 = default;
+                for (int i = first; i < last; i++)
+                    job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world), ref ForEachArg.Get<T4>(p4, i, s4, &tmp4, world), ref ForEachArg.Get<T5>(p5, i, s5, &tmp5, world), ref ForEachArg.Get<T6>(p6, i, s6, &tmp6, world));
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Row<TJob, T1, T2, T3, T4, T5, T6>(ref TJob job, byte* p1, int s1, byte* p2, int s2, byte* p3, int s3, byte* p4, int s4, byte* p5, int s5, byte* p6, int s6, int i, WorldData* world)
+            where TJob : struct, IForEach<T1, T2, T3, T4, T5, T6> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged where T6 : unmanaged
+        {
+            if (!ParamKind<T1>.IsBuffer && !ParamKind<T2>.IsBuffer && !ParamKind<T3>.IsBuffer && !ParamKind<T4>.IsBuffer && !ParamKind<T5>.IsBuffer && !ParamKind<T6>.IsBuffer)
+                job.Execute(ref ((T1*)p1)[i], ref ((T2*)p2)[i], ref ((T3*)p3)[i], ref ((T4*)p4)[i], ref ((T5*)p5)[i], ref ((T6*)p6)[i]);
+            else
+            {
+                T1 tmp1 = default;
+                T2 tmp2 = default;
+                T3 tmp3 = default;
+                T4 tmp4 = default;
+                T5 tmp5 = default;
+                T6 tmp6 = default;
+                job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world), ref ForEachArg.Get<T4>(p4, i, s4, &tmp4, world), ref ForEachArg.Get<T5>(p5, i, s5, &tmp5, world), ref ForEachArg.Get<T6>(p6, i, s6, &tmp6, world));
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
+        public static void RunMasked<TJob, T1, T2, T3, T4, T5, T6>(ref TJob job, byte* p1, int s1, byte* p2, int s2, byte* p3, int s3, byte* p4, int s4, byte* p5, int s5, byte* p6, int s6, ulong* mask, int first, int last, WorldData* world)
+            where TJob : struct, IForEach<T1, T2, T3, T4, T5, T6> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged where T6 : unmanaged
+        {
+            int rs = 0, re = -1;
+            int wEnd = (last + 63) >> 6;
+            for (int wi = first >> 6; wi < wEnd; wi++)
+            {
+                int b = wi << 6;
+                ulong m = mask[wi];
+                if (first > b) m &= ~0UL << (first - b);
+                if (last - b < 64) m &= (1UL << (last - b)) - 1;
+                if (m == 0) continue;
+                int s = Bits.TrailingZeroCount(m);
+                ulong x = m >> s;
+                if ((x & (x + 1)) == 0)
+                {
+                    int a0 = b + s, a1 = a0 + Bits.PopCount(m);
+                    if (a0 == re) { re = a1; continue; }
+                    if (re > rs) Run<TJob, T1, T2, T3, T4, T5, T6>(ref job, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, p6, s6, rs, re, world);
+                    rs = a0; re = a1;
+                    continue;
+                }
+                if (re > rs) { Run<TJob, T1, T2, T3, T4, T5, T6>(ref job, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, p6, s6, rs, re, world); re = -1; }
+                do
+                {
+                    Row<TJob, T1, T2, T3, T4, T5, T6>(ref job, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, p6, s6, b + Bits.TrailingZeroCount(m), world);
+                    m &= m - 1;
+                } while (m != 0);
+            }
+            if (re > rs) Run<TJob, T1, T2, T3, T4, T5, T6>(ref job, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, p6, s6, rs, re, world);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
@@ -686,6 +887,181 @@ namespace Frent.Native
             if (re > rs) RunWithEntity<TJob, T1, T2, T3, T4>(ref job, pe, table, p1, s1, p2, s2, p3, s3, p4, s4, rs, re, world);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
+        public static void RunWithEntity<TJob, T1, T2, T3, T4, T5>(ref TJob job, int* pe, EntityRecord* table, byte* p1, int s1, byte* p2, int s2, byte* p3, int s3, byte* p4, int s4, byte* p5, int s5, int first, int last, WorldData* world)
+            where TJob : struct, IForEachWithEntity<T1, T2, T3, T4, T5> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged
+        {
+            if (!ParamKind<T1>.IsBuffer && !ParamKind<T2>.IsBuffer && !ParamKind<T3>.IsBuffer && !ParamKind<T4>.IsBuffer && !ParamKind<T5>.IsBuffer)
+            {
+                T1* r1 = (T1*)p1 + first;
+                T2* r2 = (T2*)p2 + first;
+                T3* r3 = (T3*)p3 + first;
+                T4* r4 = (T4*)p4 + first;
+                T5* r5 = (T5*)p5 + first;
+                int* re = pe + first;
+                T1* end = (T1*)p1 + last;
+                T1* end4 = r1 + ((last - first) & ~3);
+                for (; r1 < end4; r1 += 4, r2 += 4, r3 += 4, r4 += 4, r5 += 4, re += 4)
+                {
+                    job.Execute(new Entity(re[0], table[re[0]].Version), ref r1[0], ref r2[0], ref r3[0], ref r4[0], ref r5[0]);
+                    job.Execute(new Entity(re[1], table[re[1]].Version), ref r1[1], ref r2[1], ref r3[1], ref r4[1], ref r5[1]);
+                    job.Execute(new Entity(re[2], table[re[2]].Version), ref r1[2], ref r2[2], ref r3[2], ref r4[2], ref r5[2]);
+                    job.Execute(new Entity(re[3], table[re[3]].Version), ref r1[3], ref r2[3], ref r3[3], ref r4[3], ref r5[3]);
+                }
+                for (; r1 < end; r1++, r2++, r3++, r4++, r5++, re++)
+                    job.Execute(new Entity(re[0], table[re[0]].Version), ref r1[0], ref r2[0], ref r3[0], ref r4[0], ref r5[0]);
+            }
+            else
+            {
+                T1 tmp1 = default;
+                T2 tmp2 = default;
+                T3 tmp3 = default;
+                T4 tmp4 = default;
+                T5 tmp5 = default;
+                for (int i = first; i < last; i++)
+                    job.Execute(new Entity(pe[i], table[pe[i]].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world), ref ForEachArg.Get<T4>(p4, i, s4, &tmp4, world), ref ForEachArg.Get<T5>(p5, i, s5, &tmp5, world));
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void RowWithEntity<TJob, T1, T2, T3, T4, T5>(ref TJob job, int* pe, EntityRecord* table, byte* p1, int s1, byte* p2, int s2, byte* p3, int s3, byte* p4, int s4, byte* p5, int s5, int i, WorldData* world)
+            where TJob : struct, IForEachWithEntity<T1, T2, T3, T4, T5> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged
+        {
+            if (!ParamKind<T1>.IsBuffer && !ParamKind<T2>.IsBuffer && !ParamKind<T3>.IsBuffer && !ParamKind<T4>.IsBuffer && !ParamKind<T5>.IsBuffer)
+                job.Execute(new Entity(pe[i], table[pe[i]].Version), ref ((T1*)p1)[i], ref ((T2*)p2)[i], ref ((T3*)p3)[i], ref ((T4*)p4)[i], ref ((T5*)p5)[i]);
+            else
+            {
+                T1 tmp1 = default;
+                T2 tmp2 = default;
+                T3 tmp3 = default;
+                T4 tmp4 = default;
+                T5 tmp5 = default;
+                job.Execute(new Entity(pe[i], table[pe[i]].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world), ref ForEachArg.Get<T4>(p4, i, s4, &tmp4, world), ref ForEachArg.Get<T5>(p5, i, s5, &tmp5, world));
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
+        public static void RunMaskedWithEntity<TJob, T1, T2, T3, T4, T5>(ref TJob job, int* pe, EntityRecord* table, byte* p1, int s1, byte* p2, int s2, byte* p3, int s3, byte* p4, int s4, byte* p5, int s5, ulong* mask, int first, int last, WorldData* world)
+            where TJob : struct, IForEachWithEntity<T1, T2, T3, T4, T5> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged
+        {
+            int rs = 0, re = -1;
+            int wEnd = (last + 63) >> 6;
+            for (int wi = first >> 6; wi < wEnd; wi++)
+            {
+                int b = wi << 6;
+                ulong m = mask[wi];
+                if (first > b) m &= ~0UL << (first - b);
+                if (last - b < 64) m &= (1UL << (last - b)) - 1;
+                if (m == 0) continue;
+                int s = Bits.TrailingZeroCount(m);
+                ulong x = m >> s;
+                if ((x & (x + 1)) == 0)
+                {
+                    int a0 = b + s, a1 = a0 + Bits.PopCount(m);
+                    if (a0 == re) { re = a1; continue; }
+                    if (re > rs) RunWithEntity<TJob, T1, T2, T3, T4, T5>(ref job, pe, table, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, rs, re, world);
+                    rs = a0; re = a1;
+                    continue;
+                }
+                if (re > rs) { RunWithEntity<TJob, T1, T2, T3, T4, T5>(ref job, pe, table, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, rs, re, world); re = -1; }
+                do
+                {
+                    RowWithEntity<TJob, T1, T2, T3, T4, T5>(ref job, pe, table, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, b + Bits.TrailingZeroCount(m), world);
+                    m &= m - 1;
+                } while (m != 0);
+            }
+            if (re > rs) RunWithEntity<TJob, T1, T2, T3, T4, T5>(ref job, pe, table, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, rs, re, world);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
+        public static void RunWithEntity<TJob, T1, T2, T3, T4, T5, T6>(ref TJob job, int* pe, EntityRecord* table, byte* p1, int s1, byte* p2, int s2, byte* p3, int s3, byte* p4, int s4, byte* p5, int s5, byte* p6, int s6, int first, int last, WorldData* world)
+            where TJob : struct, IForEachWithEntity<T1, T2, T3, T4, T5, T6> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged where T6 : unmanaged
+        {
+            if (!ParamKind<T1>.IsBuffer && !ParamKind<T2>.IsBuffer && !ParamKind<T3>.IsBuffer && !ParamKind<T4>.IsBuffer && !ParamKind<T5>.IsBuffer && !ParamKind<T6>.IsBuffer)
+            {
+                T1* r1 = (T1*)p1 + first;
+                T2* r2 = (T2*)p2 + first;
+                T3* r3 = (T3*)p3 + first;
+                T4* r4 = (T4*)p4 + first;
+                T5* r5 = (T5*)p5 + first;
+                T6* r6 = (T6*)p6 + first;
+                int* re = pe + first;
+                T1* end = (T1*)p1 + last;
+                T1* end4 = r1 + ((last - first) & ~3);
+                for (; r1 < end4; r1 += 4, r2 += 4, r3 += 4, r4 += 4, r5 += 4, r6 += 4, re += 4)
+                {
+                    job.Execute(new Entity(re[0], table[re[0]].Version), ref r1[0], ref r2[0], ref r3[0], ref r4[0], ref r5[0], ref r6[0]);
+                    job.Execute(new Entity(re[1], table[re[1]].Version), ref r1[1], ref r2[1], ref r3[1], ref r4[1], ref r5[1], ref r6[1]);
+                    job.Execute(new Entity(re[2], table[re[2]].Version), ref r1[2], ref r2[2], ref r3[2], ref r4[2], ref r5[2], ref r6[2]);
+                    job.Execute(new Entity(re[3], table[re[3]].Version), ref r1[3], ref r2[3], ref r3[3], ref r4[3], ref r5[3], ref r6[3]);
+                }
+                for (; r1 < end; r1++, r2++, r3++, r4++, r5++, r6++, re++)
+                    job.Execute(new Entity(re[0], table[re[0]].Version), ref r1[0], ref r2[0], ref r3[0], ref r4[0], ref r5[0], ref r6[0]);
+            }
+            else
+            {
+                T1 tmp1 = default;
+                T2 tmp2 = default;
+                T3 tmp3 = default;
+                T4 tmp4 = default;
+                T5 tmp5 = default;
+                T6 tmp6 = default;
+                for (int i = first; i < last; i++)
+                    job.Execute(new Entity(pe[i], table[pe[i]].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world), ref ForEachArg.Get<T4>(p4, i, s4, &tmp4, world), ref ForEachArg.Get<T5>(p5, i, s5, &tmp5, world), ref ForEachArg.Get<T6>(p6, i, s6, &tmp6, world));
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void RowWithEntity<TJob, T1, T2, T3, T4, T5, T6>(ref TJob job, int* pe, EntityRecord* table, byte* p1, int s1, byte* p2, int s2, byte* p3, int s3, byte* p4, int s4, byte* p5, int s5, byte* p6, int s6, int i, WorldData* world)
+            where TJob : struct, IForEachWithEntity<T1, T2, T3, T4, T5, T6> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged where T6 : unmanaged
+        {
+            if (!ParamKind<T1>.IsBuffer && !ParamKind<T2>.IsBuffer && !ParamKind<T3>.IsBuffer && !ParamKind<T4>.IsBuffer && !ParamKind<T5>.IsBuffer && !ParamKind<T6>.IsBuffer)
+                job.Execute(new Entity(pe[i], table[pe[i]].Version), ref ((T1*)p1)[i], ref ((T2*)p2)[i], ref ((T3*)p3)[i], ref ((T4*)p4)[i], ref ((T5*)p5)[i], ref ((T6*)p6)[i]);
+            else
+            {
+                T1 tmp1 = default;
+                T2 tmp2 = default;
+                T3 tmp3 = default;
+                T4 tmp4 = default;
+                T5 tmp5 = default;
+                T6 tmp6 = default;
+                job.Execute(new Entity(pe[i], table[pe[i]].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world), ref ForEachArg.Get<T4>(p4, i, s4, &tmp4, world), ref ForEachArg.Get<T5>(p5, i, s5, &tmp5, world), ref ForEachArg.Get<T6>(p6, i, s6, &tmp6, world));
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
+        public static void RunMaskedWithEntity<TJob, T1, T2, T3, T4, T5, T6>(ref TJob job, int* pe, EntityRecord* table, byte* p1, int s1, byte* p2, int s2, byte* p3, int s3, byte* p4, int s4, byte* p5, int s5, byte* p6, int s6, ulong* mask, int first, int last, WorldData* world)
+            where TJob : struct, IForEachWithEntity<T1, T2, T3, T4, T5, T6> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged where T6 : unmanaged
+        {
+            int rs = 0, re = -1;
+            int wEnd = (last + 63) >> 6;
+            for (int wi = first >> 6; wi < wEnd; wi++)
+            {
+                int b = wi << 6;
+                ulong m = mask[wi];
+                if (first > b) m &= ~0UL << (first - b);
+                if (last - b < 64) m &= (1UL << (last - b)) - 1;
+                if (m == 0) continue;
+                int s = Bits.TrailingZeroCount(m);
+                ulong x = m >> s;
+                if ((x & (x + 1)) == 0)
+                {
+                    int a0 = b + s, a1 = a0 + Bits.PopCount(m);
+                    if (a0 == re) { re = a1; continue; }
+                    if (re > rs) RunWithEntity<TJob, T1, T2, T3, T4, T5, T6>(ref job, pe, table, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, p6, s6, rs, re, world);
+                    rs = a0; re = a1;
+                    continue;
+                }
+                if (re > rs) { RunWithEntity<TJob, T1, T2, T3, T4, T5, T6>(ref job, pe, table, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, p6, s6, rs, re, world); re = -1; }
+                do
+                {
+                    RowWithEntity<TJob, T1, T2, T3, T4, T5, T6>(ref job, pe, table, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, p6, s6, b + Bits.TrailingZeroCount(m), world);
+                    m &= m - 1;
+                } while (m != 0);
+            }
+            if (re > rs) RunWithEntity<TJob, T1, T2, T3, T4, T5, T6>(ref job, pe, table, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, p6, s6, rs, re, world);
+        }
+
     }
 
     public unsafe partial struct NativeQuery
@@ -999,6 +1375,199 @@ namespace Frent.Native
         /// (zero-size) types are not allowed; pass a dynamic buffer as <c>DynamicBuffer&lt;TElement&gt;</c>.
         /// </summary>
         [SkipLocalsInit]
+        public readonly void ForEach<TJob, T1, T2, T3, T4, T5>(ref TJob job) where TJob : struct, IForEach<T1, T2, T3, T4, T5> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged
+        {
+            ComponentType t1 = ComponentType<T1>.Value;
+            ComponentType t2 = ComponentType<T2>.Value;
+            ComponentType t3 = ComponentType<T3>.Value;
+            ComponentType t4 = ComponentType<T4>.Value;
+            ComponentType t5 = ComponentType<T5>.Value;
+            if (t1.Size == 0 || t2.Size == 0 || t3.Size == 0 || t4.Size == 0 || t5.Size == 0) ThrowTag();
+            if (t1.TypeIndex == t2.TypeIndex || t1.TypeIndex == t3.TypeIndex || t1.TypeIndex == t4.TypeIndex || t1.TypeIndex == t5.TypeIndex || t2.TypeIndex == t3.TypeIndex || t2.TypeIndex == t4.TypeIndex || t2.TypeIndex == t5.TypeIndex || t3.TypeIndex == t4.TypeIndex || t3.TypeIndex == t5.TypeIndex || t4.TypeIndex == t5.TypeIndex) ThrowDuplicate();
+            if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
+            if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
+            if (t3.IsBuffer != ParamKind<T3>.IsBuffer) ForEachArg.Check<T3>(t3);
+            if (t4.IsBuffer != ParamKind<T4>.IsBuffer) ForEachArg.Check<T4>(t4);
+            if (t5.IsBuffer != ParamKind<T5>.IsBuffer) ForEachArg.Check<T5>(t5);
+#if FRENT_SAFETY
+            SafetyRegistry.MainRun(_world, _query, t1.TypeIndex, t2.TypeIndex, t3.TypeIndex, t4.TypeIndex, t5.TypeIndex, 0, ref job);
+#endif
+            WorldOps.UpdateMatches(_world, _query);
+            QueryData* q = _query;
+            WorldData* world = _world;
+            uint version = world->GlobalVersion;
+            FilterScratch scratch;
+            ArchFilter* filter = null;
+            ulong* mask = null;
+            if ((q->FilterCount | q->HasEnableableAny | q->ChangeCount) != 0)
+            {
+                filter = &scratch.Filter;
+                mask = scratch.Mask;
+            }
+            for (int ai = 0; ai < q->MatchCount; ai++)
+            {
+                ArchetypeData* a = q->Matches[ai];
+                if (a->ChunkCount == 0) continue;
+                int col1 = WorldOps.ColumnOf(a, t1.TypeIndex);
+                int col2 = WorldOps.ColumnOf(a, t2.TypeIndex);
+                int col3 = WorldOps.ColumnOf(a, t3.TypeIndex);
+                int col4 = WorldOps.ColumnOf(a, t4.TypeIndex);
+                int col5 = WorldOps.ColumnOf(a, t5.TypeIndex);
+                if (col1 < 0 || col2 < 0 || col3 < 0 || col4 < 0 || col5 < 0) continue;
+                int off1 = a->Offsets[col1];
+                int s1 = a->Sizes[col1];
+                int off2 = a->Offsets[col2];
+                int s2 = a->Sizes[col2];
+                int off3 = a->Offsets[col3];
+                int s3 = a->Sizes[col3];
+                int off4 = a->Offsets[col4];
+                int s4 = a->Sizes[col4];
+                int off5 = a->Offsets[col5];
+                int s5 = a->Sizes[col5];
+                bool filtered = false;
+                if (filter != null && (a->EnableableCount | q->ChangeCount) != 0)
+                {
+                    EnableOps.Resolve(q, a, filter, _changeVersion);
+                    filtered = filter->Active != 0;
+                }
+                for (int ci = 0; ci < a->ChunkCount; ci++)
+                {
+                    byte* chunk = (byte*)a->Chunks[ci];
+                    int count = ((ChunkHeader*)chunk)->Count;
+                    bool masked = false;
+                    if (filtered)
+                    {
+                        int r = EnableOps.Evaluate(filter, a, (ChunkHeader*)chunk, mask);
+                        if (r == 0) continue;
+                        masked = r > 0;
+                    }
+                    byte* p1 = chunk + off1;
+                    byte* p2 = chunk + off2;
+                    byte* p3 = chunk + off3;
+                    byte* p4 = chunk + off4;
+                    byte* p5 = chunk + off5;
+                    if (!masked)
+                        ForEachRows.Run<TJob, T1, T2, T3, T4, T5>(ref job, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, 0, count, world);
+                    else
+                        ForEachRows.RunMasked<TJob, T1, T2, T3, T4, T5>(ref job, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, mask, 0, count, world);
+                    uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
+                    versions[col1] = version;
+                    versions[col2] = version;
+                    versions[col3] = version;
+                    versions[col4] = version;
+                    versions[col5] = version;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Runs <paramref name="job"/> for every matching entity on the calling thread (main thread). Archetypes of the
+        /// query that lack one of the types are skipped, and so are rows filtered out by the enabled state of enableable
+        /// components and chunks the change filter rejects (against this handle's <see cref="ChangeVersion"/>).
+        /// Marks the columns of every visited chunk as changed with the current global version. Tag
+        /// (zero-size) types are not allowed; pass a dynamic buffer as <c>DynamicBuffer&lt;TElement&gt;</c>.
+        /// </summary>
+        [SkipLocalsInit]
+        public readonly void ForEach<TJob, T1, T2, T3, T4, T5, T6>(ref TJob job) where TJob : struct, IForEach<T1, T2, T3, T4, T5, T6> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged where T6 : unmanaged
+        {
+            ComponentType t1 = ComponentType<T1>.Value;
+            ComponentType t2 = ComponentType<T2>.Value;
+            ComponentType t3 = ComponentType<T3>.Value;
+            ComponentType t4 = ComponentType<T4>.Value;
+            ComponentType t5 = ComponentType<T5>.Value;
+            ComponentType t6 = ComponentType<T6>.Value;
+            if (t1.Size == 0 || t2.Size == 0 || t3.Size == 0 || t4.Size == 0 || t5.Size == 0 || t6.Size == 0) ThrowTag();
+            if (t1.TypeIndex == t2.TypeIndex || t1.TypeIndex == t3.TypeIndex || t1.TypeIndex == t4.TypeIndex || t1.TypeIndex == t5.TypeIndex || t1.TypeIndex == t6.TypeIndex || t2.TypeIndex == t3.TypeIndex || t2.TypeIndex == t4.TypeIndex || t2.TypeIndex == t5.TypeIndex || t2.TypeIndex == t6.TypeIndex || t3.TypeIndex == t4.TypeIndex || t3.TypeIndex == t5.TypeIndex || t3.TypeIndex == t6.TypeIndex || t4.TypeIndex == t5.TypeIndex || t4.TypeIndex == t6.TypeIndex || t5.TypeIndex == t6.TypeIndex) ThrowDuplicate();
+            if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
+            if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
+            if (t3.IsBuffer != ParamKind<T3>.IsBuffer) ForEachArg.Check<T3>(t3);
+            if (t4.IsBuffer != ParamKind<T4>.IsBuffer) ForEachArg.Check<T4>(t4);
+            if (t5.IsBuffer != ParamKind<T5>.IsBuffer) ForEachArg.Check<T5>(t5);
+            if (t6.IsBuffer != ParamKind<T6>.IsBuffer) ForEachArg.Check<T6>(t6);
+#if FRENT_SAFETY
+            SafetyRegistry.MainRun(_world, _query, t1.TypeIndex, t2.TypeIndex, t3.TypeIndex, t4.TypeIndex, t5.TypeIndex, t6.TypeIndex, ref job);
+#endif
+            WorldOps.UpdateMatches(_world, _query);
+            QueryData* q = _query;
+            WorldData* world = _world;
+            uint version = world->GlobalVersion;
+            FilterScratch scratch;
+            ArchFilter* filter = null;
+            ulong* mask = null;
+            if ((q->FilterCount | q->HasEnableableAny | q->ChangeCount) != 0)
+            {
+                filter = &scratch.Filter;
+                mask = scratch.Mask;
+            }
+            for (int ai = 0; ai < q->MatchCount; ai++)
+            {
+                ArchetypeData* a = q->Matches[ai];
+                if (a->ChunkCount == 0) continue;
+                int col1 = WorldOps.ColumnOf(a, t1.TypeIndex);
+                int col2 = WorldOps.ColumnOf(a, t2.TypeIndex);
+                int col3 = WorldOps.ColumnOf(a, t3.TypeIndex);
+                int col4 = WorldOps.ColumnOf(a, t4.TypeIndex);
+                int col5 = WorldOps.ColumnOf(a, t5.TypeIndex);
+                int col6 = WorldOps.ColumnOf(a, t6.TypeIndex);
+                if (col1 < 0 || col2 < 0 || col3 < 0 || col4 < 0 || col5 < 0 || col6 < 0) continue;
+                int off1 = a->Offsets[col1];
+                int s1 = a->Sizes[col1];
+                int off2 = a->Offsets[col2];
+                int s2 = a->Sizes[col2];
+                int off3 = a->Offsets[col3];
+                int s3 = a->Sizes[col3];
+                int off4 = a->Offsets[col4];
+                int s4 = a->Sizes[col4];
+                int off5 = a->Offsets[col5];
+                int s5 = a->Sizes[col5];
+                int off6 = a->Offsets[col6];
+                int s6 = a->Sizes[col6];
+                bool filtered = false;
+                if (filter != null && (a->EnableableCount | q->ChangeCount) != 0)
+                {
+                    EnableOps.Resolve(q, a, filter, _changeVersion);
+                    filtered = filter->Active != 0;
+                }
+                for (int ci = 0; ci < a->ChunkCount; ci++)
+                {
+                    byte* chunk = (byte*)a->Chunks[ci];
+                    int count = ((ChunkHeader*)chunk)->Count;
+                    bool masked = false;
+                    if (filtered)
+                    {
+                        int r = EnableOps.Evaluate(filter, a, (ChunkHeader*)chunk, mask);
+                        if (r == 0) continue;
+                        masked = r > 0;
+                    }
+                    byte* p1 = chunk + off1;
+                    byte* p2 = chunk + off2;
+                    byte* p3 = chunk + off3;
+                    byte* p4 = chunk + off4;
+                    byte* p5 = chunk + off5;
+                    byte* p6 = chunk + off6;
+                    if (!masked)
+                        ForEachRows.Run<TJob, T1, T2, T3, T4, T5, T6>(ref job, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, p6, s6, 0, count, world);
+                    else
+                        ForEachRows.RunMasked<TJob, T1, T2, T3, T4, T5, T6>(ref job, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, p6, s6, mask, 0, count, world);
+                    uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
+                    versions[col1] = version;
+                    versions[col2] = version;
+                    versions[col3] = version;
+                    versions[col4] = version;
+                    versions[col5] = version;
+                    versions[col6] = version;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Runs <paramref name="job"/> for every matching entity on the calling thread (main thread). Archetypes of the
+        /// query that lack one of the types are skipped, and so are rows filtered out by the enabled state of enableable
+        /// components and chunks the change filter rejects (against this handle's <see cref="ChangeVersion"/>).
+        /// Marks the columns of every visited chunk as changed with the current global version. Tag
+        /// (zero-size) types are not allowed; pass a dynamic buffer as <c>DynamicBuffer&lt;TElement&gt;</c>.
+        /// </summary>
+        [SkipLocalsInit]
         public readonly void ForEachWithEntity<TJob, T1>(ref TJob job) where TJob : struct, IForEachWithEntity<T1> where T1 : unmanaged
         {
             ComponentType t1 = ComponentType<T1>.Value;
@@ -1300,6 +1869,205 @@ namespace Frent.Native
                     versions[col2] = version;
                     versions[col3] = version;
                     versions[col4] = version;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Runs <paramref name="job"/> for every matching entity on the calling thread (main thread). Archetypes of the
+        /// query that lack one of the types are skipped, and so are rows filtered out by the enabled state of enableable
+        /// components and chunks the change filter rejects (against this handle's <see cref="ChangeVersion"/>).
+        /// Marks the columns of every visited chunk as changed with the current global version. Tag
+        /// (zero-size) types are not allowed; pass a dynamic buffer as <c>DynamicBuffer&lt;TElement&gt;</c>.
+        /// </summary>
+        [SkipLocalsInit]
+        public readonly void ForEachWithEntity<TJob, T1, T2, T3, T4, T5>(ref TJob job) where TJob : struct, IForEachWithEntity<T1, T2, T3, T4, T5> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged
+        {
+            ComponentType t1 = ComponentType<T1>.Value;
+            ComponentType t2 = ComponentType<T2>.Value;
+            ComponentType t3 = ComponentType<T3>.Value;
+            ComponentType t4 = ComponentType<T4>.Value;
+            ComponentType t5 = ComponentType<T5>.Value;
+            if (t1.Size == 0 || t2.Size == 0 || t3.Size == 0 || t4.Size == 0 || t5.Size == 0) ThrowTag();
+            if (t1.TypeIndex == t2.TypeIndex || t1.TypeIndex == t3.TypeIndex || t1.TypeIndex == t4.TypeIndex || t1.TypeIndex == t5.TypeIndex || t2.TypeIndex == t3.TypeIndex || t2.TypeIndex == t4.TypeIndex || t2.TypeIndex == t5.TypeIndex || t3.TypeIndex == t4.TypeIndex || t3.TypeIndex == t5.TypeIndex || t4.TypeIndex == t5.TypeIndex) ThrowDuplicate();
+            if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
+            if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
+            if (t3.IsBuffer != ParamKind<T3>.IsBuffer) ForEachArg.Check<T3>(t3);
+            if (t4.IsBuffer != ParamKind<T4>.IsBuffer) ForEachArg.Check<T4>(t4);
+            if (t5.IsBuffer != ParamKind<T5>.IsBuffer) ForEachArg.Check<T5>(t5);
+#if FRENT_SAFETY
+            SafetyRegistry.MainRun(_world, _query, t1.TypeIndex, t2.TypeIndex, t3.TypeIndex, t4.TypeIndex, t5.TypeIndex, 0, ref job);
+#endif
+            WorldOps.UpdateMatches(_world, _query);
+            QueryData* q = _query;
+            WorldData* world = _world;
+            uint version = world->GlobalVersion;
+            EntityRecord* table = world->Entities;
+            FilterScratch scratch;
+            ArchFilter* filter = null;
+            ulong* mask = null;
+            if ((q->FilterCount | q->HasEnableableAny | q->ChangeCount) != 0)
+            {
+                filter = &scratch.Filter;
+                mask = scratch.Mask;
+            }
+            for (int ai = 0; ai < q->MatchCount; ai++)
+            {
+                ArchetypeData* a = q->Matches[ai];
+                if (a->ChunkCount == 0) continue;
+                int col1 = WorldOps.ColumnOf(a, t1.TypeIndex);
+                int col2 = WorldOps.ColumnOf(a, t2.TypeIndex);
+                int col3 = WorldOps.ColumnOf(a, t3.TypeIndex);
+                int col4 = WorldOps.ColumnOf(a, t4.TypeIndex);
+                int col5 = WorldOps.ColumnOf(a, t5.TypeIndex);
+                if (col1 < 0 || col2 < 0 || col3 < 0 || col4 < 0 || col5 < 0) continue;
+                int off1 = a->Offsets[col1];
+                int s1 = a->Sizes[col1];
+                int off2 = a->Offsets[col2];
+                int s2 = a->Sizes[col2];
+                int off3 = a->Offsets[col3];
+                int s3 = a->Sizes[col3];
+                int off4 = a->Offsets[col4];
+                int s4 = a->Sizes[col4];
+                int off5 = a->Offsets[col5];
+                int s5 = a->Sizes[col5];
+                int offE = a->EntityOffset;
+                bool filtered = false;
+                if (filter != null && (a->EnableableCount | q->ChangeCount) != 0)
+                {
+                    EnableOps.Resolve(q, a, filter, _changeVersion);
+                    filtered = filter->Active != 0;
+                }
+                for (int ci = 0; ci < a->ChunkCount; ci++)
+                {
+                    byte* chunk = (byte*)a->Chunks[ci];
+                    int count = ((ChunkHeader*)chunk)->Count;
+                    bool masked = false;
+                    if (filtered)
+                    {
+                        int r = EnableOps.Evaluate(filter, a, (ChunkHeader*)chunk, mask);
+                        if (r == 0) continue;
+                        masked = r > 0;
+                    }
+                    byte* p1 = chunk + off1;
+                    byte* p2 = chunk + off2;
+                    byte* p3 = chunk + off3;
+                    byte* p4 = chunk + off4;
+                    byte* p5 = chunk + off5;
+                    int* pe = (int*)(chunk + offE);
+                    if (!masked)
+                        ForEachRows.RunWithEntity<TJob, T1, T2, T3, T4, T5>(ref job, pe, table, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, 0, count, world);
+                    else
+                        ForEachRows.RunMaskedWithEntity<TJob, T1, T2, T3, T4, T5>(ref job, pe, table, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, mask, 0, count, world);
+                    uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
+                    versions[col1] = version;
+                    versions[col2] = version;
+                    versions[col3] = version;
+                    versions[col4] = version;
+                    versions[col5] = version;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Runs <paramref name="job"/> for every matching entity on the calling thread (main thread). Archetypes of the
+        /// query that lack one of the types are skipped, and so are rows filtered out by the enabled state of enableable
+        /// components and chunks the change filter rejects (against this handle's <see cref="ChangeVersion"/>).
+        /// Marks the columns of every visited chunk as changed with the current global version. Tag
+        /// (zero-size) types are not allowed; pass a dynamic buffer as <c>DynamicBuffer&lt;TElement&gt;</c>.
+        /// </summary>
+        [SkipLocalsInit]
+        public readonly void ForEachWithEntity<TJob, T1, T2, T3, T4, T5, T6>(ref TJob job) where TJob : struct, IForEachWithEntity<T1, T2, T3, T4, T5, T6> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged where T6 : unmanaged
+        {
+            ComponentType t1 = ComponentType<T1>.Value;
+            ComponentType t2 = ComponentType<T2>.Value;
+            ComponentType t3 = ComponentType<T3>.Value;
+            ComponentType t4 = ComponentType<T4>.Value;
+            ComponentType t5 = ComponentType<T5>.Value;
+            ComponentType t6 = ComponentType<T6>.Value;
+            if (t1.Size == 0 || t2.Size == 0 || t3.Size == 0 || t4.Size == 0 || t5.Size == 0 || t6.Size == 0) ThrowTag();
+            if (t1.TypeIndex == t2.TypeIndex || t1.TypeIndex == t3.TypeIndex || t1.TypeIndex == t4.TypeIndex || t1.TypeIndex == t5.TypeIndex || t1.TypeIndex == t6.TypeIndex || t2.TypeIndex == t3.TypeIndex || t2.TypeIndex == t4.TypeIndex || t2.TypeIndex == t5.TypeIndex || t2.TypeIndex == t6.TypeIndex || t3.TypeIndex == t4.TypeIndex || t3.TypeIndex == t5.TypeIndex || t3.TypeIndex == t6.TypeIndex || t4.TypeIndex == t5.TypeIndex || t4.TypeIndex == t6.TypeIndex || t5.TypeIndex == t6.TypeIndex) ThrowDuplicate();
+            if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
+            if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
+            if (t3.IsBuffer != ParamKind<T3>.IsBuffer) ForEachArg.Check<T3>(t3);
+            if (t4.IsBuffer != ParamKind<T4>.IsBuffer) ForEachArg.Check<T4>(t4);
+            if (t5.IsBuffer != ParamKind<T5>.IsBuffer) ForEachArg.Check<T5>(t5);
+            if (t6.IsBuffer != ParamKind<T6>.IsBuffer) ForEachArg.Check<T6>(t6);
+#if FRENT_SAFETY
+            SafetyRegistry.MainRun(_world, _query, t1.TypeIndex, t2.TypeIndex, t3.TypeIndex, t4.TypeIndex, t5.TypeIndex, t6.TypeIndex, ref job);
+#endif
+            WorldOps.UpdateMatches(_world, _query);
+            QueryData* q = _query;
+            WorldData* world = _world;
+            uint version = world->GlobalVersion;
+            EntityRecord* table = world->Entities;
+            FilterScratch scratch;
+            ArchFilter* filter = null;
+            ulong* mask = null;
+            if ((q->FilterCount | q->HasEnableableAny | q->ChangeCount) != 0)
+            {
+                filter = &scratch.Filter;
+                mask = scratch.Mask;
+            }
+            for (int ai = 0; ai < q->MatchCount; ai++)
+            {
+                ArchetypeData* a = q->Matches[ai];
+                if (a->ChunkCount == 0) continue;
+                int col1 = WorldOps.ColumnOf(a, t1.TypeIndex);
+                int col2 = WorldOps.ColumnOf(a, t2.TypeIndex);
+                int col3 = WorldOps.ColumnOf(a, t3.TypeIndex);
+                int col4 = WorldOps.ColumnOf(a, t4.TypeIndex);
+                int col5 = WorldOps.ColumnOf(a, t5.TypeIndex);
+                int col6 = WorldOps.ColumnOf(a, t6.TypeIndex);
+                if (col1 < 0 || col2 < 0 || col3 < 0 || col4 < 0 || col5 < 0 || col6 < 0) continue;
+                int off1 = a->Offsets[col1];
+                int s1 = a->Sizes[col1];
+                int off2 = a->Offsets[col2];
+                int s2 = a->Sizes[col2];
+                int off3 = a->Offsets[col3];
+                int s3 = a->Sizes[col3];
+                int off4 = a->Offsets[col4];
+                int s4 = a->Sizes[col4];
+                int off5 = a->Offsets[col5];
+                int s5 = a->Sizes[col5];
+                int off6 = a->Offsets[col6];
+                int s6 = a->Sizes[col6];
+                int offE = a->EntityOffset;
+                bool filtered = false;
+                if (filter != null && (a->EnableableCount | q->ChangeCount) != 0)
+                {
+                    EnableOps.Resolve(q, a, filter, _changeVersion);
+                    filtered = filter->Active != 0;
+                }
+                for (int ci = 0; ci < a->ChunkCount; ci++)
+                {
+                    byte* chunk = (byte*)a->Chunks[ci];
+                    int count = ((ChunkHeader*)chunk)->Count;
+                    bool masked = false;
+                    if (filtered)
+                    {
+                        int r = EnableOps.Evaluate(filter, a, (ChunkHeader*)chunk, mask);
+                        if (r == 0) continue;
+                        masked = r > 0;
+                    }
+                    byte* p1 = chunk + off1;
+                    byte* p2 = chunk + off2;
+                    byte* p3 = chunk + off3;
+                    byte* p4 = chunk + off4;
+                    byte* p5 = chunk + off5;
+                    byte* p6 = chunk + off6;
+                    int* pe = (int*)(chunk + offE);
+                    if (!masked)
+                        ForEachRows.RunWithEntity<TJob, T1, T2, T3, T4, T5, T6>(ref job, pe, table, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, p6, s6, 0, count, world);
+                    else
+                        ForEachRows.RunMaskedWithEntity<TJob, T1, T2, T3, T4, T5, T6>(ref job, pe, table, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, p6, s6, mask, 0, count, world);
+                    uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
+                    versions[col1] = version;
+                    versions[col2] = version;
+                    versions[col3] = version;
+                    versions[col4] = version;
+                    versions[col5] = version;
+                    versions[col6] = version;
                 }
             }
         }

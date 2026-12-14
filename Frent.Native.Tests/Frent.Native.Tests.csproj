@@ -22,6 +22,9 @@
   <ItemGroup Condition="'$(NativeTfm)' == ''">
     <ProjectReference Include="..\Frent.Native\Frent.Native.csproj" />
   </ItemGroup>
+  <PropertyGroup Condition="'$(NativeTfm)' == 'netstandard2.1'">
+    <DefineConstants>$(DefineConstants);NATIVE_NETSTANDARD</DefineConstants>
+  </PropertyGroup>
   <ItemGroup Condition="'$(NativeTfm)' != ''">
     <ProjectReference Include="..\Frent.Native\Frent.Native.csproj" SetTargetFramework="TargetFramework=$(NativeTfm)" />
   </ItemGroup>
