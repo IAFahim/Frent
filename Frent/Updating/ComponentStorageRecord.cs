@@ -63,6 +63,7 @@ internal unsafe struct ComponentStorageRecord
     private static void* NativeMemoryEmptyColumn() => (void*)System.Runtime.InteropServices.Marshal.AllocHGlobal(64);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
+    [System.Diagnostics.CodeAnalysis.DoesNotReturn]
     private static void ThrowMissingColumn() => throw new NullReferenceException("Component column does not exist in this archetype.");
 
     public ComponentStorageRecord(Array array, ComponentBufferManager bufferManager)

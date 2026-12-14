@@ -75,6 +75,32 @@ internal sealed unsafe partial class Archetype
 
     private bool _nativeReleased;
 
+    // Move plans from this archetype to each destination it has moved rows to. The last used plan is checked first,
+    // which hits for every repeated add/remove/tag of the same component from the same archetype.
+    private ArchetypeMovePlan? _lastMovePlan;
+    private Dictionary<Archetype, ArchetypeMovePlan>? _movePlans;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal ArchetypeMovePlan GetMovePlan(Archetype destination)
+    {
+        ArchetypeMovePlan? plan = _lastMovePlan;
+        if (plan is not null && ReferenceEquals(plan.Destination, destination))
+            return plan;
+        return GetMovePlanSlow(destination);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private ArchetypeMovePlan GetMovePlanSlow(Archetype destination)
+    {
+        _movePlans ??= new Dictionary<Archetype, ArchetypeMovePlan>();
+        if (!_movePlans.TryGetValue(destination, out ArchetypeMovePlan? plan))
+        {
+            plan = ArchetypeMovePlan.Create(this, destination);
+            _movePlans.Add(destination, plan);
+        }
+        return _lastMovePlan = plan;
+    }
+
     internal Span<T> GetComponentSpan<T>()
     {
         var components = Components;
@@ -97,15 +123,19 @@ internal sealed unsafe partial class Archetype
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal ref EntityIDOnly CreateEntityLocation(EntityFlags flags, out EntityLocation entityLocation)
     {
-        if (Header->Capacity == NextComponentIndex)
-            Resize(Header->Capacity * 2);
+        // header is loaded once: writes through it can alias, so property reads would reload it every time
+        ArchetypeHeader* header = Header;
+        int index = NextComponentIndex;
+        if (header->Capacity == index)
+            Resize(header->Capacity * 2);
 
         entityLocation.Archetype = this;
-        entityLocation.Index = NextComponentIndex;
+        entityLocation.Index = index;
         entityLocation.Flags = flags;
         Unsafe.SkipInit(out entityLocation.Version);
 
-        return ref Header->Entities[NextComponentIndex++];
+        header->Count = index + 1;
+        return ref header->Entities[index];
     }
 
     /// <summary>
@@ -278,10 +308,13 @@ internal sealed unsafe partial class Archetype
     internal EntityIDOnly DeleteEntityFromEntityArray(int index, out int deletedIndex)
     {
         Debug.Assert(NextComponentIndex > 0);
-        deletedIndex = --NextComponentIndex;
+        ArchetypeHeader* header = Header;
+        int last = --NextComponentIndex;
+        deletedIndex = last;
 
-        CopyBitset(this, this, NextComponentIndex, index);
-        return Header->Entities[index] = Header->Entities[NextComponentIndex];
+        CopyBitset(this, this, last, index);
+        EntityIDOnly* entities = header->Entities;
+        return entities[index] = entities[last];
     }
 
     internal EntityIDOnly DeleteEntity(World world, int index)
@@ -350,9 +383,10 @@ internal sealed unsafe partial class Archetype
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal ComponentStorageRecord GetComponentStorage<T>()
+    internal ref ComponentStorageRecord GetComponentStorage<T>()
     {
-        return Components.UnsafeArrayIndex(GetComponentIndex<T>());
+        // ref return: avoids copying the record (and lets the JIT keep the column pointer load single)
+        return ref Components.UnsafeArrayIndex(GetComponentIndex<T>());
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

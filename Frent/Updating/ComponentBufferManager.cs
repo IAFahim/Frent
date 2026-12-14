@@ -40,6 +40,10 @@ internal abstract class ComponentBufferManager
     /// </summary>
     internal abstract int NativeElementSize { get; }
     /// <summary>
+    /// <see langword="true"/> when the component type has a destroy callback.
+    /// </summary>
+    internal abstract bool HasDestroyer { get; }
+    /// <summary>
     /// Deletes a component from the storage.
     /// </summary>
     internal abstract void Delete(in ComponentStorageRecord buffer, DeleteComponentData deleteComponentData);
@@ -104,6 +108,8 @@ internal sealed unsafe class ComponentBufferManager<TComponent> : ComponentBuffe
     private static bool IsNative => ComponentStorageRecord.IsNative<TComponent>();
 
     internal sealed override int NativeElementSize => IsNative ? Unsafe.SizeOf<TComponent>() : 0;
+
+    internal sealed override bool HasDestroyer => Component<TComponent>.Destroyer is not null;
 
     internal sealed override ComponentStorageRecord Create(int capacity)
     {

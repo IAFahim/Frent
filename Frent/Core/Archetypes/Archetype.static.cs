@@ -124,11 +124,20 @@ partial class Archetype
         return CreateOrGetExistingArchetype(id, world);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static World.WorldArchetypeTableItem CreateOrGetExistingArchetype(ArchetypeID id, World world)
     {
         ref World.WorldArchetypeTableItem archetype = ref world.WorldArchetypeTable[id.RawIndex];
         if (archetype.Archetype is not null)
             return archetype;
+        return CreateArchetype(id, world);
+    }
+
+    // cold: runs once per archetype per world
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static World.WorldArchetypeTableItem CreateArchetype(ArchetypeID id, World world)
+    {
+        ref World.WorldArchetypeTableItem archetype = ref world.WorldArchetypeTable[id.RawIndex];
 
         var types = id.Types;
         ComponentStorageRecord[] componentRunners = new ComponentStorageRecord[types.Length + 1];
