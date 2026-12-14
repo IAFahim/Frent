@@ -37,7 +37,7 @@ namespace Frent.Native
     /// What a job sees for one chunk: the entity count, the entities and typed column pointers. All members are
     /// job-callable (pointer arithmetic only). Valid until the next structural change.
     /// </summary>
-    public unsafe struct ChunkView
+    public unsafe partial struct ChunkView
     {
         /// <summary>Number of entities in the chunk.</summary>
         public int Count;

@@ -86,12 +86,19 @@ namespace Frent.Native
         public int EnableWords;
         public int BufferCount;          // dynamic buffer columns
 
+        // shared and chunk components
+        public int SharedCount;          // shared component columns (values in SharedValues)
+        public int ChunkColumnCount;     // chunk component columns
+        public int ChunkDataOffset;      // per-chunk value region of the chunk components, right after the version slots
+        public int ChunkDataBytes;       // size of that region (0 = none)
+
         public int* Types;               // [TypeCount] sorted type indices
         public int* Sizes;               // [TypeCount]
         public int* Aligns;              // [TypeCount]
         public int* Offsets;             // [TypeCount] column offset in chunk (tags: EntityOffset)
         public int* Infos;               // [TypeCount] ComponentType info (kind flags | buffer element size << 8)
         public int* EnableSlot;          // [TypeCount] index of the column's enable bitset, -1 = not enableable
+        public int* SharedValues;        // [TypeCount] shared value index of shared columns, -1 for other columns
         public int* DataColumns;         // [DataColumnCount] column indices with size > 0
         public int* EnableColumns;       // [EnableableCount] column indices of enableable types
         public int* BufferColumns;       // [BufferCount] column indices of dynamic buffers
@@ -110,6 +117,7 @@ namespace Frent.Native
         public int HasCleanupTag;        // 1 when CleanupEntity is one of the types (destroyed, cleanup pending)
         public int IsCleanupEmpty;       // 1 when CleanupEntity is the only type: an entity landing here is freed
         public ArchetypeEdge* CleanupEdge; // lazily built edge to (cleanup types + CleanupEntity), null = not built
+        public IntMap SharedEdges;       // (value index << 16 | type index) -> ArchetypeEdge* to this archetype with that shared value
     }
 
     /// <summary>A block of contiguous chunks. Chunks are carved from slabs and never freed individually.</summary>
@@ -153,6 +161,8 @@ namespace Frent.Native
         public int HasEnableableAny;     // the Any list holds an enableable type (rows need at least one of them enabled)
         public fixed int FilterType[EnableOps.MaxFilters];
         public fixed byte FilterKind[EnableOps.MaxFilters]; // EnableOps.KindEnabled / KindDisabled
+        public int ChangeCount;          // change-filter types (0 = no change filter)
+        public fixed int ChangeType[QueryDesc.MaxTypes];
         public ulong* All;
         public ulong* None;
         public ulong* Any;
@@ -167,6 +177,11 @@ namespace Frent.Native
         public int FlatCount;
         public int FlatCapacity;
         public long FlatStructureVersion;
+
+        // shared component value filters (SharedOps): a filtered query is a variant owned by its unfiltered base query
+        public QueryData* FilterBase;    // the unfiltered query of a variant, null for a base query
+        public IntMap FilterVariants;    // base only: hash of the filters -> first variant with that hash (QueryData*)
+        public QueryData* NextVariant;   // next variant under the same hash
     }
 
     internal unsafe struct WorldData
@@ -211,11 +226,36 @@ namespace Frent.Native
         public uint GlobalVersion;
         public long StructureVersion;    // bumped when any archetype's chunk list changes or an archetype is created
 
+        // shared component values: type index -> SharedTypeStore* (see SharedOps)
+        public IntMap SharedStores;
+        // prefabs (Internal/PrefabOps.cs): type indices captured at world creation, lazily built instantiate plans
+        public int PrefabTypeIndex;      // Prefab tag: excluded by queries unless asked for
+        public int LinkedGroupTypeIndex; // LinkedEntityGroup buffer: instantiated and destroyed with its root
+        public WorldExtras* Extras;      // instantiate plans and singleton queries; null until first used
+
         // direct-mapped cache for CreateEntity<T1..T4>: packed type indices -> archetype
         public const int CreateCacheSize = 64;
         public fixed ulong CreateCacheKey[CreateCacheSize];
         public fixed long CreateCacheArch[CreateCacheSize];
 
         public JobTracker* Jobs;         // job dependency tracker, created by the first scheduled job (null = none)
+    }
+
+    /// <summary>
+    /// Interned values of one shared component type in one world. Index 0 is always the all-zero (default) value.
+    /// Values are compared and hashed bytewise and stay until the world is disposed. Written only by main-thread
+    /// structural changes; jobs read <see cref="Values"/> without locks.
+    /// </summary>
+    internal unsafe struct SharedTypeStore
+    {
+        public int TypeIndex;
+        public int ValueSize;            // ComponentType.ElementSize (0 for an empty struct: only index 0 exists)
+        public int Stride;               // ValueSize rounded up to 8 (at least 8)
+        public int Count;
+        public int Capacity;
+        public byte* Values;             // [Capacity * Stride], 16-byte aligned
+        public int* Hashes;              // [Capacity] hash of each value
+        public int* NextSameHash;        // [Capacity] chain, -1 = end
+        public IntMap ByHash;            // hash -> first value index with that hash
     }
 }

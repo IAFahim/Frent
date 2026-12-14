@@ -25,7 +25,9 @@ namespace Frent.Native
 
         internal const int FlagEnableable = 1;
         internal const int FlagBuffer = 2;
-        internal const int FlagCleanup = 4;
+        internal const int FlagShared = 4;
+        internal const int FlagChunk = 8;
+        internal const int FlagCleanup = 16;
 
         internal ComponentType(int typeIndex, int size, int alignment)
         {
@@ -69,7 +71,32 @@ namespace Frent.Native
         /// <summary>Number of elements stored inside the chunk before the buffer moves to the heap (0 when not a buffer).</summary>
         public int BufferInlineCapacity => IsBuffer ? (Size - BufferHeader.Size) / BufferElementSize : 0;
 
-        /// <summary>True for tag components that take no chunk space.</summary>
+        /// <summary>
+        /// True for a shared component (the struct implements <see cref="ISharedComponentData"/>, or it was registered through
+        /// <see cref="SharedComponentType{T}"/>): entities with equal values share chunks, the value is stored once per world,
+        /// and queries can filter by value. It takes no per-entity column (<see cref="Size"/> is 0).
+        /// </summary>
+        public bool IsShared => (_info & FlagShared) != 0;
+
+        /// <summary>
+        /// True for a chunk component (registered through <see cref="ChunkComponentType{T}"/>): one value per chunk, stored in
+        /// the chunk itself. It takes no per-entity column (<see cref="Size"/> is 0).
+        /// </summary>
+        public bool IsChunkComponent => (_info & FlagChunk) != 0;
+
+        /// <summary>The storage kind of this type.</summary>
+        public ComponentKind Kind => (_info & FlagShared) != 0 ? ComponentKind.Shared
+            : (_info & FlagChunk) != 0 ? ComponentKind.Chunk
+            : (_info & FlagBuffer) != 0 ? ComponentKind.Buffer
+            : ComponentKind.Component;
+
+        /// <summary>
+        /// Size of one value of the underlying struct: the value size of a shared or chunk component, the element size of a
+        /// buffer, and <see cref="Size"/> for a regular component.
+        /// </summary>
+        public int ElementSize => (_info & (FlagShared | FlagChunk | FlagBuffer)) != 0 ? (int)((uint)_info >> 8) : Size;
+
+        /// <summary>True for tag components (and shared and chunk components): no per-entity chunk space.</summary>
         public bool IsTag => Size == 0;
 
         /// <summary>True when this refers to a registered type (TypeIndex &gt; 0).</summary>
@@ -106,7 +133,7 @@ namespace Frent.Native
         public static bool operator !=(ComponentType a, ComponentType b) => a.TypeIndex != b.TypeIndex;
 
         /// <inheritdoc/>
-        public override string ToString() => $"ComponentType({TypeIndex}: {GetManagedType(TypeIndex)?.Name ?? "?"}, size {Size}{(IsEnableable ? ", enableable" : "")}{(IsBuffer ? ", buffer" : "")}{(IsCleanup ? ", cleanup" : "")})";
+        public override string ToString() => $"ComponentType({TypeIndex}: {GetManagedType(TypeIndex)?.Name ?? "?"}, size {Size}{(IsEnableable ? ", enableable" : "")}{(IsBuffer ? ", buffer" : "")}{(IsShared ? ", shared" : "")}{(IsChunkComponent ? ", chunk" : "")}{(IsCleanup ? ", cleanup" : "")})";
     }
 
     /// <summary>
@@ -124,6 +151,27 @@ namespace Frent.Native
     /// and on the world allocator's heap beyond that. Access it with <see cref="DynamicBuffer{T}"/>.
     /// </summary>
     public interface IBufferElementData { }
+
+    /// <summary>
+    /// Marks an unmanaged struct as a shared component: <see cref="ComponentType{T}"/> registers it as shared. Entities with
+    /// equal values (compared bytewise) are grouped into the same chunks, the value is stored once per world, and a query
+    /// can be filtered by value so it skips every chunk with another value. Any struct can also be used as a shared
+    /// component without this marker through <see cref="SharedComponentType{T}"/>.
+    /// </summary>
+    public interface ISharedComponentData { }
+
+    /// <summary>The storage kind of a component type.</summary>
+    public enum ComponentKind : byte
+    {
+        /// <summary>A regular per-entity component (or a tag when empty).</summary>
+        Component = 0,
+        /// <summary>A shared component: entities are grouped into chunks by its value.</summary>
+        Shared = 1,
+        /// <summary>A chunk component: one value per chunk.</summary>
+        Chunk = 2,
+        /// <summary>A dynamic buffer of elements per entity.</summary>
+        Buffer = 3,
+    }
 
     /// <summary>Number of buffer elements stored inline in the chunk (default: 128 bytes / element size). 0 = always on the heap.</summary>
     [AttributeUsage(AttributeTargets.Struct)]
@@ -147,6 +195,40 @@ namespace Frent.Native
         /// <summary>The registered component type for <typeparamref name="T"/>.</summary>
         public static ComponentType Value => s_value;
     }
+
+    /// <summary>
+    /// Static cache of <typeparamref name="T"/> registered as a <b>shared</b> component (the same registration as
+    /// <see cref="ComponentType{T}"/> when <typeparamref name="T"/> implements <see cref="ISharedComponentData"/>; otherwise a
+    /// separate type index, so the struct can also be used as a regular component). Main thread only.
+    /// </summary>
+    public static class SharedComponentType<T> where T : unmanaged
+    {
+        private static readonly ComponentType s_value = typeof(ISharedComponentData).IsAssignableFrom(typeof(T))
+            ? ComponentType<T>.Value
+            : TypeRegistry.Register(typeof(SharedComponentKey<T>));
+
+        /// <summary>The registered shared component type for <typeparamref name="T"/>.</summary>
+        public static ComponentType Value => s_value;
+    }
+
+    /// <summary>
+    /// Static cache of <typeparamref name="T"/> registered as a <b>chunk</b> component: one value per chunk, shared by every
+    /// entity in the chunk. A separate type index from <see cref="ComponentType{T}"/>, so one struct can be both a regular and
+    /// a chunk component. Main thread only.
+    /// </summary>
+    public static class ChunkComponentType<T> where T : unmanaged
+    {
+        private static readonly ComponentType s_value = TypeRegistry.Register(typeof(ChunkComponentKey<T>));
+
+        /// <summary>The registered chunk component type for <typeparamref name="T"/>.</summary>
+        public static ComponentType Value => s_value;
+    }
+
+    /// <summary>Registry key naming "<typeparamref name="T"/> as a shared component". Never instantiated.</summary>
+    internal struct SharedComponentKey<T> where T : unmanaged { }
+
+    /// <summary>Registry key naming "<typeparamref name="T"/> as a chunk component". Never instantiated.</summary>
+    internal struct ChunkComponentKey<T> where T : unmanaged { }
 
     internal static unsafe class TypeRegistry
     {
@@ -199,7 +281,16 @@ namespace Frent.Native
                 if (!type.IsValueType || type.IsGenericTypeDefinition)
                     throw new ArgumentException($"{type} is not a value type and cannot be a native component.", nameof(type));
 
-                var helper = typeof(SizeHelper<>).MakeGenericType(type);
+                // SharedComponentKey<T> / ChunkComponentKey<T> name T stored as a shared or chunk component
+                Type dataType = type;
+                int kindFlag = 0;
+                if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(SharedComponentKey<>)) { dataType = type.GetGenericArguments()[0]; kindFlag = ComponentType.FlagShared; }
+                else if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ChunkComponentKey<>)) { dataType = type.GetGenericArguments()[0]; kindFlag = ComponentType.FlagChunk; }
+                else if (typeof(ISharedComponentData).IsAssignableFrom(type)) kindFlag = ComponentType.FlagShared;
+                if (kindFlag != 0 && (typeof(IBufferElementData).IsAssignableFrom(dataType) || typeof(IEnableableComponent).IsAssignableFrom(dataType)))
+                    throw new ArgumentException($"{dataType} cannot be a shared or chunk component and also a buffer element or enableable.", nameof(type));
+
+                var helper = typeof(SizeHelper<>).MakeGenericType(dataType);
                 int size, align;
                 try
                 {
@@ -213,7 +304,7 @@ namespace Frent.Native
                     throw new ArgumentException($"{type} is not an unmanaged type and cannot be a native component.", nameof(type), ex);
                 }
 
-                bool empty = IsEmptyStruct(type);
+                bool empty = IsEmptyStruct(dataType);
                 if (empty)
                 {
                     size = 0;
@@ -245,6 +336,16 @@ namespace Frent.Native
                         throw new ArgumentException($"{type}: the inline buffer capacity does not fit into a chunk.", nameof(type));
                     size = (int)colSize;
                     align = colAlign;
+                }
+
+                if (kindFlag != 0)
+                {
+                    // no per-entity column: the value lives in the world's shared store or in the chunk
+                    if (size > (1 << 23) - 1) throw new ArgumentException($"{dataType} is too large to be a shared or chunk component.", nameof(type));
+                    if (kindFlag == ComponentType.FlagChunk && size > WorldOps.ChunkSize / 2)
+                        throw new ArgumentException($"{dataType} is too large to be a chunk component.", nameof(type));
+                    info = kindFlag | (size << 8);
+                    size = 0;
                 }
 
                 int index = s_types.Count;

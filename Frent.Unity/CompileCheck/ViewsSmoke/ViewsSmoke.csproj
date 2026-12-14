@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Runs the com.frent.views EditMode tests on .NET against Frent (net8.0, like Smoke/ uses Frent.Native net8.0), with the same
+    Unity fakes, NUnit fakes and runner as Smoke/ (linked, not copied): jobs run synchronously, no Burst. It checks the
+    glue's logic (view job blocks, wrappers, single-threaded and parallel paths), not Unity's behaviour.
+    `build.sh smoke` runs it.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>9</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <FrentProject Condition="'$(FrentProject)' == ''">$(MSBuildThisFileDirectory)../../../Frent/Frent.csproj</FrentProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Smoke/UnityFakes.cs" Link="UnityFakes.cs" />
+    <Compile Include="../Smoke/NUnitFakes.cs" Link="NUnitFakes.cs" />
+    <Compile Include="../Smoke/Program.cs" Link="Program.cs" />
+    <Compile Include="../../com.frent.views/Runtime/**/*.cs" />
+    <Compile Include="../../com.frent.views/Tests/Editor/**/*.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(FrentProject)" SetTargetFramework="TargetFramework=net8.0" />
+  </ItemGroup>
+</Project>

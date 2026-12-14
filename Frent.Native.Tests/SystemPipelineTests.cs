@@ -210,7 +210,8 @@ public unsafe class PipelineTests : WorldTest
         p.Add(new T2Sys { T = _trace }, default);
         p.Add(new T1Sys { T = _trace }, default);
         p.Add(new T3Sys { T = _trace }, default);
-        p.Update(World);
+        // one thread: the systems touch nothing in common, so with more threads they may overlap in any order
+        p.Update(World, new ScheduleOptions { MaxThreads = 1 });
         Assert.That(Ids(_trace), Is.EqualTo(new[] { 2, 1, 3 }));
     }
 

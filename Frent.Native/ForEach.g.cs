@@ -64,7 +64,8 @@ namespace Frent.Native
         /// <summary>
         /// Runs <paramref name="job"/> for every matching entity on the calling thread (main thread). Archetypes of the
         /// query that lack one of the types are skipped, and so are rows filtered out by the enabled state of enableable
-        /// components. Marks the columns of every visited chunk as changed with the current global version. Tag
+        /// components and chunks the change filter rejects (against this handle's <see cref="ChangeVersion"/>).
+        /// Marks the columns of every visited chunk as changed with the current global version. Tag
         /// (zero-size) types are not allowed; pass a dynamic buffer as <c>DynamicBuffer&lt;TElement&gt;</c>.
         /// </summary>
         [SkipLocalsInit]
@@ -81,7 +82,7 @@ namespace Frent.Native
             FilterScratch scratch;
             ArchFilter* filter = null;
             ulong* mask = null;
-            if ((q->FilterCount | q->HasEnableableAny) != 0)
+            if ((q->FilterCount | q->HasEnableableAny | q->ChangeCount) != 0)
             {
                 filter = &scratch.Filter;
                 mask = scratch.Mask;
@@ -95,9 +96,9 @@ namespace Frent.Native
                 int off1 = a->Offsets[col1];
                 int s1 = a->Sizes[col1];
                 bool filtered = false;
-                if (filter != null && a->EnableableCount != 0)
+                if (filter != null && (a->EnableableCount | q->ChangeCount) != 0)
                 {
-                    EnableOps.Resolve(q, a, filter);
+                    EnableOps.Resolve(q, a, filter, _changeVersion);
                     filtered = filter->Active != 0;
                 }
                 for (int ci = 0; ci < a->ChunkCount; ci++)
@@ -135,7 +136,8 @@ namespace Frent.Native
         /// <summary>
         /// Runs <paramref name="job"/> for every matching entity on the calling thread (main thread). Archetypes of the
         /// query that lack one of the types are skipped, and so are rows filtered out by the enabled state of enableable
-        /// components. Marks the columns of every visited chunk as changed with the current global version. Tag
+        /// components and chunks the change filter rejects (against this handle's <see cref="ChangeVersion"/>).
+        /// Marks the columns of every visited chunk as changed with the current global version. Tag
         /// (zero-size) types are not allowed; pass a dynamic buffer as <c>DynamicBuffer&lt;TElement&gt;</c>.
         /// </summary>
         [SkipLocalsInit]
@@ -156,7 +158,7 @@ namespace Frent.Native
             FilterScratch scratch;
             ArchFilter* filter = null;
             ulong* mask = null;
-            if ((q->FilterCount | q->HasEnableableAny) != 0)
+            if ((q->FilterCount | q->HasEnableableAny | q->ChangeCount) != 0)
             {
                 filter = &scratch.Filter;
                 mask = scratch.Mask;
@@ -173,9 +175,9 @@ namespace Frent.Native
                 int off2 = a->Offsets[col2];
                 int s2 = a->Sizes[col2];
                 bool filtered = false;
-                if (filter != null && a->EnableableCount != 0)
+                if (filter != null && (a->EnableableCount | q->ChangeCount) != 0)
                 {
-                    EnableOps.Resolve(q, a, filter);
+                    EnableOps.Resolve(q, a, filter, _changeVersion);
                     filtered = filter->Active != 0;
                 }
                 for (int ci = 0; ci < a->ChunkCount; ci++)
@@ -215,7 +217,8 @@ namespace Frent.Native
         /// <summary>
         /// Runs <paramref name="job"/> for every matching entity on the calling thread (main thread). Archetypes of the
         /// query that lack one of the types are skipped, and so are rows filtered out by the enabled state of enableable
-        /// components. Marks the columns of every visited chunk as changed with the current global version. Tag
+        /// components and chunks the change filter rejects (against this handle's <see cref="ChangeVersion"/>).
+        /// Marks the columns of every visited chunk as changed with the current global version. Tag
         /// (zero-size) types are not allowed; pass a dynamic buffer as <c>DynamicBuffer&lt;TElement&gt;</c>.
         /// </summary>
         [SkipLocalsInit]
@@ -239,7 +242,7 @@ namespace Frent.Native
             FilterScratch scratch;
             ArchFilter* filter = null;
             ulong* mask = null;
-            if ((q->FilterCount | q->HasEnableableAny) != 0)
+            if ((q->FilterCount | q->HasEnableableAny | q->ChangeCount) != 0)
             {
                 filter = &scratch.Filter;
                 mask = scratch.Mask;
@@ -259,9 +262,9 @@ namespace Frent.Native
                 int off3 = a->Offsets[col3];
                 int s3 = a->Sizes[col3];
                 bool filtered = false;
-                if (filter != null && a->EnableableCount != 0)
+                if (filter != null && (a->EnableableCount | q->ChangeCount) != 0)
                 {
-                    EnableOps.Resolve(q, a, filter);
+                    EnableOps.Resolve(q, a, filter, _changeVersion);
                     filtered = filter->Active != 0;
                 }
                 for (int ci = 0; ci < a->ChunkCount; ci++)
@@ -303,7 +306,8 @@ namespace Frent.Native
         /// <summary>
         /// Runs <paramref name="job"/> for every matching entity on the calling thread (main thread). Archetypes of the
         /// query that lack one of the types are skipped, and so are rows filtered out by the enabled state of enableable
-        /// components. Marks the columns of every visited chunk as changed with the current global version. Tag
+        /// components and chunks the change filter rejects (against this handle's <see cref="ChangeVersion"/>).
+        /// Marks the columns of every visited chunk as changed with the current global version. Tag
         /// (zero-size) types are not allowed; pass a dynamic buffer as <c>DynamicBuffer&lt;TElement&gt;</c>.
         /// </summary>
         [SkipLocalsInit]
@@ -330,7 +334,7 @@ namespace Frent.Native
             FilterScratch scratch;
             ArchFilter* filter = null;
             ulong* mask = null;
-            if ((q->FilterCount | q->HasEnableableAny) != 0)
+            if ((q->FilterCount | q->HasEnableableAny | q->ChangeCount) != 0)
             {
                 filter = &scratch.Filter;
                 mask = scratch.Mask;
@@ -353,9 +357,9 @@ namespace Frent.Native
                 int off4 = a->Offsets[col4];
                 int s4 = a->Sizes[col4];
                 bool filtered = false;
-                if (filter != null && a->EnableableCount != 0)
+                if (filter != null && (a->EnableableCount | q->ChangeCount) != 0)
                 {
-                    EnableOps.Resolve(q, a, filter);
+                    EnableOps.Resolve(q, a, filter, _changeVersion);
                     filtered = filter->Active != 0;
                 }
                 for (int ci = 0; ci < a->ChunkCount; ci++)
@@ -399,7 +403,8 @@ namespace Frent.Native
         /// <summary>
         /// Runs <paramref name="job"/> for every matching entity on the calling thread (main thread). Archetypes of the
         /// query that lack one of the types are skipped, and so are rows filtered out by the enabled state of enableable
-        /// components. Marks the columns of every visited chunk as changed with the current global version. Tag
+        /// components and chunks the change filter rejects (against this handle's <see cref="ChangeVersion"/>).
+        /// Marks the columns of every visited chunk as changed with the current global version. Tag
         /// (zero-size) types are not allowed; pass a dynamic buffer as <c>DynamicBuffer&lt;TElement&gt;</c>.
         /// </summary>
         [SkipLocalsInit]
@@ -417,7 +422,7 @@ namespace Frent.Native
             FilterScratch scratch;
             ArchFilter* filter = null;
             ulong* mask = null;
-            if ((q->FilterCount | q->HasEnableableAny) != 0)
+            if ((q->FilterCount | q->HasEnableableAny | q->ChangeCount) != 0)
             {
                 filter = &scratch.Filter;
                 mask = scratch.Mask;
@@ -432,9 +437,9 @@ namespace Frent.Native
                 int s1 = a->Sizes[col1];
                 int offE = a->EntityOffset;
                 bool filtered = false;
-                if (filter != null && a->EnableableCount != 0)
+                if (filter != null && (a->EnableableCount | q->ChangeCount) != 0)
                 {
-                    EnableOps.Resolve(q, a, filter);
+                    EnableOps.Resolve(q, a, filter, _changeVersion);
                     filtered = filter->Active != 0;
                 }
                 for (int ci = 0; ci < a->ChunkCount; ci++)
@@ -479,7 +484,8 @@ namespace Frent.Native
         /// <summary>
         /// Runs <paramref name="job"/> for every matching entity on the calling thread (main thread). Archetypes of the
         /// query that lack one of the types are skipped, and so are rows filtered out by the enabled state of enableable
-        /// components. Marks the columns of every visited chunk as changed with the current global version. Tag
+        /// components and chunks the change filter rejects (against this handle's <see cref="ChangeVersion"/>).
+        /// Marks the columns of every visited chunk as changed with the current global version. Tag
         /// (zero-size) types are not allowed; pass a dynamic buffer as <c>DynamicBuffer&lt;TElement&gt;</c>.
         /// </summary>
         [SkipLocalsInit]
@@ -501,7 +507,7 @@ namespace Frent.Native
             FilterScratch scratch;
             ArchFilter* filter = null;
             ulong* mask = null;
-            if ((q->FilterCount | q->HasEnableableAny) != 0)
+            if ((q->FilterCount | q->HasEnableableAny | q->ChangeCount) != 0)
             {
                 filter = &scratch.Filter;
                 mask = scratch.Mask;
@@ -519,9 +525,9 @@ namespace Frent.Native
                 int s2 = a->Sizes[col2];
                 int offE = a->EntityOffset;
                 bool filtered = false;
-                if (filter != null && a->EnableableCount != 0)
+                if (filter != null && (a->EnableableCount | q->ChangeCount) != 0)
                 {
-                    EnableOps.Resolve(q, a, filter);
+                    EnableOps.Resolve(q, a, filter, _changeVersion);
                     filtered = filter->Active != 0;
                 }
                 for (int ci = 0; ci < a->ChunkCount; ci++)
@@ -568,7 +574,8 @@ namespace Frent.Native
         /// <summary>
         /// Runs <paramref name="job"/> for every matching entity on the calling thread (main thread). Archetypes of the
         /// query that lack one of the types are skipped, and so are rows filtered out by the enabled state of enableable
-        /// components. Marks the columns of every visited chunk as changed with the current global version. Tag
+        /// components and chunks the change filter rejects (against this handle's <see cref="ChangeVersion"/>).
+        /// Marks the columns of every visited chunk as changed with the current global version. Tag
         /// (zero-size) types are not allowed; pass a dynamic buffer as <c>DynamicBuffer&lt;TElement&gt;</c>.
         /// </summary>
         [SkipLocalsInit]
@@ -593,7 +600,7 @@ namespace Frent.Native
             FilterScratch scratch;
             ArchFilter* filter = null;
             ulong* mask = null;
-            if ((q->FilterCount | q->HasEnableableAny) != 0)
+            if ((q->FilterCount | q->HasEnableableAny | q->ChangeCount) != 0)
             {
                 filter = &scratch.Filter;
                 mask = scratch.Mask;
@@ -614,9 +621,9 @@ namespace Frent.Native
                 int s3 = a->Sizes[col3];
                 int offE = a->EntityOffset;
                 bool filtered = false;
-                if (filter != null && a->EnableableCount != 0)
+                if (filter != null && (a->EnableableCount | q->ChangeCount) != 0)
                 {
-                    EnableOps.Resolve(q, a, filter);
+                    EnableOps.Resolve(q, a, filter, _changeVersion);
                     filtered = filter->Active != 0;
                 }
                 for (int ci = 0; ci < a->ChunkCount; ci++)
@@ -665,7 +672,8 @@ namespace Frent.Native
         /// <summary>
         /// Runs <paramref name="job"/> for every matching entity on the calling thread (main thread). Archetypes of the
         /// query that lack one of the types are skipped, and so are rows filtered out by the enabled state of enableable
-        /// components. Marks the columns of every visited chunk as changed with the current global version. Tag
+        /// components and chunks the change filter rejects (against this handle's <see cref="ChangeVersion"/>).
+        /// Marks the columns of every visited chunk as changed with the current global version. Tag
         /// (zero-size) types are not allowed; pass a dynamic buffer as <c>DynamicBuffer&lt;TElement&gt;</c>.
         /// </summary>
         [SkipLocalsInit]
@@ -693,7 +701,7 @@ namespace Frent.Native
             FilterScratch scratch;
             ArchFilter* filter = null;
             ulong* mask = null;
-            if ((q->FilterCount | q->HasEnableableAny) != 0)
+            if ((q->FilterCount | q->HasEnableableAny | q->ChangeCount) != 0)
             {
                 filter = &scratch.Filter;
                 mask = scratch.Mask;
@@ -717,9 +725,9 @@ namespace Frent.Native
                 int s4 = a->Sizes[col4];
                 int offE = a->EntityOffset;
                 bool filtered = false;
-                if (filter != null && a->EnableableCount != 0)
+                if (filter != null && (a->EnableableCount | q->ChangeCount) != 0)
                 {
-                    EnableOps.Resolve(q, a, filter);
+                    EnableOps.Resolve(q, a, filter, _changeVersion);
                     filtered = filter->Active != 0;
                 }
                 for (int ci = 0; ci < a->ChunkCount; ci++)

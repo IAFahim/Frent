@@ -21,7 +21,7 @@ namespace Frent.Native
     /// the buffer and keeps its memory for reuse until <see cref="Dispose"/> or <see cref="ClearAndRelease"/>.
     /// </para>
     /// </summary>
-    public unsafe struct EntityCommandBuffer : IDisposable
+    public unsafe partial struct EntityCommandBuffer : IDisposable
     {
         /// <summary>Number of per-thread buffers (valid thread indices for <see cref="ParallelWriter.ForThread"/>).</summary>
         public const int ThreadSlotCount = EcbOps.ThreadSlots;
@@ -55,6 +55,13 @@ namespace Frent.Native
 
         /// <summary>Records destroying an entity (a no-op at playback when it no longer exists).</summary>
         public readonly void DestroyEntity(Entity e) => EcbOps.WriteDestroy(_data, 0, 0, e);
+
+        /// <summary>
+        /// Records instantiating <paramref name="prefab"/> (see <see cref="NativeWorld.Instantiate(Entity)"/>); returns a
+        /// deferred entity for the copy (the root of the copied group) usable in later commands of this buffer. The source
+        /// must be a real entity that is alive at playback; it is copied as it is when the copy's commands play.
+        /// </summary>
+        public readonly Entity Instantiate(Entity prefab) => EcbOps.WriteInstantiate(_data, 0, 0, prefab);
 
         /// <summary>Records adding a component (main thread: reads <see cref="ComponentType{T}"/>).</summary>
         public readonly void AddComponent<T>(Entity e, in T value) where T : unmanaged
@@ -158,7 +165,7 @@ namespace Frent.Native
         /// </para>
         /// The overloads that take a <see cref="ComponentType"/> are Burst-safe; the others read <see cref="ComponentType{T}"/>.
         /// </summary>
-        public readonly struct ParallelWriter
+        public readonly partial struct ParallelWriter
         {
             private readonly EcbData* _data;
             private readonly int _slot; // 0 = unbound (lane picked by sort key); otherwise a thread slot
@@ -193,6 +200,11 @@ namespace Frent.Native
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public void DestroyEntity(int sortKey, Entity e)
                 => EcbOps.WriteDestroy(_data, Slot(sortKey), sortKey, e);
+
+            /// <summary>Records instantiating <paramref name="prefab"/>; returns a deferred entity (Burst-safe).</summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public Entity Instantiate(int sortKey, Entity prefab)
+                => EcbOps.WriteInstantiate(_data, Slot(sortKey), sortKey, prefab);
 
             /// <summary>Records adding a component with an explicit type (Burst-safe).</summary>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -344,6 +356,7 @@ namespace Frent.Native
     /// <item>Key: <c>[op][int sortKey]</c>, 5 bytes; starts a run in a parallel slot</item>
     /// <item>Create: <c>[op][Entity deferred][ArchetypeData*]</c>, 17 bytes</item>
     /// <item>Destroy: <c>[op][Entity]</c>, 9 bytes</item>
+    /// <item>Instantiate: <c>[op][Entity deferred][Entity source]</c>, 17 bytes</item>
     /// <item>Add, Set: <c>[op | log2(align) &lt;&lt; 4][Entity][ushort type][ushort size][payload]</c>, 13 + size bytes</item>
     /// <item>AddZero, Remove: the same header without payload, 13 bytes</item>
     /// </list>
@@ -361,10 +374,16 @@ namespace Frent.Native
 
         public const byte OpKey = 1, OpCreate = 2, OpDestroy = 3, OpAdd = 4, OpAddZero = 5, OpRemove = 6, OpSet = 7,
             OpSetEnabled = 8, OpAppend = 9;
+        /// <summary>Instantiate (op 14: kept away from the low op numbers other command kinds take).</summary>
+        public const byte OpInstantiate = 14;
         private const int PendingWrite = 1, PendingEnable = 2, PendingEnabledOn = 4;
         /// <summary>Ops that never change an entity's archetype: a buffer made of only these plays in place, with no grouping.</summary>
         private const int InPlaceOps = (1 << OpSet) | (1 << OpSetEnabled) | (1 << OpAppend);
         public const int TypedHeader = 13;
+        /// <summary>OpMask bit of a slot that recorded a shared or chunk component command (no in-place fast path).</summary>
+        public const int SpecialKindBit = 1 << 20;
+        /// <summary>Bit 7 of a typed command's op byte: the type is a shared or chunk component (alignment needs bits 4..6).</summary>
+        public const int SpecialKindFlag = 0x80;
         private const int MaxPending = 256;
 
         public static EcbData* Create(in NativeAllocator alloc)
@@ -523,10 +542,10 @@ namespace Frent.Native
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void End(EcbSlot* s, int slot, int op)
+        private static void End(EcbSlot* s, int slot, int op, int extraMask = 0)
         {
             s->Commands++;
-            s->OpMask |= 1 << op;
+            s->OpMask |= (1 << op) | extraMask;
             if (IsLane(slot)) Volatile.Write(ref s->Lock, 0); // release
         }
 
@@ -581,6 +600,30 @@ namespace Frent.Native
             return e;
         }
 
+        public static Entity WriteInstantiate(EcbData* d, int slot, int sortKey, Entity source)
+        {
+            if (source.Index < 0) ThrowDeferredSource();
+            byte* p = Begin(d, slot, sortKey, 17, out EcbSlot* s);
+            int n = s->Deferred;
+            if (n >= 1 << DeferredBits)
+            {
+                s->Used -= 17;
+                if (IsLane(slot)) Interlocked.Exchange(ref s->Lock, 0);
+                ThrowTooManyDeferred();
+            }
+            s->Deferred = n + 1;
+            var e = new Entity(-(((slot << DeferredBits) | n) + 1), 1);
+            *p = OpInstantiate;
+            *(Entity*)(p + 1) = e;
+            *(Entity*)(p + 9) = source;
+            End(s, slot, OpInstantiate);
+            return e;
+        }
+
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        private static void ThrowDeferredSource()
+            => throw new ArgumentException("EntityCommandBuffer.Instantiate: the source must be a real entity, not a deferred one.");
+
         public static void WriteDestroy(EcbData* d, int slot, int sortKey, Entity e)
         {
             byte* p = Begin(d, slot, sortKey, 9, out EcbSlot* s);
@@ -594,14 +637,18 @@ namespace Frent.Native
         {
             if (type.TypeIndex <= 0 | type.TypeIndex > ushort.MaxValue) ThrowInvalidType();
             if (type.IsBuffer && (op == OpAdd || op == OpSet)) ThrowBufferValue();
-            int payload = op == OpAdd || op == OpSet ? type.Size : 0;
+            // shared and chunk components carry their value (ElementSize bytes); they have no per-entity column (Size 0)
+            int special = (type.Info & (ComponentType.FlagShared | ComponentType.FlagChunk)) != 0 ? SpecialKindBit : 0;
+            int valueSize = special != 0 ? type.ElementSize : type.Size;
+            if (valueSize > ushort.MaxValue) ThrowInvalidType();
+            int payload = op == OpAdd || op == OpSet ? valueSize : 0;
             byte* p = Begin(d, slot, sortKey, TypedHeader + payload, out EcbSlot* s);
-            *p = (byte)(op | (Log2(type.Alignment) << 4));
+            *p = (byte)(op | (Log2(type.Alignment) << 4) | (special != 0 ? SpecialKindFlag : 0));
             *(Entity*)(p + 1) = e;
             *(ushort*)(p + 9) = (ushort)type.TypeIndex;
-            *(ushort*)(p + 11) = (ushort)type.Size;
+            *(ushort*)(p + 11) = (ushort)valueSize; // Add/Set: SizeOf() skips the payload by this field
             if (payload > 0) Mem.CopySmall(p + TypedHeader, value, payload);
-            End(s, slot, op);
+            End(s, slot, op, special); // shared and chunk commands never take the in-place (set-only) fast path
         }
 
         /// <summary>Set-enabled: the typed header without payload; the state rides in the op byte's high bits.</summary>
@@ -659,7 +706,11 @@ namespace Frent.Native
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static ComponentType TypeOf(byte* p)
-            => new ComponentType(*(ushort*)(p + 9), *(ushort*)(p + 11), 1 << (*p >> 4));
+        {
+            // playback is main-thread: a shared or chunk component command takes the registry's full type (with its kind)
+            if ((*p & SpecialKindFlag) != 0) return TypeRegistry.Get(*(ushort*)(p + 9));
+            return new ComponentType(*(ushort*)(p + 9), *(ushort*)(p + 11), 1 << ((*p >> 4) & 7));
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int SizeOf(byte* p)
@@ -667,7 +718,8 @@ namespace Frent.Native
             switch (*p & 15)
             {
                 case OpKey: return 5;
-                case OpCreate: return 17;
+                case OpCreate:
+                case OpInstantiate: return 17;
                 case OpDestroy: return 9;
                 case OpAdd:
                 case OpSet:
@@ -784,7 +836,7 @@ namespace Frent.Native
                 // 4a. one command per entity (common for "tag these", "destroy these"): a bitmap over entity indices, no
                 // bigger than the map it replaces, proves every entity distinct; then each command is its own group, in
                 // the same order the map path would give. Any doubt (creates, duplicates, invalid indices) takes 4b.
-                if ((mask & (1 << OpCreate)) == 0)
+                if ((mask & ((1 << OpCreate) | (1 << OpInstantiate))) == 0)
                 {
                     int high = w->EntityHighWater;
                     long words = ((long)high + 63) >> 6;
@@ -938,7 +990,18 @@ namespace Frent.Native
             bool deferred = e.Index < 0;
             EntityRecord* rec = null;
             ArchetypeData* src = null, cur;
-            if (deferred)
+            if (deferred && Op(p0) == OpInstantiate)
+            {
+                // the copy exists from here on: the rest of the group treats it as a live entity
+                e = PrefabOps.Instantiate(w, *(Entity*)(p0 + 9));
+                d->LastCreates++;
+                first = next[first];
+                deferred = false;
+                rec = WorldOps.GetRecordChecked(w, e);
+                src = w->ChunkTable[rec->ChunkId].Archetype;
+                cur = src;
+            }
+            else if (deferred)
             {
                 if (Op(p0) != OpCreate) ThrowDeferredBeforeCreate();
                 cur = *(ArchetypeData**)(p0 + 9);
@@ -953,6 +1016,7 @@ namespace Frent.Native
 
             bool alive = deferred || rec != null;
             bool destroyed = false;
+            bool destroyMembers = false; // a group root kept alive by its cleanup components still takes its group with it
             int pendingCount = 0;
             int steps = 0;
             int appends = 0;
@@ -970,6 +1034,7 @@ namespace Frent.Native
                         // holds cleanup components: walk to the cleanup archetype and stay alive (already there: no-op)
                         if (cur->HasCleanupTag == 0)
                         {
+                            if (!deferred && src->BufferCount != 0 && WorldOps.ColumnOf(src, w->LinkedGroupTypeIndex) >= 0) destroyMembers = true;
                             lastEdge = WorldOps.GetCleanupEdge(w, cur);
                             cur = lastEdge->Dst;
                             steps++;
@@ -979,10 +1044,11 @@ namespace Frent.Native
                     destroyed = true;
                     continue;
                 }
-                if (op == OpCreate) ThrowCorrupt();
+                if (op == OpCreate || op == OpInstantiate) ThrowCorrupt();
                 if (!alive || destroyed) WorldOps.ThrowDead(e);
                 ComponentType type = TypeOf(p);
                 if (type.TypeIndex == w->CleanupEntityType && op != OpSet) WorldOps.ThrowCleanupEntityTag();
+                if (type.IsShared && op != OpRemove) { cur = SharedOps.PlayStep(w, cur, op == OpSet, type, op == OpAddZero ? null : p + TypedHeader, e, ref lastEdge, ref steps); continue; } // value -> variant archetype
                 bool has = WorldOps.OffsetOf(cur, type.TypeIndex) >= 0;
                 switch (op)
                 {
@@ -1045,12 +1111,17 @@ namespace Frent.Native
             {
                 if (rec != null)
                 {
-                    WorldOps.FreeEntity(w, rec, e); // cleanup was already resolved by the walk above
+                    ArchetypeData* now = w->ChunkTable[rec->ChunkId].Archetype;
+                    if (now->BufferCount != 0 && WorldOps.ColumnOf(now, w->LinkedGroupTypeIndex) >= 0)
+                        PrefabOps.DestroyGroup(w, e); // a root takes its LinkedEntityGroup with it
+                    else
+                        WorldOps.FreeEntity(w, rec, e); // cleanup was already resolved by the walk above
                     d->LastDestroys++;
                 }
                 return;
             }
             if (!alive) return; // only destroys of an entity that is already gone
+            if (destroyMembers) PrefabOps.DestroyMembers(w, e); // before the root's move drops its LinkedEntityGroup
 
             ChunkHeader* chunk;
             int row;
@@ -1121,6 +1192,7 @@ namespace Frent.Native
                         Mem.Clear(dst, size); // a created entity is already zeroed
                     }
                 }
+                else if (pending[i].Value != null && (flags & PendingWrite) != 0 && (cur->Infos[col] & ComponentType.FlagChunk) != 0) ChunkComponentOps.WriteColumn(cb, cur, col, pending[i].Value, version); // the chunk's value
                 if ((flags & PendingEnable) != 0)
                 {
                     int s = cur->EnableSlot[col];

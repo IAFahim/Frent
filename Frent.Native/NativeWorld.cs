@@ -140,28 +140,28 @@ namespace Frent.Native
         /// is overwritten when <paramref name="value"/> is not null. Main thread.
         /// </summary>
         public readonly void AddComponent(NativeQuery query, ComponentType type, void* value)
-            => WorldOps.ChangeComponentForQuery(_data, QueryOf(query), type, value, add: true);
+            => WorldOps.ChangeComponentForQuery(_data, QueryOf(query), query._changeVersion, type, value, add: true);
 
         /// <summary>Removes <paramref name="type"/> from every entity matching <paramref name="query"/> (bulk; see
         /// <see cref="AddComponent(NativeQuery, ComponentType, void*)"/>). Main thread.</summary>
         public readonly void RemoveComponent(NativeQuery query, ComponentType type)
-            => WorldOps.ChangeComponentForQuery(_data, QueryOf(query), type, null, add: false);
+            => WorldOps.ChangeComponentForQuery(_data, QueryOf(query), query._changeVersion, type, null, add: false);
 
         /// <summary>Adds a zeroed <typeparamref name="T"/> (or a tag) to every entity matching <paramref name="query"/> (bulk).</summary>
         public readonly void AddComponent<T>(NativeQuery query) where T : unmanaged
-            => WorldOps.ChangeComponentForQuery(_data, QueryOf(query), ComponentType<T>.Value, null, add: true);
+            => WorldOps.ChangeComponentForQuery(_data, QueryOf(query), query._changeVersion, ComponentType<T>.Value, null, add: true);
 
         /// <summary>Adds <typeparamref name="T"/> set to <paramref name="value"/> to every entity matching <paramref name="query"/> (bulk).</summary>
         public readonly void AddComponent<T>(NativeQuery query, in T value) where T : unmanaged
         {
             if (ComponentType<T>.Value.IsBuffer) WorldOps.ThrowBufferValue();
             T copy = value;
-            WorldOps.ChangeComponentForQuery(_data, QueryOf(query), ComponentType<T>.Value, &copy, add: true);
+            WorldOps.ChangeComponentForQuery(_data, QueryOf(query), query._changeVersion, ComponentType<T>.Value, &copy, add: true);
         }
 
         /// <summary>Removes <typeparamref name="T"/> from every entity matching <paramref name="query"/> (bulk).</summary>
         public readonly void RemoveComponent<T>(NativeQuery query) where T : unmanaged
-            => WorldOps.ChangeComponentForQuery(_data, QueryOf(query), ComponentType<T>.Value, null, add: false);
+            => WorldOps.ChangeComponentForQuery(_data, QueryOf(query), query._changeVersion, ComponentType<T>.Value, null, add: false);
 
         private readonly QueryData* QueryOf(NativeQuery query)
         {
@@ -243,6 +243,7 @@ namespace Frent.Native
             ArchetypeData* a = slot->Archetype;
             ComponentType t = ComponentType<T>.Value;
             if (t.IsBuffer) ThrowBufferAccess();
+            if (t.IsShared) SharedOps.ThrowSharedAccess(); // GetSharedComponent<T>
             int ti = t.TypeIndex;
             if ((uint)ti >= (uint)a->TypeLookupLength) WorldOps.ThrowMissing(entity, ti);
             int off = a->OffsetByType[ti];
@@ -254,6 +255,7 @@ namespace Frent.Native
         public readonly bool TryGetComponent<T>(Entity entity, out T value) where T : unmanaged
         {
             if (ComponentType<T>.Value.IsBuffer) ThrowBufferAccess();
+            if (ComponentType<T>.Value.IsShared) SharedOps.ThrowSharedAccess(); // GetSharedComponent<T>
             T* p = (T*)GetComponentPtr(entity, ComponentType<T>.Value);
             if (p == null)
             {
@@ -272,6 +274,7 @@ namespace Frent.Native
             ChunkSlot slot = w->ChunkTable[r->ChunkId];
             ComponentType t = ComponentType<T>.Value;
             if (t.IsBuffer) ThrowBufferAccess();
+            if (t.IsShared) SharedOps.ThrowSharedAccess(); // SetSharedComponent<T>
             int col = WorldOps.ColumnOf(slot.Archetype, t.TypeIndex);
             if (col < 0) WorldOps.ThrowMissing(entity, t.TypeIndex);
             if (t.Size > 0)
@@ -396,6 +399,7 @@ namespace Frent.Native
             Entity e = WorldOps.CreateEntity(_data, a, zero: false, out ChunkHeader* c, out int row);
             byte* cb = (byte*)c;
             if (types[0].Size > 0) ((T1*)(cb + a->OffsetByType[types[0].TypeIndex]))[row] = c1;
+            if (ComponentType<T1>.Value.IsShared) SharedOps.SetCreated(_data, e, types, c1); // shared components: move to the value's archetype
             return e;
         }
 
@@ -411,6 +415,7 @@ namespace Frent.Native
             byte* cb = (byte*)c;
             if (types[0].Size > 0) ((T1*)(cb + a->OffsetByType[types[0].TypeIndex]))[row] = c1;
             if (types[1].Size > 0) ((T2*)(cb + a->OffsetByType[types[1].TypeIndex]))[row] = c2;
+            if (ComponentType<T1>.Value.IsShared | ComponentType<T2>.Value.IsShared) SharedOps.SetCreated(_data, e, types, c1, c2); // shared components: move to the value's archetype
             return e;
         }
 
@@ -429,6 +434,7 @@ namespace Frent.Native
             if (types[0].Size > 0) ((T1*)(cb + a->OffsetByType[types[0].TypeIndex]))[row] = c1;
             if (types[1].Size > 0) ((T2*)(cb + a->OffsetByType[types[1].TypeIndex]))[row] = c2;
             if (types[2].Size > 0) ((T3*)(cb + a->OffsetByType[types[2].TypeIndex]))[row] = c3;
+            if (ComponentType<T1>.Value.IsShared | ComponentType<T2>.Value.IsShared | ComponentType<T3>.Value.IsShared) SharedOps.SetCreated(_data, e, types, c1, c2, c3); // shared components: move to the value's archetype
             return e;
         }
 
@@ -449,6 +455,7 @@ namespace Frent.Native
             if (types[1].Size > 0) ((T2*)(cb + a->OffsetByType[types[1].TypeIndex]))[row] = c2;
             if (types[2].Size > 0) ((T3*)(cb + a->OffsetByType[types[2].TypeIndex]))[row] = c3;
             if (types[3].Size > 0) ((T4*)(cb + a->OffsetByType[types[3].TypeIndex]))[row] = c4;
+            if (ComponentType<T1>.Value.IsShared | ComponentType<T2>.Value.IsShared | ComponentType<T3>.Value.IsShared | ComponentType<T4>.Value.IsShared) SharedOps.SetCreated(_data, e, types, c1, c2, c3, c4); // shared components: move to the value's archetype
             return e;
         }
 

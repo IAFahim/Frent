@@ -299,7 +299,7 @@ public unsafe class JobTests : WorldTest
     }
 
     [Test]
-    public void StructuralChangeOnTheJobsArchetypeWaits([Values(0, 1, 2, 3, 4, 5)] int kind)
+    public void StructuralChangeOnTheJobsArchetypeWaits([Values(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)] int kind)
     {
         var es = MakeMovers(1000);
         using var f = new Flags();
@@ -317,6 +317,17 @@ public unsafe class JobTests : WorldTest
                 ecb.SetComponent(es[3], new Velocity(7, 7, 7));
                 ecb.Playback(ref World);
                 ecb.Dispose();
+                break;
+            case 6: World.AddSharedComponent(es[3], new Team(1)); break;
+            case 7: World.AddChunkComponent<ChunkTick>(es[3]); break;
+            case 8: World.Instantiate(es[3]); break;
+            case 9: World.AddSharedComponent(q, new Team(2)); break;
+            case 10: World.AddChunkComponent<ChunkTick>(q); break;
+            case 11:
+                World.CompleteAllJobs();
+                World.AddSharedComponent(es[3], new Team(1));
+                h = q.Schedule(new Derive { Src = P, Dst = V, Mul = 1, Add = 0, DelayMs = 50 }, ComponentAccess.Read<Position>().AndWrite<Velocity>());
+                World.SetSharedComponent(es[3], new Team(4));
                 break;
         }
         Assert.That(h.IsCompleted, Is.True, "structural change did not complete the job first");

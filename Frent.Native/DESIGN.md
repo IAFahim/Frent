@@ -211,6 +211,10 @@ public interface IEnableableComponent { }      // marker: a component (data or t
 //            CountDisabled(type), GetEnableBits(type); ChunkEntityEnumerator(useMask, mask, count).NextEntityIndex / NextRun
 // QueryBuilder/QueryDesc: With (enabled), Without (absent or disabled), WithAny (one enabled), WithDisabled (present and
 //            disabled), WithPresent (present, either state), WithOptions(QueryOptions.IgnoreEnabledState)
+// ---- Change filters (Unity: WithChangeFilter, SetChangedVersionFilter, LastSystemVersion)
+// QueryBuilder/QueryDesc: WithChangeFilter<T>() / (type); ChangeFilterCount, GetChangeFilter(i)
+// NativeQuery: ChangeVersion, WithChangeVersion(uint since) (copy of the handle), HasChangeFilter, DidChunkChange(in chunk)
+// SystemContext: uint LastSystemVersion (world version when the system last finished; the scheduler bumps per system)
 // NativeQuery: CalculateEntityCount/ChunkCount filter rows; ...WithoutFiltering variants count archetype rows; IsEmpty
 
 // ---- Dynamic buffers (Unity: IBufferElementData, DynamicBuffer<T>, BufferLookup<T>)
@@ -230,6 +234,103 @@ public unsafe struct DynamicBuffer<T> where T : unmanaged   // 32-byte handle; p
 // BufferLookup<E>: HasBuffer(e), TryGetBuffer(e, out buf), this[e], IsBufferEnabled(e), SetBufferEnabled(e, bool)
 // ChunkView.GetBufferAccessor<E>(type) -> BufferAccessor<E> { Length, this[row] }
 // ForEach: pass a buffer as DynamicBuffer<E>: IForEach<Position, DynamicBuffer<Waypoint>>
+
+// ---- Prefabs and instantiation (Unity: Prefab, LinkedEntityGroup, EntityManager.Instantiate)
+public struct Prefab { }                                  // tag: queries skip it unless they mention it or ask for it
+[InternalBufferCapacity(8)] public struct LinkedEntityGroup : IBufferElementData { public Entity Value; }  // root first
+public static class EntityReferences                      // main thread: where a component holds Entity fields
+{
+    public static void Register<T>() where T : unmanaged;                 // finds Entity fields by reflection (nested too)
+    public static void Register<T>(params int[] byteOffsets) where T : unmanaged;
+    public static void Register(ComponentType type, int* byteOffsets, int count);
+    public static int[] GetOffsets(ComponentType type);   // buffer element types are discovered without registering
+}
+// NativeWorld: Entity Instantiate(Entity prefab); Instantiate(prefab, Entity* output, int count);
+//              Instantiate(prefab, int count); Instantiate(prefab, Span<Entity> output)
+//   Copies every component, enabled bits and buffers (heap blocks deep-copied); the copy loses Prefab. A root with a
+//   LinkedEntityGroup instantiates the whole group and remaps Entity values that point inside the group.
+//   DestroyEntity(root) also destroys the live members of its group.
+// EntityCommandBuffer.Instantiate(Entity prefab) / ParallelWriter.Instantiate(int sortKey, Entity prefab) -> deferred entity
+// QueryOptions.IncludePrefab: match prefab entities too
+
+// ---- Singletons (Unity: GetSingleton, SetSingleton, GetSingletonEntity, GetSingletonBuffer)
+// NativeQuery and NativeWorld (by type): HasSingleton, GetSingletonEntity, TryGetSingletonEntity, GetSingleton<T>,
+//   GetSingletonRW<T> (ref; bumps the change version), SetSingleton<T>, TryGetSingleton<T>, GetSingletonBuffer<E>(readOnly),
+//   TryGetSingletonBuffer<E>. Get* throws InvalidOperationException with a constant message unless exactly one entity
+//   matches (enabled-state filtering applies). NativeQuery also has ComponentType overloads.
+
+// ---- Blob assets (Unity: BlobBuilder, BlobAssetReference<T>, BlobArray<T>, BlobPtr<T>, BlobString)
+public struct BlobArray<T> { int Length; ref T this[int]; void* GetUnsafePtr(); T[] ToArray(); }   // relative offset
+public struct BlobPtr<T>   { bool IsValid; ref T Value; T* GetUnsafePtr(); }                       // relative offset
+public struct BlobString   { int Length; byte* GetUnsafePtr(); string ToString(); }                // UTF-8, 0-terminated
+public struct BlobAssetReference<T> : IEquatable<...>     // 8 bytes (pointer to the root); a valid component field
+{
+    public bool IsCreated; public ref T Value; public int Length; public ulong Hash; public void Dispose();
+    public static BlobAssetReference<T> Create(in T value, NativeAllocator allocator);
+    public int SerializedSize; public void Serialize(byte* destination); public byte[] Serialize();
+    public static bool TryDeserialize(byte* data, int length, NativeAllocator allocator, out BlobAssetReference<T> blob);
+    public static BlobAssetReference<T> Deserialize(byte* data, int length, NativeAllocator allocator);
+    public static BlobAssetReference<T> Deserialize(byte[] data [, NativeAllocator allocator]);
+}
+public struct BlobBuilder : IDisposable                   // BlobBuilder(NativeAllocator allocator, int chunkSize = 64 KiB)
+{
+    public ref T ConstructRoot<T>();
+    public BlobBuilderArray<T> Allocate<T>(ref BlobArray<T> array, int length);
+    public BlobBuilderArray<T> Construct<T>(ref BlobArray<T> array, T* values, int length);   // also ReadOnlySpan<T>
+    public ref T Allocate<T>(ref BlobPtr<T> ptr);
+    public void AllocateString(ref BlobString str, byte* utf8, int byteLength);              // also string
+    public BlobAssetReference<T> CreateBlobAssetReference<T>(NativeAllocator allocator);
+}
+public static class BlobHash { public static ulong Compute(void* data, long length); }
+
+// ---- World serialization (Unity: SerializeUtility, entity scenes; main thread only)
+public unsafe struct NativeByteWriter : IDisposable   // growable native byte stream: Create(capacity[, allocator]), Length,
+{ byte* GetUnsafePtr(); byte* Allocate(long); void Write<T>(in T); void WriteBytes(void*, long); void Align(int);   // Capacity,
+  void Clear(); byte[] ToArray(); void CopyTo(Stream); void Dispose(); }                                             // EnsureCapacity
+public unsafe struct NativeByteReader { NativeByteReader(byte* data, long length); long Position, Length, Remaining;
+  bool TryRead<T>(out T); T Read<T>(); byte* TryReadBytes(long); byte* ReadBytes(long); bool TryAlign(int); }
+public static class WorldSerializer
+{
+    public const uint Magic; public const int FormatVersion;
+    public static void Write(NativeWorld world, NativeByteWriter writer, WorldWriteOptions? options = null);
+    public static void Write(NativeWorld world, NativeQuery query, NativeByteWriter writer, WorldWriteOptions? options = null);
+    public static byte[] WriteToArray(NativeWorld world [, NativeQuery query], WorldWriteOptions? options = null);
+    public static void Write(NativeWorld world [, NativeQuery query], Stream stream, WorldWriteOptions? options = null);
+    public static WorldReadResult Read(NativeWorld world, ref NativeByteReader reader, WorldReadOptions? options = null);  // also byte*/length, byte[], Stream
+    public static bool TryRead(NativeWorld world, ref NativeByteReader reader, out WorldReadResult result,
+                               out WorldReadFailure failure, WorldReadOptions? options = null);                       // also byte[], Stream
+    public static string MessageOf(WorldReadError error);
+}
+public sealed class WorldWriteOptions { bool Checksum = true; }
+public sealed class WorldReadOptions { Func<string, Type?>? TypeResolver; bool VerifyChecksum = true; bool CollectEntities;
+                                       LoadedBlobAssets Blobs; WorldReadOptions AddToEachEntity<T>(in T value); }
+public struct WorldReadResult { int EntityCount, ArchetypeCount, BlobCount, NewBlobCount; LoadedBlobAssets Blobs; Entity[]? Entities; }
+public enum WorldReadError { None, InvalidHeader, UnsupportedVersion, ByteOrderMismatch, Truncated, ChecksumMismatch,
+                             CorruptData, MissingType, TypeChanged, InvalidBlob }
+public struct WorldReadFailure { WorldReadError Error; string? TypeName; string Message; }
+public sealed class WorldSerializationException : IOException { WorldReadError Error; string? TypeName; }   // constant Message
+public unsafe struct LoadedBlobAssets : IDisposable { static Create(NativeAllocator); bool IsCreated; int Count;
+                                                      BlobAssetReference<T> Get<T>(int index); void Dispose(); }
+
+// ---- Transform hierarchy (namespace Frent.Native.Transforms; math in Frent.Native.Mathematics)
+// float3, float4, quaternion, float3x3, float4x4: Unity.Mathematics names, field order and sizes (column-major float4x4);
+// static class math: dot, cross, length, normalize, mul (matrix, quaternion), rotate, transform, conjugate, inverse,
+// fastinverse (rigid), inverseuniformscale (rotation * uniform scale + translation), mulaffine, transpose, ...
+public struct LocalTransform { public float3 Position; public float Scale; public quaternion Rotation;     // 32 bytes
+                               float4x4 ToMatrix(); LocalTransform Inverse(); TransformPoint(..); FromMatrix(..); ... }
+public struct PostTransformMatrix { public float4x4 Value; }   // local matrix = LocalTransform.ToMatrix() * Value
+public struct LocalToWorld { public float4x4 Value; }          // = LocalToWorld(parent) * local matrix
+public struct Parent { public Entity Value; }                  // user-owned
+public struct Child : IBufferElementData { public Entity Value; }    // [InternalBufferCapacity(8)], owned by ParentSystem
+public struct PreviousParent { public Entity Value; }          // owned by ParentSystem (also records the entity it was written for)
+public unsafe struct ParentSystem : ISystem, IDisposable       // main thread, structural: SystemDesc Describe() => Exclusive()
+{ static ParentSystem Create(NativeWorld); void Run(NativeWorld); bool KeepWorldTransformOfOrphans; void RequestFullUpdate(); }
+public unsafe struct LocalToWorldSystem : ISystem, IDisposable // reads LocalTransform, PostTransformMatrix, Parent, Child; writes LocalToWorld
+{ static LocalToWorldSystem Create(NativeWorld); void Run(NativeWorld, in ScheduleOptions);
+  LocalToWorldPass BeginUpdate(NativeWorld); void EndUpdate(in LocalToWorldPass); void RequestFullUpdate(); }
+public struct LocalToWorldPass { NativeQuery ChildrenQuery, RootsQuery, RootsWithChildrenQuery; bool RunMark, Full;
+  MarkTransformHierarchyJob MarkJob; RootLocalToWorldJob RootJob; ChildLocalToWorldJob ChildJob; }   // three IChunkJobs, Burst-compatible
+public static class TransformSystems { TransformSystemIds Add(SystemScheduler, NativeWorld); void Dispose(SystemScheduler, in TransformSystemIds); }
 ```
 
 ## Storage model
@@ -304,6 +405,20 @@ This section records the choices made while implementing the contract above. See
 * **Change versions**: structural changes, `SetComponent`, `ForEach`/`ForEachWithEntity` (for the columns they pass by ref),
   `ComponentLookup.SetComponent` and `ChunkView.MarkChanged` bump versions. `GetComponent` (ref), the lookup indexer and
   `ChunkView.GetComponents` do not; call `MarkChanged` after writing through raw pointers.
+* **Change filters**: `QueryData` keeps the change-filter type list; the version to compare against lives on the
+  `NativeQuery` handle (`_changeVersion`, 4 bytes; the handle is 24 bytes), so one cached query serves many users.
+  `EnableOps.Resolve(q, a, f, since)` adds the archetype's change-filter columns to the `ArchFilter` (none present = the
+  archetype never passes), and `Evaluate` checks them first: a chunk passes when some column's version `v` has
+  `(int)(v - since) > 0`, otherwise it returns 0 before any bitset work; with no enable constraints a passing chunk runs
+  the plain loop. `HasFilter` is true for every archetype of a change-filtered query, so counts, ForEach, the parallel
+  bodies (which carry `Since`) and bulk ops all go through `Resolve`/`Evaluate`. Chunk jobs (`RunChunks`,
+  `ScheduleParallel(IChunkJob)`, `ChunkIterator`) skip rejected chunks with `WorldOps.ChunkPassesChange` and keep the
+  flat-list index. Bulk add/remove by a change-filtered query classifies every archetype and collects the passing
+  entities of partial ones before the first move, since a move marks the chunk it lands in and could otherwise make
+  rows of a later archetype pass. The scheduler bumps `GlobalVersion` (CAS, skipping 0) when each system finishes and
+  records `bumped - 1` as that system's `LastSystemVersion`: its own writes are not newer, everything written later is.
+  Concurrent systems never write a type another one reads, so the race between a concurrent write and a bump cannot
+  hide a change from a reader that declared the type.
 * **Job-callable vs main-thread**: everything that takes a `ComponentType` is pointer-only. Generic overloads that do not
   (e.g. `NativeWorld.GetComponent<T>(e)`, `ECB.AddComponent<T>(e, value)`) read `ComponentType<T>` and are main-thread /
   .NET only. Extra untyped members: `HasComponent(Entity, ComponentType)`, `GetComponentPtr`, `AddComponent(Entity,
@@ -342,7 +457,7 @@ This section records the choices made while implementing the contract above. See
   deterministic, but inside one key the unbound (lane) commands play before the thread-bound ones, so a job should use
   one kind of writer per key.
 * **Cleanup components**: a component struct that implements the empty `ICleanupComponent` interface is a cleanup
-  component (`ComponentType.IsCleanup`, kind flag `FlagCleanup` = 4 in `_info`, recorded at registration; a buffer is
+  component (`ComponentType.IsCleanup`, kind flag `FlagCleanup` = 16 in `_info`, recorded at registration; a buffer is
   a cleanup buffer when its element type implements it, and a type may also be enableable). Destroying an entity that holds
   cleanup components does not free it: it moves to its cleanup archetype (its cleanup types plus the zero-size
   `CleanupEntity` tag), keeps its handle, version and cleanup values, drops every other component and still counts in
@@ -517,3 +632,261 @@ This section records the choices made while implementing the contract above. See
   CAS on a slot's first write) and allocates its 193-slot array (12 KiB) on the first command. Empty checks, playback,
   reset and counting walk only marked slots, so an unused buffer costs a few loads and about 100 bytes; scheduler and
   pipeline runs with many systems that record nothing no longer scan 193 slots per system.
+
+* **Prefabs and Instantiate** (`Prefabs.cs`, `Internal/PrefabOps.cs`): the world registers `Prefab` and
+  `LinkedEntityGroup` at creation and keeps their type indices in three new `WorldData` fields (`PrefabTypeIndex`,
+  `LinkedGroupTypeIndex`, `Extras`). `Extras` is a lazily created `WorldExtras` block that holds one `InstantiatePlan`
+  per source archetype and the singleton query cache; it is freed with the world. A plan stores the destination
+  archetype (the source minus `Prefab`, found through the remove edge), the edge's column copy list, the buffer columns
+  and the columns that hold `Entity` values (with their byte offsets). Plans are rebuilt when `EntityReferences`
+  changes. Single instantiate creates a row without clearing it, copies each column, copies the enabled bits and
+  deep-copies spilled buffers. A copy whose length fits the inline capacity goes back inline; a longer one gets a heap
+  block sized to its length. Batch instantiate creates the rows without clearing and fills each column range with a
+  doubling memcpy. It clears the enabled bits that are off in the source and updates the disabled counts per chunk.
+* **Entity remapping**: after copying a group, every `Entity` value whose version is above 0 and that equals a group
+  member is replaced by that member's copy. Values that point outside the group are kept. The values that are remapped
+  are the elements of buffers whose element type contains `Entity` fields (found by reflection, nothing to register) and
+  the fields of components registered with `EntityReferences`. An unregistered component keeps its original values. A
+  single instantiate without a group still remaps references to itself. Remap uses a linear search for up to 16 members
+  and an open-addressing map above that. Members are read from the root's `LinkedEntityGroup` (root first, duplicates
+  dropped); every member must be alive, otherwise instantiate throws. Up to 32 members use stack memory; a group of one
+  copy takes a row-by-row path, and a batch copies each member as a batch and remaps per member.
+* **Group destroy**: `DestroyEntity` on an entity whose archetype has the `LinkedEntityGroup` column destroys the root and
+  every live member, one level deep (a member's own group is not followed). Destroy by query and ECB destroy do the
+  same; ECB and query destroy skip members that were already destroyed. Other archetypes take the old path unchanged.
+* **Prefab exclusion**: `GetOrCreateQuery` adds the `Prefab` bit to the query's None mask unless the description has
+  `QueryOptions.IncludePrefab` or mentions `Prefab` in any list. Because the mask is per archetype, the exclusion costs
+  nothing per entity. Queries built before this change behave the same, apart from no longer matching prefabs.
+* **Command buffer Instantiate**: op 14 (chosen to stay clear of numbers other branches may add), 17 bytes:
+  `[op][deferred Entity][source Entity]`. The source must be a real entity, not a deferred one. The copy is taken when
+  its command group plays, so it reflects the source as it is at playback, after earlier commands for other entities.
+  Later commands for the deferred entity in the same buffer apply to the copy (it is handled like `CreateEntity`, and a
+  buffer that contains it skips the unique-entity fast path). Deferred entities stored inside component values are not
+  remapped.
+* **Singletons**: the world-level methods use one cached query per type (`With<T>()`), found through an `IntMap` in
+  `WorldExtras`, so a lookup is a hash probe plus a walk over the matching archetypes. The query-level methods walk the
+  query's archetypes with the enabled-state filter and stop at the second match. Errors use constant messages.
+* **Blob assets** (`Blob.cs`): a blob is one allocation: a 32-byte `BlobHeader` (hash, payload length, root size,
+  allocator), then the root, then the other allocations in creation order, each aligned (at most 16). `BlobArray`,
+  `BlobPtr` and `BlobString` store an `int` offset relative to the offset field itself, so a blob works at any address
+  and can be copied or loaded with one memcpy. Because the offset is relative, these structs must be read by `ref`
+  through `Value` (never copied to a local). The builder allocates zeroed memory in 64 KiB chunks (larger requests get
+  their own chunk) and records each offset field as a patch. `CreateBlobAssetReference` lays out the allocations, writes
+  the relative offsets and computes the content hash (`BlobHash.Compute`, a 64-bit multiply-xorshift hash over the
+  payload). Serialized form: magic `FBLB`, format version 1, hash, length and root size (24 bytes), then the payload, in
+  native byte order. Deserialize checks the magic, version, root size, length and hash. `BlobAssetReference<T>` is a
+  pointer, so it can be a component field and read from jobs; it is not reference counted, and the owner calls
+  `Dispose` once.
+* **Transform hierarchy** (`Transforms/`): new files only; the core is unchanged. The math types copy the public layout of
+  Unity.Mathematics (`float3` 12 bytes, `quaternion` = one `float4 value` as x, y, z, w, `float4x4` four `float4` columns,
+  column-major, translation in `c3`), so Unity code can reinterpret them; no System.Numerics in job-facing signatures. The
+  lower-case names mirror Unity's, so a file should not import both namespaces. `LocalTransform` is Position (12),
+  Scale (4), Rotation (16) = 32 bytes. Semantics: `local = TRS(Position, Rotation, Scale) * PostTransformMatrix` (missing
+  parts are identity), `LocalToWorld(child) = LocalToWorld(parent) * local`; a root without `LocalTransform` keeps the
+  `LocalToWorld` its owner writes; a child without `LocalToWorld` is skipped with its subtree. The job kernels
+  (`TransformMath`) are scalar float code in the netstandard2.1 build (what Burst compiles) and `Vector128` code with the
+  same operation order (no FMA) on net8.0+, so both builds give the same results.
+* **ParentSystem** (exclusive, main thread): gathers operations from four queries (Parent without PreviousParent = attach;
+  Parent and PreviousParent in chunks whose Parent or PreviousParent column changed = reparent, copy or dead parent;
+  PreviousParent without Parent = detach), then applies them: orphans (parent dead, `Entity.Null` or itself) lose Parent
+  and PreviousParent one by one (optionally getting a LocalTransform decomposed from their last LocalToWorld); attaches get
+  PreviousParent by one bulk add over the query; detaches drop it by one bulk remove; new parents get a Child buffer;
+  removals are grouped per old parent (heap sort of `parent index << 32 | op`), one in-order delete for a single child or
+  a hash set and one compaction for several; appends follow in query order. Buffers left empty are removed. Without
+  cleanup components, destroys are found by counting: `PreviousParent` also stores the index and version of the entity it
+  was written for (plain ints, so an instantiate that remaps `Entity` fields never touches them). A row whose stored self
+  differs is a copy (instantiate): it is registered with its Parent (append unless already listed). If the number of
+  PreviousParent holders differs from the count after the previous update plus the copies found, some child was destroyed,
+  and every Child buffer is validated; otherwise only buffers in chunks whose Child column changed are (this also drops the
+  stale entries of a copied parent). Validation keeps an entry only when the child is alive and its PreviousParent names
+  the holder and itself. If the number of Child holders changed or a holder chunk changed, every child is checked for a
+  dead parent. A quiet frame costs chunk version checks and three entity counts.
+* **LocalToWorldSystem**: three chunk jobs, each run with `ScheduleParallel` and planned on the rows of chunks that
+  changed (a quiet frame wakes no thread). (1) Mark: for children chunks whose LocalTransform, PostTransformMatrix or
+  Parent column changed, mark every row's ancestors in a per-entity-slot byte table (native, owned by the system, sized
+  to the entity high-water mark), climbing until a root or an already marked entity, so concurrent climbs and cycles stop.
+  (2) Roots: TRS (* PostTransformMatrix) for root chunks whose LocalTransform or PostTransformMatrix changed; marks the
+  LocalToWorld column. (3) Walk: per root with a Child buffer, depth first with an explicit stack (32 frames inline, then a
+  heap block from the world's allocator): a child is recomputed when its parent was or its own chunk's LocalTransform,
+  PostTransformMatrix or Parent column changed, and its subtree is entered only when it was recomputed or is marked.
+  Column offsets are cached per archetype and the change check per chunk across siblings. Trees of different roots are
+  independent, so the walk splits over chunks of roots; its per-thread minimum is scaled by (roots + children) / roots.
+  The dirty table is cleared after the update when anything was marked.
+* **Change versions in the transform systems**: both systems compare against the global version of their previous update
+  minus one, not the version itself: writes made after an update at the same global version (later systems of the frame,
+  command buffer playback after a scheduler run) must not be missed. The cost is that a change is processed in the update
+  that sees it and once more in the next one. Their own LocalToWorld writes do not retrigger the walk (root changes are
+  read from LocalTransform and PostTransformMatrix). Change detection is per chunk, so every row of a changed chunk is
+  recomputed. The first update after `Create` or `RequestFullUpdate` recomputes everything.
+* **Transform deviations from Unity**: PreviousParent is an ordinary component (no cleanup components in this branch), so
+  destroyed children are found by counts as above; children of a destroyed parent become roots and keep their
+  LocalTransform (or, with `KeepWorldTransformOfOrphans`, their world matrix), their own children stay attached; cycles are
+  not detected (entities in a cycle are never reached by the walk; the mark pass stops after one lap); the systems are
+  structs whose native state is shared by copies, created with `Create` and freed with `Dispose` (the scheduler does not
+  dispose systems). `LocalToWorldSystem.BeginUpdate`/`EndUpdate` expose the three jobs and queries so Unity can schedule
+  them as its own jobs (`GetChunk(i)` after `UpdateChunkCache`).
+
+* **World serialization** (`Serialization/`, new files only; one line in `Frent.Native.Perf/Program.cs` adds the
+  `--serialize` switch). Main thread; managed bookkeeping (lists, dictionaries) lives only for the duration of a call.
+  Stream layout, machine byte order, every section 8-byte aligned relative to the header:
+  * header (64 bytes): magic `FNWD`, format version 1, header size, byte-order mark `0x01020304`, flags (bit 0 =
+    checksum present), total length, checksum, type count, archetype count, blob count, entity count.
+  * type table, per type: stable name and assembly name (UTF-8, ushort length), size (element size for buffers),
+    kind (1 enableable, 2 buffer, 4 tag), 64-bit layout hash, the `Entity` field offsets and the
+    `BlobAssetReference` field offsets of one component or element.
+  * blob table, per distinct blob: content hash, payload length, root size, payload (the blob format is position
+    independent, so it is copied as is).
+  * per archetype with entities: type count, entity count, block length, type ids (indices into the type table), the
+    saved `Entity` (index and version) of every row, then per type in that order: a data column (`count * size` bytes
+    copied chunk by chunk, blob pointers replaced by blob id + 1), or a buffer (lengths, total element count, the
+    elements); then one bitset of `count` bits per enableable type.
+  The type identity (`TypeIdentity`) is computed once per type by reflection the first time the serializer meets it (not
+  inside `TypeRegistry.Register`, which stays unchanged and cheap): every leaf field (primitive, enum, pointer, `Entity`)
+  is found by walking nested structs, its byte offset is measured by writing a pattern without zero bytes into a boxed
+  default value and finding the first changed byte, and the hash is `BlobHash` over a canonical text of kind, size and
+  `path@offset:type` per leaf (generic arguments add their own layout hash to the path). The same walk yields the
+  `Entity` offsets (merged with `EntityReferences`) and the `BlobAssetReference` root-pointer offsets. The checksum is
+  a 4-lane multiply-add-rotate over 32-byte blocks plus a final avalanche (one multiply per 8 bytes, the same scalar code
+  on every target, so streams are portable between the netstandard2.1 and net8+ builds).
+  Load runs in two passes. Pass 1 parses and validates the whole stream without creating entities: header, checksum,
+  type resolution and identity checks, blob lengths and content hashes (and lookups in the blob set passed in), every
+  archetype block (type ids, entity ids with positive versions, buffer lengths against the element count, blob ids
+  against the blob count, the block length), then the saved-id table (dense, 16 bytes per saved index, or an
+  open-addressing table when the saved indices are sparse; skipped when no loaded type holds an `Entity` field, since
+  ids are then never looked up), which also rejects an id saved twice, and the local archetypes. Pass 2 adds the new
+  blobs to the set, then per block creates the rows with the bulk `CreateEntities(clear: false)` at the archetype's tail
+  (every chunk but the last is full, so the block's rows are the tail and are found by row arithmetic), copies each
+  column chunk by chunk, rebuilds buffer headers (inline when the length fits, else a heap block of exactly the length),
+  copies the enabled bits with a shift-aware bit copy and adds the disabled rows to each chunk's count, and finally
+  rewrites the `Entity` fields of all loaded rows (saved id with the same version -> the new entity; any other value
+  with a positive version -> `Entity.Null`; null, deferred and non-positive versions untouched). Loaded chunks carry the
+  world's current change version. `WorldReadOptions.AddToEachEntity` adds one type to every loaded archetype and fills
+  its column. A subset save walks the query's matching archetypes and, where the query filters on enabled state, the
+  runs of passing rows (`EnableOps.NextRun`).
+
+### Chunk components
+
+* **Type and storage**: `ChunkComponentType<T>.Value` registers `T` as a chunk component under its own type index
+  (`ComponentKind.Chunk`, flag `FlagChunk` in `Infos[col]`, `Size` 0, `ElementSize` = `sizeof(T)` in the high 24 bits of
+  the info). It has no per-entity column, so row layout, row copies and archetype identity treat it like a tag. Its one
+  value per chunk lives in a per-chunk region between the change-version slots and the entity column (`ChunkDataOffset`,
+  `ChunkDataBytes`; each value aligned to 16 or the type's alignment). `Offsets[col]` is the value's offset in the chunk
+  (`Layout` leaves it alone), so `GetComponentPtr` with the type lands on it too. Every chunk component has an ordinary
+  change-version slot. Registration refuses a value larger than half a chunk; values that do not fit together throw at
+  archetype creation, before anything is registered in the world.
+* **Layout with the other features**: the value region sits before the entity column, while data columns (dynamic buffer
+  headers with their inline elements included) and the enable counts and bitsets are placed by `Layout` after the entity
+  column, so the region only lowers the capacity. Same-layout edges (`BuildEdge`, whole-chunk relabel) also require
+  identical chunk-component sets and offsets (`SameChunkData`), next to the existing data-column and enable-bitset checks.
+* **Values belong to chunks**: no row move (swap-back on destroy, edge moves, bulk runs, partial-chunk merges in a
+  relabel) copies a value; a moved row sees the value of the chunk it lands in. A chunk starts at default (`NewChunk`
+  clears the region, pooled chunks included), with one exception: a chunk opened in a destination archetype to receive
+  rows moved out of another archetype (`MoveEntity` with destination row 0, or a run of the bulk different-layout move
+  `CopyAll` that starts at row 0) copies the source chunk's values of the chunk components both archetypes have
+  (`ChunkComponentOps.Inherit`). So a lone entity that gains or loses a component keeps its chunk values when it gets a
+  chunk of its own, and a whole archetype moved into an empty destination keeps them chunk by chunk when capacities
+  match. A bulk tag change relabels chunks and keeps the values with them. Enabled bits and buffers move with their rows
+  as before; the chunk value does not.
+* **Add semantics**: a value given on add (`AddChunkComponent(e, value)`, `AddComponent(e, chunkType, value)`) is written to
+  the chunk the entity ends up in (every entity there sees it); no value keeps that chunk's value. Present type + value =
+  set. Bulk add with a value writes every chunk that holds a matched entity afterwards: all chunks of matched archetypes
+  that had the type, and every destination chunk that received rows, which includes the destination's previously partial
+  last chunk, so entities already there (possibly unmatched) see it too. When the query's enabled-state filter passes only
+  some rows of an archetype, `ForEachPassing` adds per entity and the value goes to each entity's final chunk. Bulk set
+  (`SetChunkComponent(query, value)`) writes every chunk of a matching archetype that has the type and holds at least one
+  row passing the enabled-state filter; a chunk with no passing row is not written and its version is not bumped.
+* **Change versions** (chosen behaviour): the chunk column's version is set to the global version in exactly the chunks a
+  write goes to (world, `ChunkView` and job-callable set, add with a value, bulk add with a value, bulk set, command buffer
+  add/set). Like every column, it is also set whenever rows arrive in the chunk (creation, a move in, a swap-back filling
+  a hole, a relabel), because the set of entities that share the value changed. A write through `ref GetChunkComponent`
+  does not bump it; call `MarkChanged`. Removing the archetype's last row bumps nothing.
+* **Command buffer**: `AddComponent(e, chunkType, value)` / `AddChunkComponent<T>(e, value)` move the entity (with the rest
+  of its group, in one move) and then write the value to its final chunk; `AddComponent(e, chunkType)` keeps the final
+  chunk's value; `SetComponent(e, chunkType, value)` / `SetChunkComponent<T>` write the entity's final chunk (last write in
+  playback order wins); remove is structural. The pending-value loop of `PlayGroup` writes a chunk value with
+  `ChunkComponentOps.WriteColumn` (the pending size is 0, like a tag). Typed commands carry `SpecialKindFlag` in the op
+  byte and `SpecialKindBit` in the slot mask, so the set-only fast path is skipped, and `TypeOf` takes the registry's
+  type (with its kind) at playback.
+* **API**: `NativeWorld`: `AddChunkComponent<T>(e[, value])`, `RemoveChunkComponent<T>(e)`, `HasChunkComponent<T>(e)`,
+  `ref T GetChunkComponent<T>(e)`, `TryGetChunkComponent`, `SetChunkComponent<T>(e, value)`; explicit-type
+  `AddChunkComponent(e, type[, void*])`, `RemoveChunkComponent(e, type)` (exact two-argument non-generic overloads, so
+  `AddChunkComponent(e, type)` never binds to the generic add of a `ComponentType` value); job-callable
+  `HasChunkComponent(e, type)`, `GetChunkComponentPtr(e, type)`, `ref T GetChunkComponent<T>(e, type)`,
+  `SetChunkComponent<T>(e, type, value)` (checks behind `FRENT_NATIVE_CHECKS`; a job may only write chunks no other thread
+  touches). Bulk: `AddChunkComponent<T>(query[, value])`, `RemoveChunkComponent<T>(query)`, `SetChunkComponent<T>(query,
+  value)` and untyped versions. `ChunkView`: `HasChunkComponent`, `GetChunkComponentPtr<T>`, `ref T GetChunkComponent<T>`,
+  `SetChunkComponent<T>`. `QueryBuilder.WithChunkComponent<T>()`, `WithoutChunkComponent<T>()`,
+  `WithAnyChunkComponent<T>()`. Command buffer and parallel writer: `AddChunkComponent<T>`, `SetChunkComponent<T>`,
+  `RemoveChunkComponent<T>` next to the explicit-type `AddComponent`/`SetComponent`/`RemoveComponent`. `ForEach` passes
+  per-entity columns only (`ComponentType<T>` of the struct is a different type; zero-size types throw).
+* **Hooks** (`Internal/ChunkComponentOps.cs`): `WorldOps.AddComponent` dispatches chunk types; `MoveEntity` and `CopyAll`
+  call `Inherit` for a newly opened destination chunk when both archetypes have chunk components; `FillColumn` (bulk add of
+  a present type) and `ChangeComponentForQuery` (bulk add of an absent type, `AddToArchetype`) write values;
+  `EcbOps.PlayGroup` writes pending chunk values. One line each; everything else is in the new partial files
+  (`NativeWorld.ChunkComponents.cs`, `ChunkView.ChunkComponents.cs`, `EntityCommandBuffer.ChunkComponents.cs`).
+
+### Shared components
+
+* **Type**: a struct implementing `ISharedComponentData` registers as shared under `ComponentType<T>`; any other struct
+  gets a separate shared type index through `SharedComponentType<T>.Value` (registry key `SharedComponentKey<T>`).
+  `ComponentKind.Shared`, flag `FlagShared` in `Infos[col]`, `Size` 0, `ElementSize` = `sizeof(T)`. No per-entity column:
+  row layout, row copies and `Offsets[col]` (the entity column) treat it like a tag.
+* **Archetype identity**: `ArchetypeData.SharedValues[col]` is the value index of each shared column (-1 elsewhere). Hash
+  and equality of `GetOrCreateArchetypeSorted` include it, so the same types with different values are different
+  archetypes. Entities with equal values share chunks and different values never share one; everything that works per
+  archetype (full chunks with swap-back, add/remove edges, bulk relabel, command buffer grouping, query matching, chunk
+  caches, parallel scheduling) works unchanged. Add and remove edges keep the other shared columns' values; an add edge of
+  a shared type lands on value 0 (`LinkEdges` stores small's add edge only when big's value is 0).
+* **Value store** (`Internal/SharedOps.cs`, `SharedTypeStore`): one per world and type, created on first intern and kept
+  in `WorldData.SharedStores` (type index -> store). Values live in one array (`Stride` = size rounded up to 8,
+  16-byte aligned) with a per-value hash and a hash chain (`IntMap` hash -> first index, `NextSameHash`); interning is a
+  hash (FNV-style over 8-byte words), an `IntMap` probe and a bytewise compare, O(1) amortized. Index 0 is the all-zero
+  value, inserted when the store is created; a null value or an all-zero one interns to 0 without growing anything.
+  Values are never removed (no reference counts): an index stays valid for the world's lifetime, which keeps archetype
+  identities, cached edges and query filters stable. Up to 2^30 values per type. The store grows only in main-thread
+  structural calls (adds, sets, playback, filter changes; playback and structural APIs are main thread only, as before),
+  so jobs read `Values` without locks (`ChunkView.GetSharedComponent` reads `chunk->Archetype->SharedValues` and the
+  store through `ArchetypeData.World`).
+* **Variant edges**: `ArchetypeData.SharedEdges` maps a type index to an `IntMap*` of value index -> `ArchetypeEdge*`. When
+  the archetype has the type, the edge goes to the variant with that value: identical types and sizes, so `BuildEdge`
+  marks it `SameLayout` (the bulk path relabels whole chunks, single moves copy rows like any edge). When it lacks the
+  type, the same key caches the direct "add with value" edge, so `AddSharedComponent(e, value)` and the command buffer
+  move once instead of via the value-0 archetype. Edges and maps are built on first use and freed by `DestroyWorld`
+  (`SharedOps.DestroyWorld`, called first).
+* **Single entity**: `WorldOps.AddComponent` dispatches shared types to `SharedOps.AddComponent` (absent: one move to the
+  value's archetype; present: a value sets it, null keeps it). `SetSharedComponent` interns and moves along the variant
+  edge, nothing when the index is unchanged. `MoveEntity` keeps enabled bits, buffers and the chunk-component `Inherit`
+  rule, so a lone entity changing value takes its chunk values into a newly opened chunk. `CreateEntity<T1..T4>` with a
+  shared value creates at value 0 and then sets (one extra move). `GetComponent`, `TryGetComponent` and `SetComponent` of a
+  shared `T` throw.
+* **Bulk** (`SharedOps.ChangeForQuery`): interns once, snapshots the matches, and moves each archetype whole with
+  `MoveAllInArchetype` along the variant or add edge (relabel for a value change; the two partial tail chunks may merge,
+  as for tags). Archetypes already at the value are skipped; set skips archetypes without the type; add without a value
+  skips archetypes that have it. An enabled-state filter that passes only some rows falls back to `ForEachPassing` per
+  entity, as for other components. Remove uses the normal remove edges. `ChangeComponentForQuery` dispatches shared adds.
+* **Command buffer**: a shared Add/AddZero/Set command (op byte marked `SpecialKindFlag`) is a `SharedOps.PlayStep` in
+  `PlayGroup`: intern, then walk the add or variant edge from the group's current archetype, counting steps, so all
+  commands of one entity still end in one physical move (or none when the value comes back to where it started). Set on a
+  missing type throws at playback. Remove takes the normal path. `SpecialKindBit` keeps such buffers off the set-only
+  in-place path.
+* **Query filters**: `QueryDesc` holds up to two `(type index, value index)` filters, sorted by type and compared in
+  `EqualsNormalized`, so equal descriptions dedupe. `WorldOps.Matches` checks them per archetype (a column with exactly
+  that value), so filtering costs nothing per chunk and new archetypes are matched incrementally like any other. A filtered
+  query is a *variant* of its unfiltered base query: `GetOrCreateQuery` with filters gets the base, then
+  `SharedOps.GetVariant` looks up `base->FilterVariants` (filter hash -> chain of variants); a new variant is a normal
+  `QueryData` (`WorldOps.NewQuery`) with its own matches and chunk cache, owned and freed by the base (`FreeQuery` ->
+  `FreeVariants`), not listed in `WorldData.Queries`. `NativeQuery.SetSharedComponentFilter` re-points the handle to the
+  variant (first use O(archetypes), then a hash lookup; no managed allocation) and `ResetFilter` back to the base, so
+  handles never see each other's filters and no chunk cache goes stale. Filtering interns the value, so a value no entity
+  has yet matches nothing until its archetypes appear. Variants accumulate per distinct filtered value until the world is
+  disposed.
+* **Systems**: the scheduler's pre-run refresh also updates the chunk caches of every existing variant
+  (`SharedOps.UpdateVariantCaches`). Switching a handle to a value that was already filtered before is read-only (intern
+  lookup and variant lookup), so concurrently running systems may do it; the first use of a new value interns it and
+  creates a variant, which, like any structural change, belongs on the main thread or in an exclusive system.
+* **Hooks** in shared files: `WorldOps` (`DestroyWorld`, `AddComponent`, `ChangeComponentForQuery`, `GetOrCreateQuery`
+  split into `NewQuery`, `FreeQuery`, `Matches`; `BuildEdge` and `FreeQuery` made public), `EcbOps.PlayGroup`,
+  `NativeWorld` (`GetComponent`/`TryGetComponent`/`SetComponent` guards, `CreateEntity<T1..T4>`), `SystemScheduler.RefreshQueries`, `QueryDesc` (`partial`,
+  filter fields, `Normalize`/`EqualsNormalized`/`MaxTypeIndex`), `Data.cs` (`QueryData` variant fields, store hashes).
+  The rest is in `Internal/SharedOps.cs`, `NativeWorld.SharedComponents.cs`, `Query.SharedComponents.cs`,
+  `ChunkView.SharedComponents.cs` and `EntityCommandBuffer.SharedComponents.cs`.

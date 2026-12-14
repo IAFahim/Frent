@@ -162,6 +162,8 @@ public unsafe class CleanupTests : WorldTest
         Assert.Throws<InvalidOperationException>(() => World.AddComponent(e, new Position()));
         Assert.Throws<InvalidOperationException>(() => World.AddComponent<TagA>(e));
         Assert.Throws<InvalidOperationException>(() => World.AddComponent(e, H, null));
+        Assert.Throws<InvalidOperationException>(() => World.AddSharedComponent(e, new Team(3)));
+        Assert.Throws<InvalidOperationException>(() => World.AddChunkComponent<ChunkTick>(e));
         Assert.That(World.GetArchetype(e), Is.EqualTo(arch), "a failed add changes nothing");
 
         World.SetComponent(e, new CleanupA(5));
@@ -174,6 +176,29 @@ public unsafe class CleanupTests : WorldTest
         Assert.That(World.GetArchetype(e).ComponentCount, Is.EqualTo(4));
         World.DestroyEntity(e);
         Assert.That(World.GetComponent<CleanupA>(e).V, Is.EqualTo(6));
+    }
+
+    [Test]
+    public void GroupRootWithCleanupTakesItsMembers([Values(false, true)] bool viaCommandBuffer)
+    {
+        Entity root = World.CreateEntity(new Position(), new CleanupA(1));
+        Entity m1 = World.CreateEntity(new Health(1));
+        Entity m2 = World.CreateEntity(new Health(2), new CleanupB(2));
+        var group = World.AddBuffer<LinkedEntityGroup>(root);
+        group.Add(root); group.Add(m1); group.Add(m2);
+        if (viaCommandBuffer)
+        {
+            var ecb = World.CreateCommandBuffer();
+            ecb.DestroyEntity(root);
+            ecb.Playback(ref World);
+            ecb.Dispose();
+        }
+        else World.DestroyEntity(root);
+        Assert.That(World.Exists(root) && World.HasComponent<CleanupEntity>(root), "the root waits for its cleanup");
+        Assert.That(World.HasComponent<LinkedEntityGroup>(root), Is.False);
+        Assert.That(World.Exists(m1), Is.False, "a plain member is destroyed with the root");
+        Assert.That(World.HasComponent<CleanupEntity>(m2), "a member with cleanup components waits too");
+        Assert.That(World.GetComponent<CleanupB>(m2).V, Is.EqualTo(2));
     }
 
     [Test]
@@ -310,6 +335,9 @@ public unsafe class CleanupTests : WorldTest
         var pendingArch = World.GetArchetype(e);
         Assert.Throws<InvalidOperationException>(() => World.AddComponent<TagA>(World.Query().With<CleanupA>().Build()));
         Assert.That(World.HasComponent<TagA>(live), Is.False, "the bulk add is checked before anything moves");
+        Assert.That(World.GetArchetype(e), Is.EqualTo(pendingArch));
+        Assert.Throws<InvalidOperationException>(() => World.AddSharedComponent(World.Query().With<CleanupA>().Build(), new Team(3)));
+        Assert.That(World.HasSharedComponent<Team>(live), Is.False, "the bulk shared add is checked before anything moves");
         Assert.That(World.GetArchetype(e), Is.EqualTo(pendingArch));
 
         World.AddComponent<TagA>(World.Query().With<CleanupA>().Without<CleanupEntity>().Build());

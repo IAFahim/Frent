@@ -28,6 +28,13 @@ case "$mode" in
         status=1
       fi
     done
+    # The com.frent.views EditMode tests, on the same fakes and runner (ViewsSmoke/); views have no safety integration.
+    if dotnet run --project "$here/ViewsSmoke/ViewsSmoke.csproj" -c Release -nologo -v:q; then
+      echo "ok   views smoke run"
+    else
+      echo "FAIL views smoke run"
+      status=1
+    fi
     exit $status
     ;;
   *) echo "usage: build.sh [stub|real|smoke]" >&2; exit 1 ;;

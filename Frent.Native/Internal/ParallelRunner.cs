@@ -288,13 +288,17 @@ namespace Frent.Native
         public TJob Job;
         public ChunkHeader** Chunks;
         public QueryData* Query;
+        public uint Since; // the handle's change version (chunks the change filter rejects are skipped)
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Execute(int start, int end, int threadIndex)
         {
+            bool change = Query->ChangeCount != 0;
             for (int i = start; i < end; i++)
             {
-                var view = new ChunkView(Chunks[i], Query);
+                ChunkHeader* c = Chunks[i];
+                if (change && !WorldOps.ChunkPassesChange(Query, c->Archetype, c, Since)) continue;
+                var view = new ChunkView(c, Query);
                 view.ThreadIndex = threadIndex;
                 Job.Execute(in view, i);
             }

@@ -22,6 +22,12 @@ namespace Frent.Native
     /// do not call <see cref="NativeWorld.IncrementVersion"/> from a non-exclusive system. Query caches are refreshed before
     /// the run and after each exclusive system, so systems running at the same time only read shared queries.
     /// </para>
+    /// <para>
+    /// Change versions: the scheduler bumps <see cref="NativeWorld.GlobalVersion"/> each time a system finishes and hands
+    /// every system its <see cref="SystemContext.LastSystemVersion"/>, so <c>query.WithChangeVersion(ctx.LastSystemVersion)</c>
+    /// sees exactly the chunks written since the system last ran. Declare change-filtered types as reads
+    /// (<see cref="SystemDesc.ReadQuery"/> does), so their writers run strictly before or after the system.
+    /// </para>
     /// </summary>
     public sealed unsafe class SystemScheduler : IDisposable
 #if NETCOREAPP3_0_OR_GREATER
@@ -54,6 +60,7 @@ namespace Frent.Native
         private SystemGraphData* _graph;
         private int[] _serial = Array.Empty<int>(); // one-worker order (FIFO Kahn over the graph), built with it
         private int _generation;
+        private uint[] _lastVersion = new uint[8]; // per system: the world version when it last finished
 
         // run state (guarded by _lock)
         private readonly object _lock = new object();
@@ -115,6 +122,7 @@ namespace Frent.Native
             }
             _extras[index] = extra;
             _systems.Add(box);
+            if (index == _lastVersion.Length) Array.Resize(ref _lastVersion, index * 2);
             // a pipeline keeps each system's own buffer across rebuilds; a plain scheduler owns it
             _buffers.Add(extra->Own != null ? new EntityCommandBuffer(extra->Own) : EntityCommandBuffer.Create(_allocator));
             FreeGraph();
@@ -408,6 +416,9 @@ namespace Frent.Native
                     }
                     else
                     {
+                        // writes after this point (successors, other systems, the main thread, playback) carry a newer
+                        // version than the one this system filters with next run
+                        _lastVersion[sys] = AdvanceVersion(_world._data) - 1;
                         Volatile.Write(ref _graph->Done[sys], _generation);
                         _finished++;
                         for (int k = _graph->SuccStart[sys]; k < _graph->SuccStart[sys + 1]; k++)
@@ -474,6 +485,7 @@ namespace Frent.Native
                     _graph->DepStart[sys + 1] - _graph->DepStart[sys], _generation),
                 CommandBuffer = _buffers[sys],
                 Options = _options,
+                LastSystemVersion = _lastVersion[sys],
                 _extra = extra,
             };
             _systems[sys].Update(ref ctx);
@@ -502,6 +514,7 @@ namespace Frent.Native
                     failure = ex;
                     break;
                 }
+                _lastVersion[sys] = AdvanceVersion(_world._data) - 1; // see Work
                 Volatile.Write(ref _graph->Done[sys], _generation);
             }
             lock (_lock)
@@ -520,6 +533,18 @@ namespace Frent.Native
             }
         }
 
+        /// <summary>Atomically bumps the world's version (skipping 0) and returns the new value.</summary>
+        private static uint AdvanceVersion(WorldData* w)
+        {
+            int* v = (int*)&w->GlobalVersion;
+            while (true)
+            {
+                int old = Volatile.Read(ref *v);
+                int next = old + 1 == 0 ? 1 : old + 1;
+                if (Interlocked.CompareExchange(ref *v, next, old) == old) return (uint)next;
+            }
+        }
+
         /// <summary>
         /// Brings every query's archetype matches and flat chunk list up to date before systems run, so concurrent
         /// systems that share a (cached) query only read it. Systems must not change the world's structure while running.
@@ -527,6 +552,7 @@ namespace Frent.Native
         private static void RefreshQueries(WorldData* w)
         {
             for (int i = 0; i < w->QueryCount; i++) WorldOps.UpdateChunkCache(w, w->Queries[i]);
+            for (int i = 0; i < w->QueryCount; i++) SharedOps.UpdateVariantCaches(w, w->Queries[i]); // shared value filtered variants
         }
 
         private int Check(SystemId id)

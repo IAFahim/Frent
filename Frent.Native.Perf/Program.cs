@@ -1,7 +1,9 @@
 // Frent.Native.Perf - Stopwatch harness for Frent.Native, mirroring Frent.Perf (same scenarios, warmup, output format)
 // so numbers are directly comparable with Frent.Perf/results-baseline.md.
-// Usage: dotnet run -c Release --project Frent.Native.Perf -- [label] [--quick] [--parity]     (label defaults to "native";
-//        --parity runs only b. iteration and i. enableable/buffer scenarios)
+// Usage: dotnet run -c Release --project Frent.Native.Perf -- [label] [--quick] [--parity] [--prefab] [--jobentity]  (label defaults to "native";
+//        --parity runs only b. iteration and i. enableable/buffer scenarios; --prefab only j. prefab scenarios;
+//        --jobentity only generated IJobEntity jobs against hand-written loops; --transforms [label] runs TransformBench.cs;
+//        --serialize [label] runs SerializeBench.cs)
 // Async jobs: dotnet run -c Release --project Frent.Native.Perf -- --jobs [label] [--quick]   (see JobBench.cs)
 // System pipeline: dotnet run -c Release --project Frent.Native.Perf -- --pipeline [label] [--quick]   (see PipelineBench.cs)
 using System.Diagnostics;
@@ -91,10 +93,16 @@ public static unsafe partial class Program
             return JobsMain(args.Skip(1).ToArray());
         if (args.Length >= 1 && args[0] == "--pipeline")
             return PipelineMain(args.Skip(1).ToArray());
+        if (args.Length >= 1 && args[0] == "--transforms")
+            return TransformsMain(args.Skip(1).ToArray());
+        if (args.Length >= 1 && args[0] == "--serialize")
+            return SerializeMain(args.Skip(1).ToArray());
 
         string label = args.Length > 0 && !args[0].StartsWith("--") ? args[0] : "native";
         bool quick = args.Contains("--quick");
         bool parityOnly = args.Contains("--parity");
+        bool prefabOnly = args.Contains("--prefab");
+        bool jobEntityOnly = args.Contains("--jobentity");
         if (quick) { N = 100_000; AddRemoveN = 10_000; }
 
         var total = Stopwatch.StartNew();
@@ -102,6 +110,20 @@ public static unsafe partial class Program
         var memRows = new List<MemRow>();
 
         Console.Error.WriteLine($"Frent.Native.Perf '{label}' N={N:N0} GC={(GCSettings.IsServerGC ? "server" : "workstation")} {RuntimeInformationString()}");
+
+        if (prefabOnly)
+        {
+            // j. prefabs, linked groups and singletons only
+            rows.AddRange(Prefabs());
+            goto done;
+        }
+
+        if (jobEntityOnly)
+        {
+            // Generated IJobEntity jobs against the hand-written loops they replace (JobEntityBench.cs).
+            rows.AddRange(JobEntity());
+            goto done;
+        }
 
         if (parityOnly)
         {
@@ -140,6 +162,9 @@ public static unsafe partial class Program
 
         // i. enableable components and dynamic buffers
         rows.AddRange(Parity());
+
+        // j. prefabs, linked groups and singletons
+        rows.AddRange(Prefabs());
 
     done:
         total.Stop();
