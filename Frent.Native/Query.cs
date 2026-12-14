@@ -218,28 +218,17 @@ namespace Frent.Native
             WorldOps.UpdateMatches(_world, _query);
             QueryData* q = _query;
             int index = 0;
+            int thread = JobThreadIndex.Current;
             for (int ai = 0; ai < q->MatchCount; ai++)
             {
                 ArchetypeData* a = q->Matches[ai];
                 for (int ci = 0; ci < a->ChunkCount; ci++)
                 {
                     var view = new ChunkView(a->Chunks[ci]);
+                    view.ThreadIndex = thread;
                     job.Execute(in view, index++);
                 }
             }
-        }
-
-        /// <summary>
-        /// Runs <paramref name="job"/> over all matching chunks on the .NET thread pool plus the calling thread and blocks
-        /// until every chunk was processed. Each worker gets its own copy of the job struct. Chunks are handed out in small
-        /// batches through an atomic counter. No structural changes may happen while it runs (use an
-        /// <see cref="EntityCommandBuffer.ParallelWriter"/>).
-        /// </summary>
-        public readonly void ScheduleParallel<TJob>(TJob job) where TJob : struct, IChunkJob
-        {
-            int count = WorldOps.UpdateChunkCache(_world, _query);
-            if (count == 0) return;
-            ParallelRunner<TJob>.Run(ref job, _query->FlatChunks, count);
         }
 
         [System.Diagnostics.CodeAnalysis.DoesNotReturn]

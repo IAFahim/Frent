@@ -45,6 +45,14 @@ namespace Frent.Native
         /// <summary>The entities of the chunk (<see cref="Count"/> rows); index with <c>Entities[row]</c>.</summary>
         public ChunkEntities Entities;
 
+        /// <summary>
+        /// Index of the thread that runs this chunk, in [0, <see cref="EntityCommandBuffer.ThreadSlotCount"/>), set by the
+        /// .NET parallel scheduler (<see cref="NativeQuery.ScheduleParallel{TJob}(TJob)"/>, <see cref="NativeQuery.RunChunks{TJob}"/>);
+        /// -1 when unknown (for example a chunk from <see cref="NativeQuery.GetChunk"/>). Pass it to
+        /// <see cref="EntityCommandBuffer.ParallelWriter.ForThread"/> to record into a per-thread buffer without atomics.
+        /// </summary>
+        public int ThreadIndex;
+
         internal ChunkHeader* _chunk;
         internal ArchetypeData* _archetype;
 
@@ -56,6 +64,7 @@ namespace Frent.Native
             _archetype = a;
             Count = chunk->Count;
             Entities = new ChunkEntities((int*)((byte*)chunk + a->EntityOffset), a->World->Entities);
+            ThreadIndex = -1;
         }
 
         /// <summary>Capacity of the chunk (entities).</summary>

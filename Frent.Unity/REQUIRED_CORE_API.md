@@ -83,8 +83,10 @@ public struct ParallelWriter
   then parallel commands stable-sorted by `sortKey`. One chunk runs on one thread, so commands with one key keep their
   record order and playback does not depend on the worker count.
 - Callable from any number of Unity worker threads with no thread index (the core picks one of 64 lanes from the key
-  and appends through an atomic counter). Unity hands a job its thread index only through its own attribute, which the
-  core cannot see.
+  and appends under that lane's spin lock). Unity hands a job its thread index only through its own attribute, which the
+  core cannot see. Optional: `ParallelWriter.ForThread(int threadIndex)` (now a `readonly struct` method) binds the
+  writer to a per-thread buffer with no atomics; a Unity job may pass its `[NativeSetThreadIndex]` value when it is below
+  `EntityCommandBuffer.ThreadSlotCount` (128); any other value gives the unbound writer. Use one kind of writer per key.
 - The `ComponentType` argument is needed because `ComponentType<T>.Value` is main-thread only (DESIGN rule 4) and Burst
   cannot read that static. The core also has `AddComponent<T>(sortKey, e, value)`, `SetComponent<T>(sortKey, e, value)`
   and `RemoveComponent<T>(sortKey, e)`, which read the static: they are .NET-only and must not be used in Unity jobs.

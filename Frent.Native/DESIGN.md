@@ -104,12 +104,37 @@ public unsafe struct NativeQuery                         // blittable; valid unt
     public ChunkView GetChunk(int chunkIndexInQuery);     // job-callable: chunk by index (for IJobParallelFor over chunks)
     public void RunChunks<TJob>(ref TJob job) where TJob : struct, IChunkJob;
     public void ScheduleParallel<TJob>(TJob job) where TJob : struct, IChunkJob;   // .NET thread pool, splits by chunk; blocks until done
+    public void ScheduleParallel<TJob>(TJob job, in ScheduleOptions options) where TJob : struct, IChunkJob;
+    public void ScheduleParallelForEach<TJob, T1>(TJob job[, in ScheduleOptions]);            // up to T1..T4, splits inside chunks
+    public void ScheduleParallelForEachWithEntity<TJob, T1>(TJob job[, in ScheduleOptions]);  // up to T1..T4
+}
+
+public struct ScheduleOptions { public int MaxThreads; public int MinItemsPerThread; public int BatchesPerThread; }
+public interface IParallelForJob { void Execute(int start, int end, int threadIndex); }
+public static class NativeJobs { ParallelFor<TJob>(ref TJob job, int count[, in ScheduleOptions]); int CurrentThreadIndex { get; } }
+
+// systems (.NET-side orchestration; descriptions and handles are blittable)
+public unsafe struct SystemDesc { FromQuery(in QueryDesc); Read(ComponentType); Write(ComponentType); Read<T>(); Write<T>();
+                                  Exclusive(); After(SystemId); bool ConflictsWith(in SystemDesc other); }
+public interface ISystem { void Update(ref SystemContext context); }   // struct functor
+public struct SystemContext { NativeWorld World; SystemId System; DependencyHandle Dependency;
+                              EntityCommandBuffer CommandBuffer; ScheduleOptions Options; }
+public readonly unsafe struct DependencyHandle { bool IsCompleted { get; } void Complete(); int Count { get; } }
+public sealed class SystemScheduler : IDisposable
+{
+    public SystemId Add<T>(T system, in SystemDesc desc) where T : struct, ISystem;
+    public void Run(NativeWorld world, in ScheduleOptions options = default);              // caller helps, then playback
+    public DependencyHandle Schedule(NativeWorld world, in ScheduleOptions options = default); public void Complete();
+    public DependencyHandle GetHandle(SystemId id); public DependencyHandle GetHandleForAll();
+    public SystemId[] GetDependencies(SystemId id); public int LevelCount { get; } public SystemId[] GetSystemsOnLevel(int level);
+    public ref T Get<T>(SystemId id) where T : struct, ISystem;
 }
 
 public unsafe struct ChunkView                           // what a job sees for one chunk
 {
     public int Count;
     public ChunkEntities Entities;                       // Entities[row] -> Entity; Entities.Indices -> int* index column
+    public int ThreadIndex;                               // worker index under ScheduleParallel/RunChunks (-1 if none)
     public T* GetComponents<T>(ComponentType type) where T : unmanaged;   // null if absent
     public bool Has(ComponentType type);
     public bool DidChange(ComponentType type, uint sinceVersion);        // per-chunk, per-column change version
@@ -135,7 +160,7 @@ public unsafe struct EntityCommandBuffer : IDisposable    // record structural c
     public void AddComponent<T>(Entity e, in T value) where T : unmanaged;
     public void RemoveComponent<T>(Entity e) where T : unmanaged;
     public void SetComponent<T>(Entity e, in T value) where T : unmanaged;
-    public ParallelWriter AsParallelWriter();              // 64 lanes picked by sort key, atomic append; sort key = chunk index for determinism
+    public ParallelWriter AsParallelWriter();              // 64 lanes picked by sort key (spin lock); .ForThread(i) = per-thread buffer, no atomics
     public void Playback(ref NativeWorld world);           // empties the buffer (memory kept for reuse)
     public void Dispose();
     // ParallelWriter: CreateEntity(int sortKey, Archetype), DestroyEntity(int sortKey, Entity),
@@ -230,3 +255,56 @@ This section records the choices made while implementing the contract above. See
   Core 3+ (allocation-free); on netstandard2.1 it uses `WaitCallback`, which allocates one small object per helper.
   The caller works too and then waits for every helper to finish. Exceptions are rethrown as `AggregateException`.
   The runner's wait event is made to allocate its lock once at construction, so later runs never allocate.
+* **Command buffer layout**: 193 byte buffers (slots), each one contiguous native block that doubles from 4 KiB: slot 0
+  is the direct (main-thread) writer, slots 1..64 are lanes picked by a hash of the sort key (a writer takes the lane's
+  spin lock with one CAS and releases it with a volatile store), slots 65..192 are per-thread buffers used by
+  `ParallelWriter.ForThread(threadIndex)` with no atomic operation at all. Commands are packed unaligned:
+  `[op | log2(align) << 4][Entity 8][ushort type][ushort size][payload]` (13-byte header; create 17 bytes, destroy 9,
+  a sort-key marker of 5 bytes is written only when the key changes). Deferred entities are `Entity(-(id+1), 1)` with
+  `id = slot << 23 | n`, so each writer numbers its own creates without sharing a counter.
+* **Command buffer playback**: each slot is cut into runs of equal sort key; runs are merged with a stable sort by key
+  (direct commands first, ties in slot order), giving one array of command pointers. When every command is a Set (or the
+  key marker) the fast path writes values in place and bumps column versions. When there is no create and a bitmap over
+  entity indices (used only when it is no bigger than the map) shows every command touches a different entity, each
+  command is played as its own group without a map. Otherwise commands are grouped per entity in an open-addressing map
+  (16-byte entries); each group walks the archetype add/remove edges without moving the entity,
+  buffers the values, and then does one create, move or destroy and writes the values into the final row, so an entity
+  changes archetype at most once per playback. Semantics match running the commands one by one: Add of a present type
+  sets the value, Remove of an absent type is a no-op, Destroy of a dead entity is a no-op, any other command on a dead
+  or destroyed entity throws, Set of a missing type throws, a deferred entity used before its create throws. Playback
+  empties the buffer (also when it throws) but keeps its blocks; `ClearAndRelease()`/`Dispose()` free them.
+  Determinism: the result depends only on the sort keys and on the recording order inside one key, as long as each sort
+  key is recorded by one thread at a time (one key per chunk or per job index). Mixing bound and unbound writers stays
+  deterministic, but inside one key the unbound (lane) commands play before the thread-bound ones, so a job should use
+  one kind of writer per key.
+* **Parallel scheduler** (`Internal/ParallelRunner.cs`, `QueryParallel.cs`): the matched chunks are flattened into one
+  entity range (prefix sums of chunk counts). The number of workers is `clamp(entities / MinItemsPerThread, 1,
+  MaxThreads)` (defaults: 16 Ki entities per worker, `Environment.ProcessorCount`), so small queries run inline on the
+  caller. Work is cut into about `BatchesPerThread` (8) batches per worker, at least 64 entities each, claimed through one
+  atomic counter; `ScheduleParallel` (chunk jobs) batches chunks, `ScheduleParallelForEach` batches entities and may split
+  a chunk. The caller works too. Helpers join through a state word (open bit + active-helper count): when the caller
+  runs out of batches it closes the state and waits only for helpers that actually joined, so a helper that the pool
+  starts late never blocks the caller, and nested or concurrent schedules cannot deadlock. One pooled runner per job type,
+  `ThreadPool.UnsafeQueueUserWorkItem(IThreadPoolWorkItem)` on .NET Core 3+ (allocation-free); on netstandard2.1 it uses
+  `WaitCallback`, which allocates one small object per helper. Exceptions are rethrown as `AggregateException` (also when
+  the job ran inline).
+* **Thread index**: `JobThreadIndex` gives each thread that runs job code a small index in [0, 128) (thread-static,
+  returned to a free list by a finalizer when the thread dies; -1 when all are taken). It is exposed as
+  `ChunkView.ThreadIndex`, the `threadIndex` argument of `IParallelForJob.Execute` and `NativeJobs.CurrentThreadIndex`, and
+  is meant for `EntityCommandBuffer.ParallelWriter.ForThread`. Unity code can pass its own `JobsUtility.ThreadIndex`
+  (valid while it is below `EntityCommandBuffer.ThreadSlotCount`) or keep the unbound writer.
+* **Systems** (`Systems.cs`, `Internal/SystemGraph.cs`, `SystemScheduler.cs`): `SystemDesc` is a 304-byte blittable
+  struct with sorted read and write type lists (32 each; declaring a write removes the read), an exclusive flag and up to
+  8 explicit `After` predecessors. Two systems conflict when either is exclusive or one writes a type the other reads or
+  writes; command-buffer writes do not count, since they play back after the run. The graph is built in native memory with
+  pointer code: for every pair i < j an edge i -> j when they conflict or j names i in `After` (so conflicting systems run
+  in registration order), then a transitive reduction with reachability bitsets, CSR predecessor and successor lists, and
+  levels (longest path). `SystemScheduler` (a managed class: it boxes the system structs and uses a lock) runs a
+  dependency-count dispatcher: systems whose predecessors are done go into a ready queue; the caller of `Run` and up to
+  `MaxThreads - 1` pool helpers take systems from it; a system starts as soon as its own predecessors finish (no barrier
+  between levels). Each system has its own `EntityCommandBuffer`; after the run the buffers play back in registration
+  order, so the result equals running the systems one by one in registration order. `DependencyHandle` points at native
+  per-system completion generations and is job-callable (`IsCompleted`). Before a run, and after every exclusive system,
+  the scheduler refreshes every query's chunk cache, so systems running at the same time only read shared queries.
+  A system exception stops dispatch (systems already running finish), clears the command buffers and is rethrown as
+  `AggregateException` from `Run`/`Complete`.

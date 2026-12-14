@@ -16,6 +16,7 @@ Burst compiler. It sits beside managed Frent and does not depend on it.
 * `DESIGN.md` is the API contract. Its "As built" section lists the implementation choices and the small deviations.
 * `Frent.Native.Perf/results-native.md` holds the benchmark numbers. The harness mirrors `Frent.Perf`.
   `Frent.Native.Perf/results-storage-before-after.md` compares the storage rework with the previous layout.
+  `results-mt.md` holds the multithreading, command buffer and system numbers (`-- --mt <label>`).
 
 ## Quick start
 
@@ -64,6 +65,10 @@ world.AddComponent(positioned, new Velocity());    // data: one memcpy per colum
 world.CreateEntities(world.GetOrCreateArchetype(ComponentType<Position>.Value), 10_000);   // zeroed, column clears
 world.DestroyEntities(positioned);                 // whole chunks go back to the pool
 
+// IForEach over all cores: batches of entities, may split chunks; small queries run inline
+moving.ScheduleParallelForEach<Move, Position, Velocity>(job);
+moving.ScheduleParallelForEach<Move, Position, Velocity>(job, ScheduleOptions.Threads(2)); // cap the thread count
+
 // Deferred structural changes
 var ecb = world.CreateCommandBuffer();
 ecb.DestroyEntity(e);
@@ -72,6 +77,76 @@ ecb.Playback(ref world);
 ecb.Dispose();
 world.Dispose();   // frees every chunk, table and query
 ```
+
+## Parallel jobs and command buffers
+
+`ScheduleParallel`, `ScheduleParallelForEach`, `ScheduleParallelForEachWithEntity` and `NativeJobs.ParallelFor` flatten
+the work into one range and cut it into batches that threads claim from one atomic counter. The calling thread works
+too and the call returns when everything is done. `ScheduleOptions` sets the thread cap (`MaxThreads`, default
+`Environment.ProcessorCount`), the minimum work per thread (`MinItemsPerThread`, default 16,384 entities, so a small
+query runs inline) and the number of batches per thread (`BatchesPerThread`, default 8).
+
+`EntityCommandBuffer.AsParallelWriter()` gives a writer that any thread can use. It appends to one of 64 lane buffers
+picked by the sort key. Inside a job you can bind it to the worker's own buffer, which needs no atomic operation:
+
+```csharp
+unsafe struct Reap : IChunkJob
+{
+    public EntityCommandBuffer.ParallelWriter Writer;
+    public ComponentType Health;
+    public void Execute(in ChunkView chunk, int chunkIndexInQuery)
+    {
+        var w = Writer.ForThread(chunk.ThreadIndex);    // per-thread buffer; unbound if the index is -1 or too large
+        Health* h = chunk.GetComponents<Health>(Health);
+        for (int i = 0; i < chunk.Count; i++)
+            if (h[i].Value <= 0) w.DestroyEntity(chunkIndexInQuery, chunk.Entities[i]);
+    }
+}
+```
+
+Playback is deterministic. Direct commands play first, then the parallel ones sorted by sort key, keeping the recording
+order inside one key. Use one sort key per chunk or per job index, so that one thread records each key. Playback groups
+the commands per entity, so an entity that gains three components moves to its final archetype once. A buffer that
+only sets values skips the grouping.
+
+## Systems
+
+A system is a struct that implements `ISystem`. You register it with a `SystemDesc` that lists what it reads and
+writes. The `SystemScheduler` runs systems that do not conflict at the same time. Systems that conflict run in
+registration order. Two systems conflict when one writes a component type that the other reads or writes, or when either
+is `Exclusive()`.
+
+```csharp
+struct MoveSystem : ISystem
+{
+    public NativeQuery Query;
+    public void Update(ref SystemContext ctx) => Query.ScheduleParallelForEach<Move, Position, Velocity>(default, ctx.Options);
+}
+
+struct ReapSystem : ISystem
+{
+    public NativeQuery Query;
+    public void Update(ref SystemContext ctx)
+        => Query.ScheduleParallel(new Reap { Writer = ctx.CommandBuffer.AsParallelWriter(), Health = ComponentType<Health>.Value });
+}
+
+using var systems = new SystemScheduler();
+var move = systems.Add(new MoveSystem { Query = moving }, SystemDesc.FromQuery(moving.Desc).Write<Position>());
+systems.Add(new ReapSystem { Query = living }, SystemDesc.FromQuery(living.Desc));   // reads Health only
+systems.Run(world);   // the two run at the same time; then each system's command buffer plays back in order
+```
+
+* `SystemDesc.FromQuery` reads every type in the query's All and Any lists. `Write<T>()` upgrades a type to written.
+  `After(id)` adds an explicit order. `Exclusive()` makes a system run alone.
+* Each system gets its own command buffer in `ctx.CommandBuffer`. The buffers play back after the run in registration
+  order, so the result is the same as running the systems one by one.
+* A system starts as soon as the systems it depends on have finished. `ctx.Dependency` is a `DependencyHandle` for those
+  systems. `GetHandle(id)` and `GetHandleForAll()` return handles that jobs can poll with `IsCompleted`.
+* `Schedule(world)` starts a run on the thread pool and returns at once. `Complete()` waits and plays back.
+* `GetDependencies(id)`, `LevelCount` and `GetSystemsOnLevel(level)` expose the graph, for example to chain Unity
+  `JobHandle`s.
+* Create queries before the run. Make structural changes through the command buffer, or directly only in an exclusive
+  system. The scheduler refreshes query caches before the run and after each exclusive system.
 
 ## How it maps to Unity Entities
 
@@ -91,7 +166,9 @@ world.Dispose();   // frees every chunk, table and query
 | Change filters (`DidChange`, `SetChangedVersionFilter`) | `ChunkView.DidChange(type, sinceVersion)`, `MarkChanged`, `world.GlobalVersion` |
 | `ComponentLookup<T>` | `ComponentLookup<T>` |
 | `EntityCommandBuffer`, `.AsParallelWriter()` with sort keys | `EntityCommandBuffer`, `.AsParallelWriter()` with sort keys |
-| Shared components, enableable components, buffers, blobs, systems | not implemented |
+| `ISystem`, system groups, `JobHandle` dependencies | `ISystem`, `SystemDesc`, `SystemScheduler`, `DependencyHandle` |
+| `IJobParallelFor` | `IParallelForJob` with `NativeJobs.ParallelFor` |
+| Shared components, enableable components, buffers, blobs | not implemented |
 
 Some behaviour differs from Unity:
 
@@ -99,7 +176,8 @@ Some behaviour differs from Unity:
 * A chunk holds as many entities as fit in 16 KiB (576 for a 24-byte row), with no cap of 128.
 * `chunk.Entities[i]` builds the `Entity` from the 4-byte index stored in the chunk and the version in the entity
   table. `chunk.Entities.Indices` is the raw `int*` index column.
-* Systems, a dependency graph and safety handles do not exist here. `ScheduleParallel` blocks until the job is done.
+* Systems declare their access by hand in a `SystemDesc`; nothing checks that a system stays inside it. Safety handles
+  do not exist here. `ScheduleParallel` blocks until the job is done.
 * Debug builds define `FRENT_NATIVE_CHECKS`, which turns on bounds and liveness checks in `ComponentLookup` and
   `ChunkView`. Release builds compile those checks away. The world's own public methods always check their arguments.
 
@@ -116,10 +194,12 @@ Some behaviour differs from Unity:
   constant message and turns it into an abort. The helpers build the message with string interpolation, which Burst cannot
   compile, so job code should use the `ComponentType` overloads and stay off these error paths.
 * Job-callable members: `NativeQuery.GetChunk(i)`, `NativeQuery.CachedChunkCount`, everything on `ChunkView` and
-  `Archetype`, `ComponentLookup<T>` (indexer, `TryGetComponent`, `HasComponent`, `Exists`, `SetComponent`) and
-  `EntityCommandBuffer.ParallelWriter` (with the `ComponentType` overloads).
+  `Archetype`, `ComponentLookup<T>` (indexer, `TryGetComponent`, `HasComponent`, `Exists`, `SetComponent`),
+  `EntityCommandBuffer.ParallelWriter` (with the `ComponentType` overloads, `ForThread`), `SystemDesc.ConflictsWith` and
+  `DependencyHandle.IsCompleted`.
 * Main-thread only: anything that creates or destroys entities, changes components or builds queries on `NativeWorld`,
-  `NativeQuery.UpdateChunkCache()`, `ForEach`/`RunChunks`/`ScheduleParallel`, `EntityCommandBuffer.Playback`.
+  `NativeQuery.UpdateChunkCache()`, `ForEach`/`RunChunks`/`ScheduleParallel*`, `EntityCommandBuffer.Playback` and
+  `SystemScheduler` (a managed class). `ScheduleParallel*` may also be called from inside a running system.
 
 ## Using it from Unity with Burst (sketch)
 
@@ -146,6 +226,7 @@ unsafe struct MoveJob : IJobParallelFor
         {
             p[i].X += v[i].X * Dt;
             if (p[i].Y < -100) Ecb.AddComponent(chunkIndex, chunk.Entities[i], Dead);   // sortKey = chunk index
+            // or Ecb.ForThread(JobsUtility.ThreadIndex) for a per-thread buffer (index must be < ThreadSlotCount)
         }
         chunk.MarkChanged(Pos, Version);
     }
@@ -173,12 +254,15 @@ by reading `ComponentType<T>.Value` once on the main thread.
 ## Not done yet
 
 * It has not been compiled or run under Unity or Burst. Burst compatibility follows the rules above but is unverified.
-* Shared components, enableable components, dynamic buffers, blob assets, system scheduling and dependency tracking,
-  and safety handles (job conflict detection) are not implemented.
+* Shared components, enableable components, dynamic buffers, blob assets and safety handles (job conflict detection)
+  are not implemented. The system scheduler trusts each `SystemDesc`.
 * There is no per-entity change filter, only per-chunk per-column versions. Queries have no built-in change or order filters.
 * Queries and archetypes are never freed before the world is disposed. Empty chunks are pooled until `TrimFreeChunks()`.
 * `ScheduleParallel` on the `netstandard2.1` build allocates one small object per helper thread, through the
   `WaitCallback` overload. The `net8.0` and `net10.0` builds do not allocate.
+* `SystemScheduler` is .NET-side orchestration, not a Burst path: it allocates a small work item each time it wakes a
+  pool thread, and a run costs about 4 microseconds for 8 empty systems on the test machine (mostly per-system command
+  buffer bookkeeping), so it suits tens of systems per frame, not thousands.
 * At most 128 components per archetype, 16 types per query list and 65,535 registered component types.
 * At most 1,048,576 chunks (16 GiB of chunk memory) per world, because an entity's location packs the chunk id into
   20 bits.

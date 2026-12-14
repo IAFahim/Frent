@@ -1,12 +1,117 @@
 using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Threading;
 
 namespace Frent.Native
 {
     /// <summary>
-    /// Runs an <see cref="IChunkJob"/> over a flat chunk list on the .NET thread pool plus the calling thread.
-    /// One pooled state object per job type; steady-state calls do not allocate on .NET Core 3+.
+    /// How a parallel call splits its work. <c>default</c> means: up to <see cref="Environment.ProcessorCount"/> threads,
+    /// at least <see cref="DefaultMinItemsPerThread"/> entities (or items) per thread, about
+    /// <see cref="DefaultBatchesPerThread"/> batches per thread. Blittable; a plain value.
     /// </summary>
+    public struct ScheduleOptions
+    {
+        /// <summary>Default minimum number of entities (items) a thread must get before another thread joins.</summary>
+        public const int DefaultMinItemsPerThread = 16 * 1024;
+
+        /// <summary>Default number of batches per thread (more batches balance better, fewer cost less).</summary>
+        public const int DefaultBatchesPerThread = 8;
+
+        /// <summary>Upper bound on threads, the calling thread included. 0 = <see cref="Environment.ProcessorCount"/>.</summary>
+        public int MaxThreads;
+
+        /// <summary>
+        /// Minimum entities (items) per thread. Work below twice this runs on the calling thread only, so small queries do
+        /// not pay for waking threads. 0 = <see cref="DefaultMinItemsPerThread"/>; 1 = always split.
+        /// </summary>
+        public int MinItemsPerThread;
+
+        /// <summary>Batches handed out per thread. 0 = <see cref="DefaultBatchesPerThread"/>.</summary>
+        public int BatchesPerThread;
+
+        /// <summary>Options with a thread limit and default thresholds.</summary>
+        public static ScheduleOptions Threads(int maxThreads) => new ScheduleOptions { MaxThreads = maxThreads };
+
+        /// <summary>Options with a thread limit and a minimum amount of work per thread.</summary>
+        public static ScheduleOptions Threads(int maxThreads, int minItemsPerThread)
+            => new ScheduleOptions { MaxThreads = maxThreads, MinItemsPerThread = minItemsPerThread };
+
+        /// <summary>
+        /// Splits <paramref name="units"/> work units that hold <paramref name="items"/> items (entities) in total:
+        /// returns the thread count (1 = run inline) and the batch size in units.
+        /// </summary>
+        internal readonly int Plan(long items, int units, out int batch)
+        {
+            int threads = MaxThreads > 0 ? Math.Min(MaxThreads, 256) : Environment.ProcessorCount;
+            long minPer = MinItemsPerThread > 0 ? MinItemsPerThread : DefaultMinItemsPerThread;
+            long byWork = items / minPer;
+            int workers = (int)Math.Max(1, Math.Min(threads, byWork));
+            if (workers > units) workers = units;
+            if (workers < 1) workers = 1;
+            int perThread = BatchesPerThread > 0 ? BatchesPerThread : DefaultBatchesPerThread;
+            long batches = (long)workers * perThread;
+            batch = workers == 1 ? units : (int)Math.Max(1, (units + batches - 1) / batches);
+            return workers;
+        }
+    }
+
+    /// <summary>A range body run by <see cref="ParallelRunner{TBody}"/>: processes units [start, end).</summary>
+    internal interface IRangeBody
+    {
+        void Execute(int start, int end, int threadIndex);
+    }
+
+    /// <summary>
+    /// A small, stable, process-wide index per thread that runs Frent.Native parallel work, in [0, <see cref="Capacity"/>),
+    /// or -1 once all indices are taken. Indices of threads that ended are reused (released by a finalizer).
+    /// Main-thread / .NET runner code only; jobs receive the value through <see cref="ChunkView.ThreadIndex"/>.
+    /// </summary>
+    internal static class JobThreadIndex
+    {
+        public const int Capacity = 128;
+
+        [ThreadStatic] private static Holder? t_holder;
+        private static readonly object s_lock = new object();
+        private static readonly Stack<int> s_free = new Stack<int>();
+        private static int s_next;
+
+        private sealed class Holder
+        {
+            public readonly int Index;
+            public Holder(int index) => Index = index;
+            ~Holder()
+            {
+                if (Index < 0) return;
+                lock (s_lock) s_free.Push(Index);
+            }
+        }
+
+        public static int Current
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get
+            {
+                Holder? h = t_holder;
+                return h != null ? h.Index : Assign();
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int Assign()
+        {
+            int index;
+            lock (s_lock)
+            {
+                if (s_free.Count > 0) index = s_free.Pop();
+                else if (s_next < Capacity) index = s_next++;
+                else index = -1;
+            }
+            t_holder = new Holder(index);
+            return index;
+        }
+    }
+
     internal static class ParallelRunnerInfo
     {
 #if NETCOREAPP3_0_OR_GREATER
@@ -17,22 +122,30 @@ namespace Frent.Native
 #endif
     }
 
-    internal sealed unsafe class ParallelRunner<TJob>
+    /// <summary>
+    /// Runs a range body over [0, total) on the calling thread plus up to <c>helpers</c> .NET thread-pool threads. Units
+    /// are handed out in batches through one atomic counter. The caller works too, and it only waits for helpers that
+    /// actually joined: a helper that starts after the work is gone leaves without touching it. So a small job never waits
+    /// for a thread to wake up, and nested or concurrent calls cannot deadlock on a busy pool.
+    /// One pooled runner per body type; steady-state calls do not allocate on .NET Core 3+.
+    /// </summary>
+    internal sealed class ParallelRunner<TBody>
 #if NETCOREAPP3_0_OR_GREATER
         : IThreadPoolWorkItem
 #endif
-        where TJob : struct, IChunkJob
+        where TBody : struct, IRangeBody
     {
-        private static ParallelRunner<TJob>? s_pooled;
+        private const int OpenBit = 1 << 30;
 
-        private TJob _job;
-        private ChunkHeader** _chunks;
-        private int _count;
+        private static ParallelRunner<TBody>? s_pooled;
+
+        private TBody _body;
+        private int _total;
         private int _batch;
         private int _next;
-        private int _pendingHelpers;
+        private int _state; // OpenBit while the run accepts helpers; low bits = helpers currently working
         private Exception? _error;
-        private readonly ManualResetEventSlim _done = new ManualResetEventSlim(false, spinCount: 200);
+        private readonly ManualResetEventSlim _done = new ManualResetEventSlim(false, spinCount: 100);
 #if !NETCOREAPP3_0_OR_GREATER
         private readonly WaitCallback _callback;
 #endif
@@ -47,30 +160,31 @@ namespace Frent.Native
             _done.Wait(1);
         }
 
-        public static void Run(ref TJob job, ChunkHeader** chunks, int count)
+        /// <summary>Runs the body; exceptions (from any thread) are rethrown wrapped in an <see cref="AggregateException"/>.</summary>
+        public static void Run(ref TBody body, int total, int batch, int helpers)
         {
-            int workers = Math.Min(Environment.ProcessorCount, count);
-            if (workers <= 1)
+            if (total <= 0) return;
+            if (helpers <= 0 || batch >= total)
             {
-                for (int i = 0; i < count; i++)
+                try
                 {
-                    var view = new ChunkView(chunks[i]);
-                    job.Execute(in view, i);
+                    body.Execute(0, total, JobThreadIndex.Current);
+                }
+                catch (Exception ex)
+                {
+                    throw new AggregateException("A parallel job threw.", ex);
                 }
                 return;
             }
 
-            ParallelRunner<TJob> r = Interlocked.Exchange(ref s_pooled, null) ?? new ParallelRunner<TJob>();
-            r._job = job;
-            r._chunks = chunks;
-            r._count = count;
-            // ~8 batches per worker for balance, at least one chunk each
-            r._batch = Math.Max(1, count / (workers * 8));
+            ParallelRunner<TBody> r = Interlocked.Exchange(ref s_pooled, null) ?? new ParallelRunner<TBody>();
+            r._body = body;
+            r._total = total;
+            r._batch = batch;
             r._next = 0;
             r._error = null;
-            int helpers = workers - 1;
-            r._pendingHelpers = helpers;
             r._done.Reset();
+            Volatile.Write(ref r._state, OpenBit); // publishes the fields above to joining helpers
 
             for (int i = 0; i < helpers; i++)
             {
@@ -87,55 +201,117 @@ namespace Frent.Native
             }
             catch (Exception ex)
             {
-                Interlocked.CompareExchange(ref r._error, ex, null);
-                Volatile.Write(ref r._next, int.MaxValue / 2); // stop handing out work
+                r.Fail(ex);
             }
 
-            r._done.Wait();
+            // close: helpers that have not joined yet will not join; wait for the ones that did
+            int active = Interlocked.Add(ref r._state, -OpenBit);
+            if (active != 0) r._done.Wait();
+
             Exception? error = r._error;
-            r._job = default;
-            r._chunks = null;
+            r._body = default;
             r._error = null;
             Volatile.Write(ref s_pooled, r);
             if (error != null)
-                throw new AggregateException("A parallel chunk job threw.", error);
+                throw new AggregateException("A parallel job threw.", error);
         }
 
+        /// <summary>Thread-pool entry point.</summary>
         public void Execute()
         {
+            int s;
+            do
+            {
+                s = Volatile.Read(ref _state);
+                if ((s & OpenBit) == 0) return; // stale or late: the run is over
+            } while (Interlocked.CompareExchange(ref _state, s + 1, s) != s);
+
             try
             {
                 Work();
             }
             catch (Exception ex)
             {
-                Interlocked.CompareExchange(ref _error, ex, null);
-                Volatile.Write(ref _next, int.MaxValue / 2);
+                Fail(ex);
             }
             finally
             {
-                if (Interlocked.Decrement(ref _pendingHelpers) == 0)
+                if (Interlocked.Decrement(ref _state) == 0)
                     _done.Set();
             }
         }
 
+        private void Fail(Exception ex)
+        {
+            Interlocked.CompareExchange(ref _error, ex, null);
+            Volatile.Write(ref _next, int.MaxValue / 2); // stop handing out work
+        }
+
         private void Work()
         {
-            TJob job = _job; // per-worker copy
-            ChunkHeader** chunks = _chunks;
-            int count = _count;
+            TBody body = _body; // per-thread copy
+            int total = _total;
             int batch = _batch;
-            while (true)
+            int thread = JobThreadIndex.Current;
+            while (Volatile.Read(ref _next) < total)
             {
                 int start = Interlocked.Add(ref _next, batch) - batch;
-                if (start >= count) break;
-                int end = Math.Min(count, start + batch);
-                for (int i = start; i < end; i++)
-                {
-                    var view = new ChunkView(chunks[i]);
-                    job.Execute(in view, i);
-                }
+                if (start >= total) break;
+                int end = total - start > batch ? start + batch : total;
+                body.Execute(start, end, thread);
             }
+        }
+    }
+
+    /// <summary>Runs an <see cref="IChunkJob"/> over a range of a query's flat chunk list.</summary>
+    internal unsafe struct ChunkJobBody<TJob> : IRangeBody where TJob : struct, IChunkJob
+    {
+        public TJob Job;
+        public ChunkHeader** Chunks;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Execute(int start, int end, int threadIndex)
+        {
+            for (int i = start; i < end; i++)
+            {
+                var view = new ChunkView(Chunks[i]);
+                view.ThreadIndex = threadIndex;
+                Job.Execute(in view, i);
+            }
+        }
+    }
+
+    /// <summary>Runs an <see cref="IParallelForJob"/> over an index range.</summary>
+    internal struct ParallelForBody<TJob> : IRangeBody where TJob : struct, IParallelForJob
+    {
+        public TJob Job;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Execute(int start, int end, int threadIndex) => Job.Execute(start, end, threadIndex);
+    }
+
+    /// <summary>
+    /// Maps a range of a query's flattened entity space onto chunks: <c>Starts[c]</c> is the first entity index of flat
+    /// chunk c, <c>Starts[count]</c> the total.
+    /// </summary>
+    internal unsafe struct EntitySpace
+    {
+        public ChunkHeader** Chunks;
+        public int* Starts;
+        public int ChunkCount;
+
+        /// <summary>The chunk that holds flat entity index <paramref name="entity"/>.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public readonly int FindChunk(int entity)
+        {
+            int lo = 0, hi = ChunkCount - 1;
+            while (lo < hi)
+            {
+                int mid = (lo + hi + 1) >> 1;
+                if (Starts[mid] <= entity) lo = mid;
+                else hi = mid - 1;
+            }
+            return lo;
         }
     }
 }
