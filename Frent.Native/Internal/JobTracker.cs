@@ -404,6 +404,19 @@ namespace Frent.Native
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static void ArchetypeAndType(WorldData* w, ArchetypeData* a, int type) => SyncMask(w, a->Mask, a->MaskWords, type);
 
+        /// <summary>
+        /// Before a main-thread write that is not structural but touches one type everywhere it lives: an enable bit of
+        /// <paramref name="type"/> flips (<c>SetComponentEnabled</c>), or a dynamic buffer of <paramref name="type"/> is
+        /// handed out for resizing (<c>GetBuffer</c>; growing reallocates heap memory a job may read). Completes the jobs
+        /// that read or write the type (and jobs that touch everything), not the others.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static void Type(WorldData* w, int type)
+        {
+            ulong none = 0;
+            SyncMask(w, &none, 0, type);
+        }
+
         /// <summary>Before a bulk change of the archetypes in <paramref name="list"/> (each gaining or losing <paramref name="type"/>).</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static void Archetypes(WorldData* w, ArchetypeData** list, int count, int type)
@@ -431,7 +444,8 @@ namespace Frent.Native
 
         /// <summary>
         /// Before a command buffer plays back: one pass over the ordered commands builds the set of types the playback can
-        /// touch (current archetype of each live entity, command types, created archetypes); matching jobs complete once.
+        /// touch (current archetype of each live entity a structural command names, command types, created archetypes);
+        /// matching jobs complete once. Set, SetEnabled and Append never move the entity, so they add only their type.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static void BeforePlayback(WorldData* w, byte** cmds, int n)
@@ -454,6 +468,12 @@ namespace Frent.Native
                     if (op == EcbOps.OpCreate)
                     {
                         a = *(ArchetypeData**)(p + 9);
+                    }
+                    else if (op == EcbOps.OpSet || op == EcbOps.OpSetEnabled || op == EcbOps.OpAppend)
+                    {
+                        // in place: the value, the enable bit or the buffer (an append may reallocate it) of one type
+                        int ti = *(ushort*)(p + 9);
+                        if ((ti >> 6) < words) mask[ti >> 6] |= 1UL << (ti & 63);
                     }
                     else
                     {

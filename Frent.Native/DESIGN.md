@@ -445,12 +445,16 @@ This section records the choices made while implementing the contract above. See
   enabled state; a query that requires no type marks the entry as touching everything). Structural entry points call a
   hook guarded by `w->Jobs != null && w->Jobs->InFlight != 0`; the hook waits only for entries whose types meet the
   archetype(s) being changed (for `AddComponent` also the added type, for command buffer playback the archetypes the
-  commands' entities live in or are created in, plus every type the commands add, remove or set). Async ForEach reuses
-  the blocking range bodies (`ForEachParallel.g.cs`), which carry the query pointer and resolve the enabled-state
-  filter per archetype and chunk while the job runs, so async and blocking ForEach visit the same rows. A per-world
-  bitset of types known to be free of in-flight jobs, stamped with a registration epoch, makes repeated syncs cheap.
-  Entity and chunk tables that grow while jobs are in flight are retired instead of freed (a running `ComponentLookup`
-  may still read them) and freed when the in-flight count reaches zero.
+  commands' entities live in or are created in, plus every type the commands add, remove or set; Set, SetEnabled and
+  AppendToBuffer commands add only their type, since they move nothing). Non-structural main-thread writes that cover
+  one type call the same hook with that type alone (`JobSync.Type`): `SetComponentEnabled<T>` (enable bits a filtering
+  job reads) and `GetBuffer<T>` (a resize reallocates a heap block a job may read); the `ComponentType` overloads stay
+  job-callable and do not sync. `DestroyAll` on a query syncs the query's archetypes before it evaluates enable bits.
+  Async ForEach reuses the blocking range bodies (`ForEachParallel.g.cs`), which carry the query pointer and resolve
+  the enabled-state filter per archetype and chunk while the job runs, so async and blocking ForEach visit the same
+  rows. A per-world bitset of types known to be free of in-flight jobs, stamped with a registration epoch, makes
+  repeated syncs cheap. Entity and chunk tables that grow while jobs are in flight are retired instead of freed (a
+  running `ComponentLookup` may still read them) and freed when the in-flight count reaches zero.
 * **Systems** (`Systems.cs`, `Internal/SystemGraph.cs`, `SystemScheduler.cs`): `SystemDesc` is a 304-byte blittable
   struct with sorted read and write type lists (32 each; declaring a write removes the read), an exclusive flag and up to
   8 explicit `After` predecessors. Two systems conflict when either is exclusive or one writes a type the other reads or

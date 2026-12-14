@@ -1421,6 +1421,7 @@ namespace Frent.Native
         public static void DestroyForQuery(WorldData* w, QueryData* q)
         {
             UpdateMatches(w, q);
+            if (w->Jobs != null && w->Jobs->InFlight != 0) JobSync.Archetypes(w, q->Matches, q->MatchCount, 0);
             byte* scratch = stackalloc byte[EnableOps.ScratchBytes];
             var filter = (ArchFilter*)scratch;
             var mask = (ulong*)Mem.AlignUp8(scratch + sizeof(ArchFilter));

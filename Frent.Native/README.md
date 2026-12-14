@@ -209,6 +209,14 @@ world.CompleteAllJobs();                // end of frame: wait for the rest and r
 * Structural changes (create, destroy, add, remove, bulk changes by query, command buffer playback) complete only the jobs
   whose types or query types meet the archetypes being changed. Jobs on other archetypes keep running. The check is one
   null check and one counter read when no job is in flight.
+* Writes that move nothing complete only the jobs that read or write their type (or touch everything):
+  `world.SetComponentEnabled<T>`, `world.GetBuffer<T>` (growing a buffer may reallocate memory a job reads), and the
+  command buffer's `SetComponent`, `SetComponentEnabled` and `AppendToBuffer`. A job counts as reading a type when its
+  access set or its query names it, enable-bit filters included. The `ComponentType` overloads
+  (`SetComponentEnabled(e, type, on)`, `GetBuffer<T>(e, type)`), `ComponentLookup`, `BufferLookup` and a
+  `DynamicBuffer<T>` kept from before the job was scheduled are job-callable and complete nothing: call
+  `world.CompleteJobs(ComponentAccess.Write(type))` first when you use them on the main thread while jobs run. The
+  completing calls must not be made from inside a job.
 * `world.CompleteJobs(access)` completes the jobs that conflict with an access set, for example before main-thread
   component reads. `world.CompleteAllJobs()` completes everything and rethrows unobserved exceptions.
   `world.JobsInFlight` counts unfinished jobs. `Dispose` completes all jobs first.

@@ -307,7 +307,9 @@ namespace Frent.Native
         /// <summary>
         /// Enables or disables an enableable component (<see cref="IEnableableComponent"/>) of an entity. No structural
         /// change: the entity stays in its chunk and only its bit flips. Bumps the column's change version when the state
-        /// changes. Throws when the entity is dead, lacks the component or the type is not enableable.
+        /// changes. Throws when the entity is dead, lacks the component or the type is not enableable. Job-callable, so it
+        /// does not complete scheduled jobs: on the main thread prefer <see cref="SetComponentEnabled{T}(Entity, bool)"/>,
+        /// or call <see cref="CompleteJobs"/> with <see cref="ComponentAccess.Write(ComponentType)"/> first.
         /// </summary>
         public readonly void SetComponentEnabled(Entity entity, ComponentType type, bool enabled)
         {
@@ -322,9 +324,17 @@ namespace Frent.Native
                 ((uint*)((byte*)slot.Chunk + ChunkHeader.VersionsOffset))[col] = _data->GlobalVersion;
         }
 
-        /// <summary>Enables or disables the entity's <typeparamref name="T"/> (see <see cref="SetComponentEnabled(Entity, ComponentType, bool)"/>).</summary>
+        /// <summary>
+        /// Enables or disables the entity's <typeparamref name="T"/> (see <see cref="SetComponentEnabled(Entity, ComponentType, bool)"/>).
+        /// Main thread: first completes the scheduled jobs of this world that read or write <typeparamref name="T"/> (they
+        /// may read its enable bits), and no other job.
+        /// </summary>
         public readonly void SetComponentEnabled<T>(Entity entity, bool enabled) where T : unmanaged
-            => SetComponentEnabled(entity, ComponentType<T>.Value, enabled);
+        {
+            ComponentType t = ComponentType<T>.Value;
+            if (_data->Jobs != null && _data->Jobs->InFlight != 0) JobSync.Type(_data, t.TypeIndex);
+            SetComponentEnabled(entity, t, enabled);
+        }
 
         // ------------------------------------------------------------------ dynamic buffers
 
@@ -337,11 +347,16 @@ namespace Frent.Native
             return GetBuffer<T>(entity, t);
         }
 
-        /// <summary>The entity's buffer of element type <typeparamref name="T"/>. Throws when dead or absent. Valid until the next structural change.</summary>
+        /// <summary>
+        /// The entity's buffer of element type <typeparamref name="T"/>. Throws when dead or absent. Valid until the next
+        /// structural change. Main thread: first completes the scheduled jobs of this world that read or write the buffer
+        /// type (growing the buffer may reallocate memory they read), and no other job.
+        /// </summary>
         public readonly DynamicBuffer<T> GetBuffer<T>(Entity entity) where T : unmanaged
         {
             ComponentType t = ComponentType<T>.Value;
             if (!t.IsBuffer) ThrowNotBuffer();
+            if (_data->Jobs != null && _data->Jobs->InFlight != 0) JobSync.Type(_data, t.TypeIndex);
             return GetBuffer<T>(entity, t);
         }
 
