@@ -1357,63 +1357,289 @@ namespace Frent.Native
         /// <summary>Different-layout move: source chunks are drained in order into dst's tail in contiguous runs.</summary>
         private static void CopyAll(WorldData* w, ArchetypeData* src, ArchetypeEdge* edge, void* value)
         {
-            ArchetypeData* dst = edge->Dst;
-            uint gv = w->GlobalVersion;
-            int cap = dst->ChunkCapacity;
-            ColumnCopy* cc = edge->Copies;
-            int copies = edge->Count;
-            int newOff = edge->NewOffset, newSize = edge->NewSize;
             int srcCount = src->ChunkCount;
             // src->Chunks is not touched by NewChunk(dst), and src chunks are pooled only after being drained
             for (int ci = 0; ci < srcCount; ci++)
             {
                 ChunkHeader* sc = src->Chunks[ci];
-                byte* s = (byte*)sc;
-                int n = sc->Count, done = 0;
-                while (done < n)
-                {
-                    ChunkHeader* dc;
-                    int dn = dst->ChunkCount;
-                    if (dn == 0 || (dc = dst->Chunks[dn - 1])->Count == cap)
-                        dc = NewChunk(w, dst);
-                    byte* d = (byte*)dc;
-                    int start = dc->Count;
-                    if (start == 0 && dst->ChunkColumnCount != 0 && src->ChunkColumnCount != 0) ChunkComponentOps.Inherit(src, sc, dst, dc); // chunk components: a new chunk keeps the source chunk's values
-                    int k = cap - start;
-                    if (k > n - done) k = n - done;
-
-                    for (int i = 0; i < copies; i++)
-                    {
-                        int size = cc[i].Size;
-                        Mem.Copy(d + cc[i].DstOffset + start * size, s + cc[i].SrcOffset + done * size, (long)k * size);
-                    }
-                    if (newOff >= 0)
-                    {
-                        byte* p = d + newOff + start * newSize;
-                        if (value == null) Mem.Clear(p, (long)k * newSize);
-                        else for (int r = 0; r < k; r++) Mem.CopySmall(p + r * newSize, value, newSize);
-                    }
-                    if (dst->EnableableCount != 0) EnableOps.CopyRange(src, sc, done, dst, dc, start, k);
-                    if (src->BufferCount != 0)
-                        for (int r = 0; r < k; r++) BufferOps.FreeDropped(w, src, dst, sc, done + r);
-                    int* se = (int*)(s + src->EntityOffset) + done;
-                    int* de = (int*)(d + dst->EntityOffset) + start;
-                    Mem.Copy(de, se, (long)k * sizeof(int));
-                    EntityRecord* table = w->Entities;
-                    uint loc = Pack(dc->ChunkId, start);
-                    for (int r = 0; r < k; r++) table[se[r]].Location = loc + (uint)r;
-
-                    dc->Count = start + k;
-                    dst->EntityCount += k;
-                    MarkAllChanged(dc, dst->TypeCount, gv);
-                    done += k;
-                }
+                AppendRows(w, src, sc, 0, sc->Count, edge, value);
                 sc->Count = 0;
                 PoolChunk(w, sc);
             }
             src->ChunkCount = 0;
             src->EntityCount = 0;
             if (src->SharedCount != 0) SharedOps.ReleaseArchetypeRefs(w, src);
+        }
+
+        /// <summary>
+        /// Appends rows [<paramref name="from"/>, from + <paramref name="count"/>) of <paramref name="sc"/> to the tail of
+        /// the edge's destination in contiguous runs (one memcpy per shared column per run) and repoints the entities. The
+        /// source rows are left in place for the caller to drop; buffers the destination lacks are freed.
+        /// </summary>
+        private static void AppendRows(WorldData* w, ArchetypeData* src, ChunkHeader* sc, int from, int count, ArchetypeEdge* edge, void* value)
+        {
+            ArchetypeData* dst = edge->Dst;
+            uint gv = w->GlobalVersion;
+            int cap = dst->ChunkCapacity;
+            ColumnCopy* cc = edge->Copies;
+            int copies = edge->Count;
+            int newOff = edge->NewOffset, newSize = edge->NewSize;
+            byte* s = (byte*)sc;
+            int done = from, n = from + count;
+            while (done < n)
+            {
+                ChunkHeader* dc;
+                int dn = dst->ChunkCount;
+                if (dn == 0 || (dc = dst->Chunks[dn - 1])->Count == cap)
+                    dc = NewChunk(w, dst);
+                byte* d = (byte*)dc;
+                int start = dc->Count;
+                if (start == 0 && dst->ChunkColumnCount != 0 && src->ChunkColumnCount != 0) ChunkComponentOps.Inherit(src, sc, dst, dc); // chunk components: a new chunk keeps the source chunk's values
+                int k = cap - start;
+                if (k > n - done) k = n - done;
+
+                for (int i = 0; i < copies; i++)
+                {
+                    int size = cc[i].Size;
+                    Mem.Copy(d + cc[i].DstOffset + start * size, s + cc[i].SrcOffset + done * size, (long)k * size);
+                }
+                if (newOff >= 0)
+                {
+                    byte* p = d + newOff + start * newSize;
+                    if (value == null) Mem.Clear(p, (long)k * newSize);
+                    else for (int r = 0; r < k; r++) Mem.CopySmall(p + r * newSize, value, newSize);
+                }
+                if (dst->EnableableCount != 0) EnableOps.CopyRange(src, sc, done, dst, dc, start, k);
+                if (src->BufferCount != 0)
+                    for (int r = 0; r < k; r++) BufferOps.FreeDropped(w, src, dst, sc, done + r);
+                int* se = (int*)(s + src->EntityOffset) + done;
+                int* de = (int*)(d + dst->EntityOffset) + start;
+                Mem.Copy(de, se, (long)k * sizeof(int));
+                EntityRecord* table = w->Entities;
+                uint loc = Pack(dc->ChunkId, start);
+                for (int r = 0; r < k; r++) table[se[r]].Location = loc + (uint)r;
+
+                dc->Count = start + k;
+                dst->EntityCount += k;
+                MarkAllChanged(dc, dst->TypeCount, gv);
+                done += k;
+            }
+        }
+
+        /// <summary>
+        /// Moves the rows of <paramref name="src"/> that pass <paramref name="f"/> (an enabled-state filter resolved for src)
+        /// along <paramref name="edge"/> in contiguous runs, like <see cref="MoveAllInArchetype"/> does for a whole archetype
+        /// (<paramref name="edge"/> null: destroys them instead; the archetype must hold no cleanup component).
+        /// The rows that stay are compacted towards the front in the same pass (a write cursor that never passes the read
+        /// position), so each row is copied once and every chunk but the last stays full.
+        /// </summary>
+        public static void MovePassing(WorldData* w, ArchetypeData* src, ArchetypeEdge* edge, void* value, ArchFilter* f, ulong* mask)
+        {
+            uint gv = w->GlobalVersion;
+            int cap = src->ChunkCapacity;
+            int chunkCount = src->ChunkCount;
+            int wi = 0, wr = 0;       // write cursor: next free row of the compacted rows that stay
+            int markedUpTo = -1;      // chunks up to this index were marked changed for rows written into them
+            int moved = 0;
+            int* pass = stackalloc int[cap];
+            for (int ci = 0; ci < chunkCount; ci++)
+            {
+                ChunkHeader* c = src->Chunks[ci];
+                int n = c->Count;
+                int r = EnableOps.Evaluate(f, src, c, mask); // before any row of this chunk is overwritten
+                if (r < 0)
+                {
+                    if (edge != null) AppendRows(w, src, c, 0, n, edge, value);
+                    else for (int row = 0; row < n; row++) FreeRowAndIndex(w, src, c, row);
+                    moved += n;
+                    continue;
+                }
+                if (r == 0)
+                {
+                    StayRun(w, src, c, 0, n, ref wi, ref wr, ref markedUpTo, gv);
+                    continue;
+                }
+                // a mixed chunk: gather the passing rows into the destination, then pull the staying rows forward
+                int np = 0;
+                for (int wd = 0, words = (n + 63) >> 6; wd < words; wd++)
+                    for (ulong m = mask[wd]; m != 0; m &= m - 1)
+                    {
+                        int row = (wd << 6) | Bits.TrailingZeroCount(m);
+                        if (row < n) pass[np++] = row;
+                    }
+                if (edge != null) AppendGather(w, src, c, pass, np, edge, value);
+                else for (int p = 0; p < np; p++) FreeRowAndIndex(w, src, c, pass[p]);
+                moved += np;
+                int next = 0; // first row after the last passing row seen
+                for (int p = 0; p <= np; p++)
+                {
+                    int stop = p < np ? pass[p] : n;
+                    if (stop > next) StayRun(w, src, c, next, stop - next, ref wi, ref wr, ref markedUpTo, gv);
+                    next = stop + 1;
+                }
+            }
+            // set the counts: full chunks before the cursor, the cursor's chunk partial, the rest emptied
+            for (int i = 0; i < wi; i++) src->Chunks[i]->Count = cap;
+            if (wi < chunkCount) src->Chunks[wi]->Count = wr;
+            for (int i = wi + 1; i < chunkCount; i++) src->Chunks[i]->Count = 0;
+            src->EntityCount -= moved;
+            if (edge == null) w->EntityCount -= moved;
+            if (src->EnableableCount != 0)
+                for (int i = 0; i <= wi && i < chunkCount; i++) EnableOps.Recount(src, src->Chunks[i]);
+            while (src->ChunkCount > 0 && src->Chunks[src->ChunkCount - 1]->Count == 0) ReleaseLastChunk(w, src);
+            w->StructureVersion++;
+        }
+
+        /// <summary>Destroy path of <see cref="MovePassing"/>: frees a row's buffers and its entity slot (the row itself is dropped by the compaction).</summary>
+        private static void FreeRowAndIndex(WorldData* w, ArchetypeData* a, ChunkHeader* c, int row)
+        {
+            if (a->BufferCount != 0) BufferOps.FreeRow(w, a, c, row);
+            int idx = ((int*)((byte*)c + a->EntityOffset))[row];
+            EntityRecord* r = w->Entities + idx;
+            r->Version = NextFreeVersion(r->Version);
+            int n = w->FreeCount;
+            if (n == w->FreeStackCapacity) GrowFreeStack(w, n + 1);
+            w->FreeStack[n] = idx;
+            w->FreeCount = n + 1;
+        }
+
+        /// <summary>Moves a run of staying rows to the write cursor of <see cref="MovePassing"/>, splitting at chunk ends.</summary>
+        private static void StayRun(WorldData* w, ArchetypeData* a, ChunkHeader* c, int from, int count, ref int wi, ref int wr, ref int markedUpTo, uint gv)
+        {
+            int cap = a->ChunkCapacity;
+            int end = from + count;
+            while (from < end)
+            {
+                int room = cap - wr;
+                int m = end - from < room ? end - from : room;
+                ChunkHeader* to = a->Chunks[wi];
+                if (to != c || wr != from)
+                {
+                    MoveRunWithin(w, a, c, from, to, wr, m);
+                    if (wi > markedUpTo) { MarkAllChanged(to, a->TypeCount, gv); markedUpTo = wi; }
+                }
+                from += m;
+                wr += m;
+                if (wr == cap) { wi++; wr = 0; }
+            }
+        }
+
+        /// <summary>
+        /// <see cref="AppendRows"/> for scattered rows of one chunk (<paramref name="rows"/>, ascending): one pass per column
+        /// with small copies, so short runs do not pay a call per run.
+        /// </summary>
+        private static void AppendGather(WorldData* w, ArchetypeData* src, ChunkHeader* sc, int* rows, int count, ArchetypeEdge* edge, void* value)
+        {
+            if (count == 0) return;
+            ArchetypeData* dst = edge->Dst;
+            uint gv = w->GlobalVersion;
+            int cap = dst->ChunkCapacity;
+            ColumnCopy* cc = edge->Copies;
+            int copies = edge->Count;
+            int newOff = edge->NewOffset, newSize = edge->NewSize;
+            byte* s = (byte*)sc;
+            int* sents = (int*)(s + src->EntityOffset);
+            int slots = dst->EnableableCount;
+            int* srcSlot = stackalloc int[slots > 0 ? slots : 1];
+            for (int sl = 0; sl < slots; sl++) srcSlot[sl] = EnableOps.SourceSlot(src, dst, sl);
+            EntityRecord* table = w->Entities;
+            int done = 0;
+            while (done < count)
+            {
+                ChunkHeader* dc;
+                int dn = dst->ChunkCount;
+                if (dn == 0 || (dc = dst->Chunks[dn - 1])->Count == cap)
+                    dc = NewChunk(w, dst);
+                byte* d = (byte*)dc;
+                int start = dc->Count;
+                if (start == 0 && dst->ChunkColumnCount != 0 && src->ChunkColumnCount != 0) ChunkComponentOps.Inherit(src, sc, dst, dc);
+                int k = cap - start;
+                if (k > count - done) k = count - done;
+                int* rs = rows + done;
+
+                for (int i = 0; i < copies; i++)
+                {
+                    int size = cc[i].Size;
+                    byte* dp = d + cc[i].DstOffset + start * size;
+                    byte* sp = s + cc[i].SrcOffset;
+                    for (int t = 0; t < k; t++) Mem.CopySmall(dp + t * size, sp + rs[t] * size, size);
+                }
+                if (newOff >= 0)
+                {
+                    byte* p = d + newOff + start * newSize;
+                    if (value == null) Mem.Clear(p, (long)k * newSize);
+                    else for (int t = 0; t < k; t++) Mem.CopySmall(p + t * newSize, value, newSize);
+                }
+                if (slots != 0)
+                {
+                    int* dcount = EnableOps.Counts(dst, dc);
+                    for (int sl = 0; sl < slots; sl++)
+                    {
+                        ulong* db = EnableOps.BitsOf(dst, dc, sl);
+                        int ss = srcSlot[sl];
+                        if (ss < 0) { Bits.SetRange(db, start, k); continue; }
+                        ulong* sb = EnableOps.BitsOf(src, sc, ss);
+                        int zeros = 0;
+                        for (int t = 0; t < k; t++)
+                        {
+                            int dr = start + t;
+                            ulong bit = 1UL << (dr & 63);
+                            if (EnableOps.Get(sb, rs[t])) db[dr >> 6] |= bit;
+                            else { db[dr >> 6] &= ~bit; zeros++; }
+                        }
+                        dcount[sl] += zeros;
+                    }
+                }
+                if (src->BufferCount != 0)
+                    for (int t = 0; t < k; t++) BufferOps.FreeDropped(w, src, dst, sc, rs[t]);
+                int* de = (int*)(d + dst->EntityOffset) + start;
+                uint loc = Pack(dc->ChunkId, start);
+                for (int t = 0; t < k; t++)
+                {
+                    int idx = sents[rs[t]];
+                    de[t] = idx;
+                    table[idx].Location = loc + (uint)t;
+                }
+                dc->Count = start + k;
+                dst->EntityCount += k;
+                MarkAllChanged(dc, dst->TypeCount, gv);
+                done += k;
+            }
+        }
+
+        /// <summary>
+        /// Copies <paramref name="count"/> rows of one archetype from <paramref name="from"/> at <paramref name="fromRow"/>
+        /// to <paramref name="to"/> at <paramref name="toRow"/> (forward compaction: the target never overlaps unread
+        /// source rows) and repoints the entities. Enable bits are copied; the caller recounts the chunks afterwards.
+        /// </summary>
+        private static void MoveRunWithin(WorldData* w, ArchetypeData* a, ChunkHeader* from, int fromRow, ChunkHeader* to, int toRow, int count)
+        {
+            byte* s = (byte*)from, d = (byte*)to;
+            for (int i = 0; i < a->DataColumnCount; i++)
+            {
+                int col = a->DataColumns[i];
+                int size = a->Sizes[col];
+                int off = a->Offsets[col];
+                Mem.Copy(d + off + toRow * size, s + off + fromRow * size, (long)count * size);
+            }
+            int* se = (int*)(s + a->EntityOffset) + fromRow;
+            int* de = (int*)(d + a->EntityOffset) + toRow;
+            Mem.Copy(de, se, (long)count * sizeof(int)); // forward overlap only (target below source): safe for Mem.Copy
+            EntityRecord* table = w->Entities;
+            uint loc = Pack(to->ChunkId, toRow);
+            for (int r = 0; r < count; r++) table[de[r]].Location = loc + (uint)r;
+            for (int sl = 0; sl < a->EnableableCount; sl++)
+            {
+                ulong* sb = EnableOps.BitsOf(a, from, sl);
+                ulong* db = EnableOps.BitsOf(a, to, sl);
+                for (int r = 0; r < count; r++)
+                {
+                    int t = toRow + r;
+                    ulong bit = 1UL << (t & 63);
+                    if (EnableOps.Get(sb, fromRow + r)) db[t >> 6] |= bit;
+                    else db[t >> 6] &= ~bit;
+                }
+            }
         }
 
         /// <summary>Writes <paramref name="value"/> into the <paramref name="type"/> column of every entity of an archetype.</summary>
@@ -1479,9 +1705,15 @@ namespace Frent.Native
                         EnableOps.Resolve(q, a, filter, since);
                         if (!AllRowsPass(a, filter, mask))
                         {
-                            // some rows are filtered out (enabled state, or chunks the change filter rejects): change the
-                            // passing entities one by one
-                            ForEachPassing(w, a, filter, mask, type, value, add ? 1 : 2);
+                            // some rows are filtered out by enabled state: move the passing rows in runs when the change is a
+                            // plain move, otherwise change the passing entities one by one
+                            bool present = OffsetOf(a, type.TypeIndex) >= 0;
+                            if (add && !present && !type.IsChunkComponent)
+                                MovePassing(w, a, GetAddEdge(w, a, type), value, filter, mask);
+                            else if (!add && present && GetRemoveEdge(w, a, type)->Dst->IsCleanupEmpty == 0)
+                                MovePassing(w, a, GetRemoveEdge(w, a, type), null, filter, mask);
+                            else if (add || present)
+                                ForEachPassing(w, a, filter, mask, type, value, add ? 1 : 2);
                             continue;
                         }
                     }
@@ -1646,7 +1878,10 @@ namespace Frent.Native
                     EnableOps.Resolve(q, a, filter, since);
                     if (!AllRowsPass(a, filter, mask))
                     {
-                        ForEachPassing(w, a, filter, mask, default, null, 3);
+                        if (a->CleanupCount == 0 && (a->BufferCount == 0 || ColumnOf(a, w->LinkedGroupTypeIndex) < 0))
+                            MovePassing(w, a, null, null, filter, mask); // plain entities: drop the passing rows in one pass
+                        else
+                            ForEachPassing(w, a, filter, mask, default, null, 3);
                         continue;
                     }
                 }

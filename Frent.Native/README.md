@@ -1038,8 +1038,9 @@ by reading `ComponentType<T>.Value` once on the main thread.
   `ComponentType` overloads are not checked; shared-component and serialization calls do not take part. They have not
   run under Unity's Burst compiler.
 * Enableable components: at most 48 enabled-state constraints per query (16 per list). Bulk add, remove and destroy
-  on a query that filters rows move the passing entities one at a time; only queries whose chunks pass whole use the
-  chunk fast paths. Untyped chunk jobs (`RunChunks`, `ScheduleParallel`, `GetChunk`) are not filtered for you; typed
+  on a query that filters rows move the passing rows in one pass per archetype and close the gaps behind them; adds of
+  chunk components, removes that end a destroyed entity's cleanup, and destroys of entities with cleanup components or
+  linked groups still go one entity at a time. Untyped chunk jobs (`RunChunks`, `ScheduleParallel`, `GetChunk`) are not filtered for you; typed
   chunk jobs and `Chunks` are.
 * Dynamic buffers: a `DynamicBuffer<T>` handle and pointers from `AsPointer` become invalid when the entity changes
   archetype (inline storage moves) or the buffer grows. Nothing detects a stale handle. A buffer column may take at most
@@ -1053,8 +1054,8 @@ by reading `ComponentType<T>.Value` once on the main thread.
   empty archetypes are kept until the world is disposed. `ComponentLookup<T>` and `ForEach` do not read shared values;
   use the world or `ChunkView`.
 * There is no per-entity change filter, only per-chunk per-column versions (as in Unity). Queries have no order filter.
-  Bulk add, remove and destroy on a change-filtered query whose chunks do not all pass move the passing entities one at a
-  time.
+  Bulk add and remove on a change-filtered query whose chunks do not all pass move the passing entities one at a time;
+  bulk destroy drops them in one pass.
 * Queries and archetypes are never freed before the world is disposed. Empty chunks are pooled until `TrimFreeChunks()`.
 * `ScheduleParallel` on the `netstandard2.1` build allocates one small object per helper thread, through the
   `WaitCallback` overload. The `net8.0` and `net10.0` builds do not allocate.
