@@ -292,4 +292,44 @@ public static unsafe class Entry
 }");
         Assert.That((bool)Harness.Invoke(asm, "Entry", "Run")!, Is.True);
     }
+
+    [Test]
+    public void ReadmeExample_Compiles()
+    {
+        var r = Harness.Generate(@"
+using Frent.Native;
+public struct Position { public float X, Y, Z; }
+public struct Velocity { public float X, Y, Z; }
+public struct Ship { }
+public struct Frozen { }
+public struct Waypoint : IBufferElementData { public float X, Y; }
+
+[WithAll(typeof(Ship))]
+[WithNone(typeof(Frozen))]
+partial struct MoveJob : IJobEntity
+{
+    public float Dt;
+    public EntityCommandBuffer.ParallelWriter Ecb;
+
+    void Execute(Entity e, ref Position p, in Velocity v, DynamicBuffer<Waypoint> path,
+                 [ChunkIndexInQuery] int sortKey, [EntityIndexInQuery] int index)
+    {
+        p.X += v.X * Dt;
+        if (p.Y < -100) Ecb.DestroyEntity(sortKey, e);
+    }
+}
+
+static class Use
+{
+    static void F(NativeWorld world, EntityCommandBuffer ecb)
+    {
+        var job = new MoveJob { Dt = 1 / 60f, Ecb = ecb.AsParallelWriter() };
+        job.Run(world);
+        job.ScheduleParallel(MoveJob.CreateQuery(world));
+        SystemDesc desc = MoveJob.GetSystemDesc();
+    }
+}");
+        Assert.That(r.GeneratorDiagnostics, Is.Empty);
+        Assert.That(r.CompileErrors.Select(d => d.ToString()), Is.Empty);
+    }
 }

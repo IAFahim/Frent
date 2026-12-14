@@ -221,7 +221,7 @@ systems.Run(world);   // the two run at the same time; then each system's comman
 | `ArchetypeChunk` (16 KiB) | `ChunkView` (16 KiB chunk, SoA columns, no 128-entity cap) |
 | `EntityManager.AddComponent(query, type)` and friends | `world.AddComponent<T>(query)`, `RemoveComponent<T>(query)`, `DestroyEntities(query)` |
 | `EntityQuery`, `EntityQueryBuilder` | `NativeQuery`, `QueryBuilder` / `QueryDesc` (All, None, Any, Disabled, Present) |
-| `IJobEntity` / `SystemAPI.Query` foreach | `IForEach<T1..T4>`, `IForEachWithEntity<T1..T4>` with `query.ForEach` |
+| `IJobEntity` / `SystemAPI.Query` foreach | `IJobEntity` with Frent.Native.Generator (any number of parameters), or `IForEach<T1..T4>`, `IForEachWithEntity<T1..T4>` with `query.ForEach` |
 | `IJobChunk` | `IChunkJob` with `query.RunChunks` / `query.ScheduleParallel` |
 | Change filters (`DidChange`, `SetChangedVersionFilter`) | `ChunkView.DidChange(type, sinceVersion)`, `MarkChanged`, `world.GlobalVersion` |
 | `ComponentLookup<T>` | `ComponentLookup<T>` |
@@ -245,6 +245,101 @@ Some behaviour differs from Unity:
   do not exist here. `ScheduleParallel` blocks until the job is done.
 * Debug builds define `FRENT_NATIVE_CHECKS`, which turns on bounds and liveness checks in `ComponentLookup` and
   `ChunkView`. Release builds compile those checks away. The world's own public methods always check their arguments.
+
+## Generated per-entity jobs (`IJobEntity`)
+
+`Frent.Native.Generator` is a Roslyn source generator (in `../Frent.Native.Generator`, a separate DLL) that turns a
+`partial struct` with one `Execute` method into a chunk job, the way Unity's IJobEntity does. It is not limited to four
+component types like `IForEach`, and it knows from the signature which columns the job reads and which it writes.
+
+```xml
+<!-- in the project that declares the jobs -->
+<PropertyGroup><AllowUnsafeBlocks>true</AllowUnsafeBlocks></PropertyGroup>
+<ItemGroup>
+  <ProjectReference Include="..\Frent.Native.Generator\Frent.Native.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+</ItemGroup>
+```
+
+```csharp
+[WithAll(typeof(Ship))]                // extra query types; also WithNone, WithAny, WithDisabled, WithPresent, WithOptions
+[WithNone(typeof(Frozen))]
+partial struct MoveJob : IJobEntity
+{
+    public float Dt;
+    public EntityCommandBuffer.ParallelWriter Ecb;
+
+    void Execute(Entity e, ref Position p, in Velocity v, DynamicBuffer<Waypoint> path,
+                 [ChunkIndexInQuery] int sortKey, [EntityIndexInQuery] int index)
+    {
+        p.X += v.X * Dt;
+        if (p.Y < -100) Ecb.DestroyEntity(sortKey, e);
+    }
+}
+
+var job = new MoveJob { Dt = 1 / 60f, Ecb = ecb.AsParallelWriter() };
+job.Run(world);                                         // query from the signature, calling thread
+job.ScheduleParallel(MoveJob.CreateQuery(world));       // thread pool, one chunk at a time, blocks until done
+systems.Add(new MoveSystem(), MoveJob.GetSystemDesc()); // reads Velocity (and the query types), writes Position and Waypoint
+```
+
+| Execute parameter | Meaning |
+|---|---|
+| `ref T` | component, read-write; the column's change version is bumped for each chunk the job visits |
+| `in T` | component, read-only; no version bump |
+| `DynamicBuffer<T>` or `ref DynamicBuffer<T>` | the entity's buffer of `T : IBufferElementData`, read-write |
+| `in DynamicBuffer<T>` | the buffer, declared read-only in `GetSystemDesc` |
+| `Entity` (or `in Entity`) | the entity |
+| `[EntityIndexInQuery] int` | 0..n-1 over the entities that pass the query, in chunk order, the same serially and in parallel |
+| `[ChunkIndexInQuery] int` | the chunk's index in the query (the `IChunkJob` index): a command-buffer sort key |
+| `[EntityIndexInChunk] int` | the row in the chunk |
+
+What the generator adds to the struct (static members use `ComponentType<T>.Value` and are main-thread code):
+
+* `GetQueryDesc()` (parameter types in All, unless listed in `[WithDisabled]` or `[WithPresent]`, plus the attributes),
+  `CreateQuery(world)` and `GetSystemDesc()` (every query type read, `ref` components and buffers not passed by `in`
+  written).
+* `Run(query)` / `Run(world)`: runs on the calling thread and copies the job's field changes back, like `ForEach(ref job)`.
+* `ScheduleParallel(query[, options])` / `ScheduleParallel(world[, options])`: `NativeQuery.ScheduleParallel` over chunks;
+  each thread works on its own copy, field changes are not copied back.
+* `Prepare(query)` returns a nested `X.ChunkJob : IChunkJob` that holds a copy of the job plus the captured component
+  types, world version and filter state. Hand it to any scheduler that runs chunk jobs: `query.RunChunks(ref chunkJob)`,
+  `chunkJob.Execute(query.GetChunk(i), i)` from your own parallel-for, or the Unity glue's `ScheduleBurst`. A job with an
+  `[EntityIndexInQuery]` parameter has `Prepare(query, int* entityIndexBases)` instead: pass `query.UpdateChunkCache() + 1`
+  ints that stay alive while the job runs (`Run` and `ScheduleParallel` allocate them from the world's allocator).
+* `ChunkJob.Execute` hoists one pointer per column per chunk and runs a plain indexed loop when every row of the chunk
+  passes; when the query filters on enableable components it builds the chunk's enabled mask (in a separate method, the
+  only `stackalloc`) and walks runs of passing rows. It skips a chunk that lacks a parameter's column (a broader query
+  passed to `Run`). It uses only pointers, `ChunkView`, `ChunkEntityEnumerator` and `BufferAccessor`, and throws only a
+  constant message, so Burst can compile it when the user's struct is unmanaged.
+* The user's struct gets no field (the state lives in `ChunkJob`), so its layout and `sizeof` do not change.
+
+`Frent.Native.Perf/results-jobentity.md` compares generated jobs with the hand-written `ForEach`, `ForEachWithEntity`,
+`ScheduleParallelForEach` and a six-component `IChunkJob` loop: every ratio is within 0.94 to 1.03.
+
+Diagnostics (errors stop generation for that job; FNJE016 is a warning):
+
+| Id | Problem |
+|---|---|
+| FNJE001 | the job struct is not `partial` |
+| FNJE002 | the job is generic, or nested inside a generic type |
+| FNJE003 | a type that contains the job is not `partial` |
+| FNJE004 / FNJE005 | not exactly one instance `Execute`, or it returns a value, is generic or takes no parameter |
+| FNJE006 | a parameter (or buffer element) type is managed: a class, string, array or struct holding one |
+| FNJE007 | unsupported parameter: `out`, `params`, pointer, `ref Entity`, a plain `int` without an index attribute, a buffer element type passed directly, `DynamicBuffer<T>` of a non-element type |
+| FNJE008 | a component passed by value (use `ref` or `in`) |
+| FNJE009 | a tag (empty struct) as a parameter (use `[WithAll(typeof(T))]`) |
+| FNJE010 | the same component type passed twice |
+| FNJE011 | a `[With...]` attribute lists a managed type |
+| FNJE012 | a parameter type is also in `[WithNone]` or `[WithAny]` |
+| FNJE013 | more than 16 types in one query list (the `QueryDesc` limit, so at most 16 component parameters) |
+| FNJE014 | a `readonly struct` or `ref struct` job |
+| FNJE015 | the project does not allow unsafe code |
+| FNJE016 | a job field of a managed type (runs on .NET, but not under Burst or the Unity glue) |
+
+Limits: a job is found only when its base list names `IJobEntity` (not through a `using` alias), and record structs are
+not supported. The generated members are named `Run`, `ScheduleParallel`, `Prepare`, `GetQueryDesc`, `CreateQuery`,
+`GetSystemDesc` and `ChunkJob`, so the job cannot declare members with those names. There are no change filters on jobs
+yet. Generated jobs mark written columns with the world's current `GlobalVersion`, like `ForEach`.
 
 ## Burst rules followed
 
