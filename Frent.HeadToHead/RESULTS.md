@@ -239,8 +239,8 @@ bursts, so single cells carry 5 to 15 % StdDev; read the pairs, not the last dig
 | Scenario | N | before (2 runs) | after (2 runs) | change | master | Arch | Friflo |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Iterate | 10k | 11.6 / 11.9 | 9.9 / 10.7 | -12 % | 12.5 | 10.7 | 11.2 |
-| Iterate | 100k | 155 / 183 | 143 / 159 | -10 % | 141 | 193 | 149 |
-| Iterate | 1M | 1601 / 1758 | 1593 / 1631 | -3 % | 1560 | 1924 | 1543 |
+| Iterate | 100k | 155 / 183 | 143 / 159 | -11 % | 141 | 193 | 149 |
+| Iterate | 1M | 1601 / 1758 | 1593 / 1631 | -4 % | 1560 | 1924 | 1543 |
 | MultithreadIterate | 10k | 12.1 / 13.5 | 9.8 / 9.2 | -26 % | 14.9 | 13.5 | 7.5 |
 | MultithreadIterate | 100k | 81.6 / 79.2 | 44.8 / 42.5 | -46 % | 77.8 | 98.0 | 52.7 |
 | MultithreadIterate | 1M | 805 / 859 | 460 / 439 | -46 % | 741 | 758 | 530 |
