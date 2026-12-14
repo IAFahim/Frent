@@ -125,3 +125,13 @@ namespace Frent.Native
         }
     }
 }
+
+#if !NET5_0_OR_GREATER
+namespace System.Runtime.CompilerServices
+{
+    /// <summary>Polyfill so <c>[SkipLocalsInit]</c> compiles on netstandard2.1 (the compiler recognizes it by name).</summary>
+    [AttributeUsage(AttributeTargets.Module | AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Interface
+        | AttributeTargets.Constructor | AttributeTargets.Method | AttributeTargets.Property | AttributeTargets.Event, Inherited = false)]
+    internal sealed class SkipLocalsInitAttribute : Attribute { }
+}
+#endif

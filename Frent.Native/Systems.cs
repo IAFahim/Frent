@@ -72,11 +72,19 @@ namespace Frent.Native
             return d;
         }
 
-        /// <summary>Adds the query's All and Any types as reads (types already written stay written).</summary>
+        /// <summary>
+        /// Adds the query's All, Any, WithDisabled and WithPresent types as reads, plus its None types that are
+        /// enableable (the query reads their enable bits). Types already written stay written. Main thread.
+        /// </summary>
         public SystemDesc ReadQuery(in QueryDesc query)
         {
             for (int i = 0; i < query.AllCount; i++) AddRead(query.GetAll(i));
             for (int i = 0; i < query.AnyCount; i++) AddRead(query.GetAny(i));
+            for (int i = 0; i < query.DisabledCount; i++) AddRead(query.GetDisabled(i));
+            for (int i = 0; i < query.PresentCount; i++) AddRead(query.GetPresent(i));
+            if ((query.Options & QueryOptions.IgnoreEnabledState) == 0)
+                for (int i = 0; i < query.NoneCount; i++)
+                    if ((TypeRegistry.GetInfo(query.GetNone(i)) & ComponentType.FlagEnableable) != 0) AddRead(query.GetNone(i));
             return this;
         }
 

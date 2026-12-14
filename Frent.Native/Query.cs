@@ -3,21 +3,64 @@ using System.Runtime.CompilerServices;
 
 namespace Frent.Native
 {
+    /// <summary>Options of a <see cref="QueryDesc"/>.</summary>
+    [Flags]
+    public enum QueryOptions
+    {
+        /// <summary>Default: enableable components count only while enabled.</summary>
+        Default = 0,
+        /// <summary>
+        /// Ignore the enabled state of enableable components: With and WithAny types match when present, Without types
+        /// exclude when present (enabled or not), WithDisabled behaves like WithPresent.
+        /// </summary>
+        IgnoreEnabledState = 1,
+    }
+
     /// <summary>
-    /// Blittable description of a query: up to <see cref="MaxTypes"/> component types in each of the All, None and Any lists.
-    /// An archetype matches when it has every All type, no None type, and (if Any is non-empty) at least one Any type.
+    /// Blittable description of a query: up to <see cref="MaxTypes"/> component types in each of the All, None, Any,
+    /// Disabled and Present lists. An entity matches when it has every All type, no None type, and (if Any is non-empty)
+    /// at least one Any type; every Disabled and Present type must be present too. For an enableable type
+    /// (<see cref="IEnableableComponent"/>) "has" means "has it enabled": All and Any types must be enabled, a None type
+    /// matches when absent or disabled, a Disabled type must be present and disabled, a Present type may be either.
+    /// <see cref="QueryOptions.IgnoreEnabledState"/> turns the enabled state off for the whole query.
     /// </summary>
     public unsafe struct QueryDesc
     {
-        /// <summary>Capacity of each of the All, None and Any lists.</summary>
+        /// <summary>Capacity of each type list.</summary>
         public const int MaxTypes = 16;
 
         private fixed int _all[MaxTypes];
         private fixed int _none[MaxTypes];
         private fixed int _any[MaxTypes];
+        private fixed int _disabled[MaxTypes];
+        private fixed int _present[MaxTypes];
         private int _allCount;
         private int _noneCount;
         private int _anyCount;
+        private int _disabledCount;
+        private int _presentCount;
+        private QueryOptions _options;
+
+        /// <summary>Query options (enabled-state handling).</summary>
+        public QueryOptions Options { readonly get => _options; set => _options = value; }
+        /// <summary>Number of types that must be present and disabled.</summary>
+        public readonly int DisabledCount => _disabledCount;
+        /// <summary>Number of types that must be present, enabled or not.</summary>
+        public readonly int PresentCount => _presentCount;
+        /// <summary>Type index of the i-th "present and disabled" type.</summary>
+        public readonly int GetDisabled(int i) => _disabled[i];
+        /// <summary>Type index of the i-th "present, any state" type.</summary>
+        public readonly int GetPresent(int i) => _present[i];
+        /// <summary>Adds a type that must be present and disabled (an enableable type).</summary>
+        public void AddDisabled(ComponentType type) { Check(type, _disabledCount); _disabled[_disabledCount++] = type.TypeIndex; }
+        /// <summary>Adds a type that must be present, whether enabled or not.</summary>
+        public void AddPresent(ComponentType type) { Check(type, _presentCount); _present[_presentCount++] = type.TypeIndex; }
+        /// <summary>Returns a copy with a "present and disabled" type added.</summary>
+        public readonly QueryDesc WithDisabled(ComponentType type) { var c = this; c.AddDisabled(type); return c; }
+        /// <summary>Returns a copy with a "present, any state" type added.</summary>
+        public readonly QueryDesc WithPresent(ComponentType type) { var c = this; c.AddPresent(type); return c; }
+        /// <summary>Returns a copy with options set.</summary>
+        public readonly QueryDesc WithOptions(QueryOptions options) { var c = this; c._options = options; return c; }
 
         /// <summary>Number of required types.</summary>
         public readonly int AllCount => _allCount;
@@ -58,10 +101,14 @@ namespace Frent.Native
             fixed (int* a = _all) _allCount = SortUnique(a, _allCount);
             fixed (int* a = _none) _noneCount = SortUnique(a, _noneCount);
             fixed (int* a = _any) _anyCount = SortUnique(a, _anyCount);
+            fixed (int* a = _disabled) _disabledCount = SortUnique(a, _disabledCount);
+            fixed (int* a = _present) _presentCount = SortUnique(a, _presentCount);
             // zero the unused tail so equality can compare whole lists
             for (int i = _allCount; i < MaxTypes; i++) _all[i] = 0;
             for (int i = _noneCount; i < MaxTypes; i++) _none[i] = 0;
             for (int i = _anyCount; i < MaxTypes; i++) _any[i] = 0;
+            for (int i = _disabledCount; i < MaxTypes; i++) _disabled[i] = 0;
+            for (int i = _presentCount; i < MaxTypes; i++) _present[i] = 0;
         }
 
         private static int SortUnique(int* p, int n)
@@ -81,6 +128,9 @@ namespace Frent.Native
         internal readonly bool EqualsNormalized(in QueryDesc other)
         {
             if (_allCount != other._allCount || _noneCount != other._noneCount || _anyCount != other._anyCount) return false;
+            if (_disabledCount != other._disabledCount || _presentCount != other._presentCount || _options != other._options) return false;
+            for (int i = 0; i < _disabledCount; i++) if (_disabled[i] != other._disabled[i]) return false;
+            for (int i = 0; i < _presentCount; i++) if (_present[i] != other._present[i]) return false;
             for (int i = 0; i < _allCount; i++) if (_all[i] != other._all[i]) return false;
             for (int i = 0; i < _noneCount; i++) if (_none[i] != other._none[i]) return false;
             for (int i = 0; i < _anyCount; i++) if (_any[i] != other._any[i]) return false;
@@ -93,6 +143,8 @@ namespace Frent.Native
             for (int i = 0; i < _allCount; i++) m = Math.Max(m, _all[i]);
             for (int i = 0; i < _noneCount; i++) m = Math.Max(m, _none[i]);
             for (int i = 0; i < _anyCount; i++) m = Math.Max(m, _any[i]);
+            for (int i = 0; i < _disabledCount; i++) m = Math.Max(m, _disabled[i]);
+            for (int i = 0; i < _presentCount; i++) m = Math.Max(m, _present[i]);
             return m;
         }
     }
@@ -121,6 +173,16 @@ namespace Frent.Native
         public QueryBuilder Without(ComponentType type) { _desc.AddNone(type); return this; }
         /// <summary>Requires at least one of the WithAny types.</summary>
         public QueryBuilder WithAny(ComponentType type) { _desc.AddAny(type); return this; }
+        /// <summary>Requires <typeparamref name="T"/> (enableable) to be present and disabled.</summary>
+        public QueryBuilder WithDisabled<T>() where T : unmanaged { _desc.AddDisabled(ComponentType<T>.Value); return this; }
+        /// <summary>Requires <typeparamref name="T"/> to be present, enabled or not.</summary>
+        public QueryBuilder WithPresent<T>() where T : unmanaged { _desc.AddPresent(ComponentType<T>.Value); return this; }
+        /// <summary>Requires <paramref name="type"/> (enableable) to be present and disabled.</summary>
+        public QueryBuilder WithDisabled(ComponentType type) { _desc.AddDisabled(type); return this; }
+        /// <summary>Requires <paramref name="type"/> to be present, enabled or not.</summary>
+        public QueryBuilder WithPresent(ComponentType type) { _desc.AddPresent(type); return this; }
+        /// <summary>Sets query options, for example <see cref="QueryOptions.IgnoreEnabledState"/>.</summary>
+        public QueryBuilder WithOptions(QueryOptions options) { _desc.Options = options; return this; }
         /// <summary>The description built so far.</summary>
         public readonly QueryDesc Desc => _desc;
         /// <summary>Creates (or returns the cached) query in the world.</summary>
@@ -149,8 +211,11 @@ namespace Frent.Native
         /// <summary>The normalized description of this query.</summary>
         public readonly QueryDesc Desc => _query->Desc;
 
-        /// <summary>Number of entities matching the query (main thread).</summary>
-        public readonly int CalculateEntityCount()
+        /// <summary>Number of entities matching the query, enabled-state filters included (main thread).</summary>
+        public readonly int CalculateEntityCount() => Count(chunks: false);
+
+        /// <summary>Number of entities in the matching archetypes, ignoring enabled-state filters (main thread).</summary>
+        public readonly int CalculateEntityCountWithoutFiltering()
         {
             WorldOps.UpdateMatches(_world, _query);
             int n = 0;
@@ -158,12 +223,46 @@ namespace Frent.Native
             return n;
         }
 
-        /// <summary>Number of non-empty chunks matching the query (main thread).</summary>
-        public readonly int CalculateChunkCount()
+        /// <summary>Number of chunks holding at least one matching entity, enabled-state filters included (main thread).</summary>
+        public readonly int CalculateChunkCount() => Count(chunks: true);
+
+        /// <summary>Number of non-empty chunks of the matching archetypes, ignoring enabled-state filters (main thread).</summary>
+        public readonly int CalculateChunkCountWithoutFiltering()
         {
             WorldOps.UpdateMatches(_world, _query);
             int n = 0;
             for (int i = 0; i < _query->MatchCount; i++) n += _query->Matches[i]->ChunkCount;
+            return n;
+        }
+
+        /// <summary>True when no entity matches (main thread).</summary>
+        public readonly bool IsEmpty => CalculateEntityCount() == 0;
+
+        private readonly int Count(bool chunks)
+        {
+            WorldOps.UpdateMatches(_world, _query);
+            QueryData* q = _query;
+            byte* scratch = stackalloc byte[EnableOps.ScratchBytes];
+            var f = (ArchFilter*)scratch;
+            var mask = (ulong*)Mem.AlignUp8(scratch + sizeof(ArchFilter));
+            int n = 0;
+            for (int i = 0; i < q->MatchCount; i++)
+            {
+                ArchetypeData* a = q->Matches[i];
+                if (!WorldOps.HasFilter(q, a))
+                {
+                    n += chunks ? a->ChunkCount : a->EntityCount;
+                    continue;
+                }
+                EnableOps.Resolve(q, a, f);
+                for (int ci = 0; ci < a->ChunkCount; ci++)
+                {
+                    ChunkHeader* c = a->Chunks[ci];
+                    int r = EnableOps.Evaluate(f, a, c, mask);
+                    int k = r < 0 ? c->Count : r == 0 ? 0 : EnableOps.CountMask(mask, c->Count);
+                    n += chunks ? (k > 0 ? 1 : 0) : k;
+                }
+            }
             return n;
         }
 
@@ -194,7 +293,7 @@ namespace Frent.Native
         public readonly ChunkView GetChunk(int chunkIndexInQuery)
         {
             Checks.Assert((uint)chunkIndexInQuery < (uint)_query->FlatCount, "Chunk index out of range of the query's chunk cache.");
-            return new ChunkView(_query->FlatChunks[chunkIndexInQuery]);
+            return new ChunkView(_query->FlatChunks[chunkIndexInQuery], _query);
         }
 
         /// <summary>Enumerates matching non-empty chunks (main thread). Supports <c>foreach</c>.</summary>
@@ -205,12 +304,7 @@ namespace Frent.Native
         }
 
         /// <summary>Destroys every entity matching this query (main thread).</summary>
-        public readonly void DestroyAll()
-        {
-            WorldOps.UpdateMatches(_world, _query);
-            for (int i = 0; i < _query->MatchCount; i++)
-                WorldOps.DestroyAllInArchetype(_world, _query->Matches[i]);
-        }
+        public readonly void DestroyAll() => WorldOps.DestroyForQuery(_world, _query);
 
         /// <summary>Runs <paramref name="job"/> once per matching chunk on the calling thread.</summary>
         public readonly void RunChunks<TJob>(ref TJob job) where TJob : struct, IChunkJob
@@ -224,7 +318,7 @@ namespace Frent.Native
                 ArchetypeData* a = q->Matches[ai];
                 for (int ci = 0; ci < a->ChunkCount; ci++)
                 {
-                    var view = new ChunkView(a->Chunks[ci]);
+                    var view = new ChunkView(a->Chunks[ci], q);
                     view.ThreadIndex = thread;
                     job.Execute(in view, index++);
                 }
@@ -270,7 +364,7 @@ namespace Frent.Native
                 ArchetypeData* a = _query->Matches[_archetype];
                 if (++_chunk < a->ChunkCount)
                 {
-                    _current = new ChunkView(a->Chunks[_chunk]);
+                    _current = new ChunkView(a->Chunks[_chunk], _query);
                     _index++;
                     return true;
                 }

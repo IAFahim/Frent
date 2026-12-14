@@ -55,6 +55,7 @@ namespace Frent.Native
 
         internal ChunkHeader* _chunk;
         internal ArchetypeData* _archetype;
+        internal QueryData* _query; // the query the chunk came from (enabled-state filter), or null
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal ChunkView(ChunkHeader* chunk)
@@ -62,10 +63,106 @@ namespace Frent.Native
             ArchetypeData* a = chunk->Archetype;
             _chunk = chunk;
             _archetype = a;
+            _query = null;
             Count = chunk->Count;
             Entities = new ChunkEntities((int*)((byte*)chunk + a->EntityOffset), a->World->Entities);
             ThreadIndex = -1;
         }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal ChunkView(ChunkHeader* chunk, QueryData* query) : this(chunk) => _query = query;
+
+        /// <summary>Words a buffer passed to <see cref="GetEnabledMask"/> must hold (a chunk has at most 4,096 rows).</summary>
+        public const int EnabledMaskWords = EnableOps.MaxMaskWords;
+
+        /// <summary>
+        /// Applies the enabled-state filter of the query this chunk came from (enableable components in With, Without,
+        /// WithAny and WithDisabled). Returns false when every row passes: then <paramref name="mask"/> is not written and
+        /// the job processes rows 0..Count-1 as usual. Returns true when <paramref name="mask"/> (at least
+        /// <see cref="EnabledMaskWords"/> ulongs, bit <c>row</c> of word <c>row / 64</c>) holds the rows that pass; iterate
+        /// it with <see cref="ChunkEntityEnumerator"/>. A chunk not obtained from a query (or from a query without
+        /// enableable types) always returns false. Job-callable.
+        /// </summary>
+        public readonly bool GetEnabledMask(ulong* mask)
+        {
+            QueryData* q = _query;
+            if (q == null || !WorldOps.HasFilter(q, _archetype)) return false;
+            ArchFilter f;
+            EnableOps.Resolve(q, _archetype, &f);
+            int r = EnableOps.Evaluate(&f, _archetype, _chunk, mask);
+            if (r < 0) return false;
+            if (r == 0)
+                for (int w = 0, n = (Count + 63) >> 6; w < n; w++) mask[w] = 0;
+            return true;
+        }
+
+        /// <summary>
+        /// True when row <paramref name="row"/> has <paramref name="type"/> enabled. True for a present type that is not
+        /// enableable; false when the chunk lacks the type. Job-callable.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public readonly bool IsComponentEnabled(ComponentType type, int row)
+        {
+            ArchetypeData* a = _archetype;
+            int col = WorldOps.ColumnOf(a, type.TypeIndex);
+            if (col < 0) return false;
+            int s = a->EnableSlot[col];
+            return s < 0 || EnableOps.Get(EnableOps.BitsOf(a, _chunk, s), row);
+        }
+
+        /// <summary>
+        /// Enables or disables an enableable component of row <paramref name="row"/>; bumps the column's change version to
+        /// <paramref name="version"/> when the state changes. Atomic per bit, so rows of one chunk may be toggled from
+        /// several threads. Throws (constant message) when the type is absent or not enableable. Job-callable.
+        /// </summary>
+        public readonly void SetComponentEnabled(ComponentType type, int row, bool enabled, uint version)
+        {
+            ArchetypeData* a = _archetype;
+            int col = WorldOps.ColumnOf(a, type.TypeIndex);
+            if (col < 0) ThrowAbsent();
+            int s = a->EnableSlot[col];
+            if (s < 0) ThrowNotEnableable();
+            Checks.Assert((uint)row < (uint)Count, "Row out of range.");
+            if (EnableOps.SetAtomic(a, _chunk, s, row, enabled))
+                ((uint*)((byte*)_chunk + ChunkHeader.VersionsOffset))[col] = version;
+        }
+
+        /// <summary>Number of rows whose <paramref name="type"/> is disabled (0 when absent or not enableable). Job-callable.</summary>
+        public readonly int CountDisabled(ComponentType type)
+        {
+            ArchetypeData* a = _archetype;
+            int col = WorldOps.ColumnOf(a, type.TypeIndex);
+            if (col < 0 || a->EnableSlot[col] < 0) return 0;
+            return EnableOps.Counts(a, _chunk)[a->EnableSlot[col]];
+        }
+
+        /// <summary>
+        /// The raw enable bitset of <paramref name="type"/> (bit set = enabled; bits past <see cref="Count"/> are undefined),
+        /// or null when absent or not enableable. Read-only use: writing it directly breaks the chunk's disabled count.
+        /// </summary>
+        public readonly ulong* GetEnableBits(ComponentType type)
+        {
+            ArchetypeData* a = _archetype;
+            int col = WorldOps.ColumnOf(a, type.TypeIndex);
+            if (col < 0 || a->EnableSlot[col] < 0) return null;
+            return EnableOps.BitsOf(a, _chunk, a->EnableSlot[col]);
+        }
+
+        /// <summary>The dynamic buffers of <paramref name="type"/> in this chunk (not created when absent). Job-callable.</summary>
+        public readonly BufferAccessor<T> GetBufferAccessor<T>(ComponentType type) where T : unmanaged
+        {
+            Checks.Assert(type.IsBuffer && type.BufferElementSize == sizeof(T), "ComponentType is not a buffer of T.");
+            ArchetypeData* a = _archetype;
+            int col = WorldOps.ColumnOf(a, type.TypeIndex);
+            if (col < 0) return default;
+            return new BufferAccessor<T>((byte*)_chunk + a->Offsets[col], a->World, a->Sizes[col], Count);
+        }
+
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        private static void ThrowAbsent() => throw new System.InvalidOperationException("The chunk lacks the component type.");
+
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        private static void ThrowNotEnableable() => throw new System.InvalidOperationException("The component type is not enableable (IEnableableComponent).");
 
         /// <summary>Capacity of the chunk (entities).</summary>
         public readonly int Capacity => _chunk->Capacity;
@@ -141,6 +238,78 @@ namespace Frent.Native
             if ((uint)ti >= (uint)a->TypeLookupLength) return;
             int col = a->ColumnByType[ti];
             if (col >= 0) ((uint*)((byte*)_chunk + ChunkHeader.VersionsOffset))[col] = version;
+        }
+    }
+
+    /// <summary>
+    /// Walks the rows of a chunk that pass the query's enabled-state filter (see <see cref="ChunkView.GetEnabledMask"/>).
+    /// Job-callable.
+    /// <code>
+    /// ulong* mask = stackalloc ulong[ChunkView.EnabledMaskWords];
+    /// var rows = new ChunkEntityEnumerator(chunk.GetEnabledMask(mask), mask, chunk.Count);
+    /// while (rows.NextEntityIndex(out int i)) { ... }
+    /// </code>
+    /// </summary>
+    public unsafe struct ChunkEntityEnumerator
+    {
+        private readonly ulong* _mask;
+        private readonly int _count;
+        private readonly bool _useMask;
+        private int _pos;
+        private int _runEnd;
+
+        /// <summary>Starts before the first row. When <paramref name="useEnabledMask"/> is false every row is visited.</summary>
+        public ChunkEntityEnumerator(bool useEnabledMask, ulong* enabledMask, int chunkEntityCount)
+        {
+            _mask = enabledMask;
+            _count = chunkEntityCount;
+            _useMask = useEnabledMask;
+            _pos = 0;
+            _runEnd = 0;
+        }
+
+        /// <summary>The next row that passes; false when done.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool NextEntityIndex(out int index)
+        {
+            if (_pos < _runEnd)
+            {
+                index = _pos++;
+                return true;
+            }
+            if (!NextRun(out int start, out int end))
+            {
+                index = -1;
+                return false;
+            }
+            index = start;
+            _pos = start + 1;
+            _runEnd = end;
+            return true;
+        }
+
+        /// <summary>The next run of consecutive rows that pass, [<paramref name="start"/>, <paramref name="end"/>); false when done.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool NextRun(out int start, out int end)
+        {
+            if (_pos < _runEnd)
+            {
+                start = _pos;
+                end = _runEnd;
+                _pos = _runEnd;
+                return true;
+            }
+            if (!_useMask)
+            {
+                start = _pos;
+                end = _count;
+                _pos = _runEnd = _count;
+                return start < end;
+            }
+            int p = _pos;
+            bool ok = EnableOps.NextRun(_mask, ref p, _count, out start, out end);
+            _pos = _runEnd = p;
+            return ok;
         }
     }
 

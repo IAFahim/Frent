@@ -51,6 +51,8 @@ namespace Frent.Native
         {
             NativeAllocator a = w->Allocator;
 
+            for (int i = 0; i < w->ArchetypeCount; i++)
+                BufferOps.FreeArchetype(w, w->Archetypes[i]);
             for (int i = 0; i < w->QueryCount; i++)
                 FreeQuery(w, w->Queries[i]);
             Mem.Free(a, w->Queries, (long)w->QueryCapacity * sizeof(void*));
@@ -257,13 +259,22 @@ namespace Frent.Native
             int lookupLen = Math.Max(TypeRegistry.Count, maxType) + 1;
             int denseLen = Math.Min(lookupLen, MaxDenseEdges);
             int maskWords = (maxType >> 6) + 1;
-            int dataCols = 0;
-            for (int i = 0; i < count; i++) if (sorted[i].Size > 0) dataCols++;
+            int dataCols = 0, enableCols = 0, bufferCols = 0;
+            int* infos = stackalloc int[count == 0 ? 1 : count];
+            for (int i = 0; i < count; i++)
+            {
+                if (sorted[i].Size > 0) dataCols++;
+                // the registry is authoritative (command buffers rebuild ComponentType values without the kind flags)
+                infos[i] = TypeRegistry.GetInfo(sorted[i].TypeIndex);
+                if ((infos[i] & ComponentType.FlagEnableable) != 0) enableCols++;
+                if ((infos[i] & ComponentType.FlagBuffer) != 0) bufferCols++;
+            }
 
-            // one block: header + 2 dense edge arrays + 5 int arrays [count] + DataColumns + 2 int arrays [lookupLen] + mask
+            // one block: header + 2 dense edge arrays + 6 int arrays [count] + DataColumns + EnableColumns + BufferColumns
+            // + 2 int arrays [lookupLen] + mask
             long bytes = Mem.AlignUp(sizeof(ArchetypeData), 16)
                 + 2L * denseLen * sizeof(void*)
-                + 5L * count * sizeof(int) + (long)dataCols * sizeof(int)
+                + 6L * count * sizeof(int) + (long)(dataCols + enableCols + bufferCols) * sizeof(int)
                 + 2L * lookupLen * sizeof(int)
                 + 8 + (long)maskWords * sizeof(ulong);
             var a = (ArchetypeData*)Mem.AllocZeroed(w->Allocator, bytes, 64);
@@ -277,8 +288,11 @@ namespace Frent.Native
             a->Sizes = (int*)p; p += count * sizeof(int);
             a->Aligns = (int*)p; p += count * sizeof(int);
             a->Offsets = (int*)p; p += count * sizeof(int);
-            p += count * sizeof(int); // spare
+            a->Infos = (int*)p; p += count * sizeof(int);
+            a->EnableSlot = (int*)p; p += count * sizeof(int);
             a->DataColumns = (int*)p; p += dataCols * sizeof(int);
+            a->EnableColumns = (int*)p; p += enableCols * sizeof(int);
+            a->BufferColumns = (int*)p; p += bufferCols * sizeof(int);
             a->OffsetByType = (int*)p; p += lookupLen * sizeof(int);
             a->ColumnByType = (int*)p; p += lookupLen * sizeof(int);
             p = (byte*)(((nuint)p + 7) & ~(nuint)7);
@@ -286,18 +300,24 @@ namespace Frent.Native
 
             a->TypeCount = count;
             a->DataColumnCount = dataCols;
+            a->EnableableCount = enableCols;
+            a->BufferCount = bufferCols;
             a->TypeLookupLength = lookupLen;
             a->MaskWords = maskWords;
             a->Hash = hash;
             a->NextSameHash = -1;
 
             int rowSize = sizeof(int); // entity index
-            int d = 0;
+            int d = 0, en = 0, bu = 0;
             for (int i = 0; i < count; i++)
             {
                 a->Types[i] = sorted[i].TypeIndex;
                 a->Sizes[i] = sorted[i].Size;
                 a->Aligns[i] = sorted[i].Alignment;
+                a->Infos[i] = infos[i];
+                a->EnableSlot[i] = -1;
+                if ((infos[i] & ComponentType.FlagEnableable) != 0) { a->EnableSlot[i] = en; a->EnableColumns[en++] = i; }
+                if ((infos[i] & ComponentType.FlagBuffer) != 0) a->BufferColumns[bu++] = i;
                 rowSize += sorted[i].Size;
                 if (sorted[i].Size > 0) a->DataColumns[d++] = i;
                 a->Mask[sorted[i].TypeIndex >> 6] |= 1UL << (sorted[i].TypeIndex & 63);
@@ -363,6 +383,19 @@ namespace Frent.Native
                 if (apply) a->Offsets[i] = cur;
                 cur += colBytes;
             }
+            if (a->EnableableCount > 0)
+            {
+                // disabled counts (one int per enableable column, padded to 8 bytes), then one bitset per column
+                cur = Mem.AlignUp(cur, 8);
+                int words = (cap + 63) >> 6;
+                if (apply)
+                {
+                    a->EnableOffset = cur;
+                    a->EnableBitsOffset = cur + Mem.AlignUp(a->EnableableCount * sizeof(int), 8);
+                    a->EnableWords = words;
+                }
+                cur += Mem.AlignUp(a->EnableableCount * sizeof(int), 8) + a->EnableableCount * words * sizeof(ulong);
+            }
             return cur <= ChunkSize;
         }
 
@@ -375,7 +408,7 @@ namespace Frent.Native
             => (uint)typeIndex < (uint)a->TypeLookupLength ? a->ColumnByType[typeIndex] : -1;
 
         public static ComponentType GetComponentType(ArchetypeData* a, int column)
-            => new ComponentType(a->Types[column], a->Sizes[column], a->Aligns[column]);
+            => new ComponentType(a->Types[column], a->Sizes[column], a->Aligns[column], a->Infos[column]);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static ArchetypeEdge* GetAddEdge(WorldData* w, ArchetypeData* src, ComponentType type)
@@ -506,6 +539,11 @@ namespace Frent.Native
                 && src->DataColumnCount == dst->DataColumnCount && count == dst->DataColumnCount;
             for (int i = 0; same && i < count; i++)
                 same = e->Copies[i].DstOffset == e->Copies[i].SrcOffset;
+            // enable bitsets must line up too (an enableable tag adds one)
+            same = same && src->EnableableCount == dst->EnableableCount
+                && (src->EnableableCount == 0 || src->EnableOffset == dst->EnableOffset && src->EnableBitsOffset == dst->EnableBitsOffset);
+            for (int i = 0; same && i < dst->EnableableCount; i++)
+                same = src->Types[src->EnableColumns[i]] == dst->Types[dst->EnableColumns[i]];
             e->SameLayout = same ? 1 : 0;
             return e;
         }
@@ -583,6 +621,7 @@ namespace Frent.Native
             c->Capacity = a->ChunkCapacity;
             c->IndexInArchetype = a->ChunkCount;
             MarkAllChanged(c, a->TypeCount, w->GlobalVersion);
+            if (a->EnableableCount != 0) EnableOps.InitChunk(a, c);
             w->ChunkTable[c->ChunkId].Chunk = c;
             w->ChunkTable[c->ChunkId].Archetype = a;
 
@@ -641,6 +680,7 @@ namespace Frent.Native
         {
             ChunkHeader* last = a->Chunks[a->ChunkCount - 1];
             int lastRow = last->Count - 1;
+            if (a->EnableableCount != 0) EnableOps.RemoveRow(a, c, row, last, lastRow);
             if (last != c || lastRow != row)
             {
                 byte* dst = (byte*)c;
@@ -690,6 +730,13 @@ namespace Frent.Native
 
         [System.Diagnostics.CodeAnalysis.DoesNotReturn]
         public static void ThrowMissing(Entity e, int typeIndex) => throw MissingException(e, typeIndex);
+
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        public static void ThrowNotEnableable(int typeIndex) => throw NotEnableableException(typeIndex);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static Exception NotEnableableException(int typeIndex)
+            => new InvalidOperationException($"{ComponentType.GetManagedType(typeIndex)?.Name ?? typeIndex.ToString()} is not enableable (IEnableableComponent).");
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static Exception DeadException(Entity e) => new InvalidOperationException($"Entity {e} does not exist.");
@@ -784,6 +831,7 @@ namespace Frent.Native
                 }
             }
             MarkAllChanged(c, a->TypeCount, w->GlobalVersion);
+            if (a->EnableableCount != 0) EnableOps.InitRow(a, c, row);
             EntityRecord* r = w->Entities + idx;
             r->Location = Pack(c->ChunkId, row);
             r->Version = version;
@@ -860,6 +908,7 @@ namespace Frent.Native
                 a->EntityCount += take;
                 w->EntityCount += take;
                 MarkAllChanged(c, a->TypeCount, gv);
+                if (a->EnableableCount != 0) EnableOps.InitRange(a, c, start, take);
                 done += take;
             }
         }
@@ -869,6 +918,7 @@ namespace Frent.Native
             EntityRecord* r = GetRecordChecked(w, e);
             uint loc = r->Location;
             ChunkSlot slot = w->ChunkTable[loc >> RowBits];
+            if (slot.Archetype->BufferCount != 0) BufferOps.FreeRow(w, slot.Archetype, slot.Chunk, (int)(loc & RowMask));
             RemoveRow(w, slot.Archetype, slot.Chunk, (int)(loc & RowMask));
             FreeEntityIndex(w, r, e.Index);
         }
@@ -877,6 +927,7 @@ namespace Frent.Native
         public static void DestroyAllInArchetype(WorldData* w, ArchetypeData* a)
         {
             int total = a->EntityCount;
+            BufferOps.FreeArchetype(w, a);
             if (w->FreeCount + total > w->FreeStackCapacity) GrowFreeStack(w, w->FreeCount + total);
             EntityRecord* table = w->Entities;
             int* stack = w->FreeStack + w->FreeCount;
@@ -917,6 +968,8 @@ namespace Frent.Native
             }
             ((int*)(d + dst->EntityOffset))[dstRow] = e.Index;
             MarkAllChanged(dstChunk, dst->TypeCount, w->GlobalVersion);
+            if (dst->EnableableCount != 0) EnableOps.CopyRow(src, srcChunk, srcRow, dst, dstChunk, dstRow);
+            if (src->BufferCount != 0) BufferOps.FreeDropped(w, src, dst, srcChunk, srcRow);
             RemoveRow(w, src, srcChunk, srcRow);
             r->Location = Pack(dstChunk->ChunkId, dstRow);
             return dstChunk;
@@ -927,6 +980,7 @@ namespace Frent.Native
             EntityRecord* r = GetRecordChecked(w, e);
             ChunkSlot slot = w->ChunkTable[r->ChunkId];
             ArchetypeData* src = slot.Archetype;
+            if (type.IsBuffer && value != null) ThrowBufferValue();
             int off = OffsetOf(src, type.TypeIndex);
             if (off >= 0)
             {
@@ -948,6 +1002,10 @@ namespace Frent.Native
                 else Mem.Clear(p, type.Size);
             }
         }
+
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        public static void ThrowBufferValue()
+            => throw new InvalidOperationException("A dynamic buffer component cannot be added or set from a value; add it empty (AddBuffer / AddComponent without a value) and fill it through DynamicBuffer<T>.");
 
         public static void RemoveComponent(WorldData* w, Entity e, ComponentType type)
         {
@@ -1006,6 +1064,7 @@ namespace Frent.Native
             int idx = ((int*)(s + a->EntityOffset))[fromRow];
             ((int*)(d + a->EntityOffset))[toRow] = idx;
             w->Entities[idx].Location = Pack(to->ChunkId, toRow);
+            if (a->EnableableCount != 0) EnableOps.MoveRowWithin(a, from, fromRow, to, toRow);
         }
 
         /// <summary>Same-layout move: hands every chunk of src to dst, then merges the two partial chunks if both exist.</summary>
@@ -1100,6 +1159,9 @@ namespace Frent.Native
                         if (value == null) Mem.Clear(p, (long)k * newSize);
                         else for (int r = 0; r < k; r++) Mem.CopySmall(p + r * newSize, value, newSize);
                     }
+                    if (dst->EnableableCount != 0) EnableOps.CopyRange(src, sc, done, dst, dc, start, k);
+                    if (src->BufferCount != 0)
+                        for (int r = 0; r < k; r++) BufferOps.FreeDropped(w, src, dst, sc, done + r);
                     int* se = (int*)(s + src->EntityOffset) + done;
                     int* de = (int*)(d + dst->EntityOffset) + start;
                     Mem.Copy(de, se, (long)k * sizeof(int));
@@ -1143,6 +1205,7 @@ namespace Frent.Native
         public static void ChangeComponentForQuery(WorldData* w, QueryData* q, ComponentType type, void* value, bool add)
         {
             if (type.TypeIndex <= 0) throw new ArgumentException("Invalid component type (TypeIndex 0).");
+            if (type.IsBuffer && value != null) ThrowBufferValue();
             UpdateMatches(w, q);
             int n = q->MatchCount;
             if (n == 0) return;
@@ -1150,12 +1213,25 @@ namespace Frent.Native
             long bytes = (long)n * sizeof(void*);
             var snapshot = (ArchetypeData**)Mem.Alloc(w->Allocator, bytes);
             Mem.Copy(snapshot, q->Matches, bytes);
+            byte* scratch = stackalloc byte[EnableOps.ScratchBytes];
+            var filter = (ArchFilter*)scratch;
+            var mask = (ulong*)Mem.AlignUp8(scratch + sizeof(ArchFilter));
             try
             {
                 for (int i = 0; i < n; i++)
                 {
                     ArchetypeData* a = snapshot[i];
                     if (a->EntityCount == 0) continue;
+                    if (HasFilter(q, a))
+                    {
+                        EnableOps.Resolve(q, a, filter);
+                        if (!AllRowsPass(a, filter, mask))
+                        {
+                            // some rows are filtered out by their enabled state: change the passing entities one by one
+                            ForEachPassing(w, a, filter, mask, type, value, add ? 1 : 2);
+                            continue;
+                        }
+                    }
                     bool has = OffsetOf(a, type.TypeIndex) >= 0;
                     if (add)
                     {
@@ -1171,6 +1247,77 @@ namespace Frent.Native
             finally
             {
                 Mem.Free(w->Allocator, snapshot, bytes);
+            }
+        }
+
+        /// <summary>True when the filter lets every row of every chunk of <paramref name="a"/> through.</summary>
+        public static bool AllRowsPass(ArchetypeData* a, ArchFilter* f, ulong* mask)
+        {
+            if (f->Active == 0) return true;
+            for (int ci = 0; ci < a->ChunkCount; ci++)
+                if (EnableOps.Evaluate(f, a, a->Chunks[ci], mask) != -1) return false;
+            return true;
+        }
+
+        /// <summary>
+        /// Applies a per-entity operation to the rows of <paramref name="a"/> that pass the filter: 1 = add
+        /// <paramref name="type"/>, 2 = remove it, 3 = destroy. The entities are collected first, since every change moves rows.
+        /// </summary>
+        public static void ForEachPassing(WorldData* w, ArchetypeData* a, ArchFilter* f, ulong* mask, ComponentType type, void* value, int op)
+        {
+            int total = a->EntityCount;
+            long bytes = (long)total * sizeof(Entity);
+            var list = (Entity*)Mem.Alloc(w->Allocator, bytes);
+            try
+            {
+                int n = 0;
+                for (int ci = 0; ci < a->ChunkCount; ci++)
+                {
+                    ChunkHeader* c = a->Chunks[ci];
+                    int r = EnableOps.Evaluate(f, a, c, mask);
+                    if (r == 0) continue;
+                    int* ents = (int*)((byte*)c + a->EntityOffset);
+                    for (int i = 0; i < c->Count; i++)
+                    {
+                        if (r > 0 && !EnableOps.Get(mask, i)) continue;
+                        int idx = ents[i];
+                        list[n++] = new Entity(idx, w->Entities[idx].Version);
+                    }
+                }
+                for (int i = 0; i < n; i++)
+                {
+                    if (op == 1) AddComponent(w, list[i], type, value);
+                    else if (op == 2) RemoveComponent(w, list[i], type);
+                    else DestroyEntity(w, list[i]);
+                }
+            }
+            finally
+            {
+                Mem.Free(w->Allocator, list, bytes);
+            }
+        }
+
+        /// <summary>Destroys every entity matching the query (respecting enabled-state filters).</summary>
+        public static void DestroyForQuery(WorldData* w, QueryData* q)
+        {
+            UpdateMatches(w, q);
+            byte* scratch = stackalloc byte[EnableOps.ScratchBytes];
+            var filter = (ArchFilter*)scratch;
+            var mask = (ulong*)Mem.AlignUp8(scratch + sizeof(ArchFilter));
+            for (int i = 0; i < q->MatchCount; i++)
+            {
+                ArchetypeData* a = q->Matches[i];
+                if (a->EntityCount == 0) continue;
+                if (HasFilter(q, a))
+                {
+                    EnableOps.Resolve(q, a, filter);
+                    if (!AllRowsPass(a, filter, mask))
+                    {
+                        ForEachPassing(w, a, filter, mask, default, null, 3);
+                        continue;
+                    }
+                }
+                DestroyAllInArchetype(w, a);
             }
         }
 
@@ -1196,9 +1343,35 @@ namespace Frent.Native
             q->All = m;
             q->None = m + words;
             q->Any = m + 2 * words;
-            for (int i = 0; i < desc.AllCount; i++) { int t = desc.GetAll(i); q->All[t >> 6] |= 1UL << (t & 63); }
-            for (int i = 0; i < desc.NoneCount; i++) { int t = desc.GetNone(i); q->None[t >> 6] |= 1UL << (t & 63); }
-            for (int i = 0; i < desc.AnyCount; i++) { int t = desc.GetAny(i); q->Any[t >> 6] |= 1UL << (t & 63); }
+            bool ignore = (desc.Options & QueryOptions.IgnoreEnabledState) != 0;
+            for (int i = 0; i < desc.AllCount; i++)
+            {
+                int t = desc.GetAll(i);
+                q->All[t >> 6] |= 1UL << (t & 63);
+                if (!ignore && IsEnableable(t)) AddFilter(q, t, EnableOps.KindEnabled);
+            }
+            for (int i = 0; i < desc.DisabledCount; i++)
+            {
+                int t = desc.GetDisabled(i);
+                q->All[t >> 6] |= 1UL << (t & 63);
+                if (ignore) continue;
+                if (!IsEnableable(t)) throw new ArgumentException($"WithDisabled: {ComponentType.GetManagedType(t)?.Name ?? t.ToString()} is not enableable (IEnableableComponent).");
+                AddFilter(q, t, EnableOps.KindDisabled);
+            }
+            for (int i = 0; i < desc.PresentCount; i++) { int t = desc.GetPresent(i); q->All[t >> 6] |= 1UL << (t & 63); }
+            for (int i = 0; i < desc.NoneCount; i++)
+            {
+                int t = desc.GetNone(i);
+                // an enableable Without type excludes per row (when present and enabled), not per archetype
+                if (!ignore && IsEnableable(t)) AddFilter(q, t, EnableOps.KindDisabled);
+                else q->None[t >> 6] |= 1UL << (t & 63);
+            }
+            for (int i = 0; i < desc.AnyCount; i++)
+            {
+                int t = desc.GetAny(i);
+                q->Any[t >> 6] |= 1UL << (t & 63);
+                if (!ignore && IsEnableable(t)) q->HasEnableableAny = 1;
+            }
             q->HasAny = desc.AnyCount > 0 ? 1 : 0;
             q->FlatStructureVersion = -1;
 
@@ -1213,6 +1386,20 @@ namespace Frent.Native
             UpdateMatches(w, q);
             return q;
         }
+
+        private static bool IsEnableable(int typeIndex) => (TypeRegistry.GetInfo(typeIndex) & ComponentType.FlagEnableable) != 0;
+
+        private static void AddFilter(QueryData* q, int typeIndex, byte kind)
+        {
+            q->FilterType[q->FilterCount] = typeIndex;
+            q->FilterKind[q->FilterCount] = kind;
+            q->FilterCount++;
+        }
+
+        /// <summary>True when the query checks enable bits of some row of <paramref name="a"/> (some chunk may still pass whole).</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool HasFilter(QueryData* q, ArchetypeData* a)
+            => (q->FilterCount | q->HasEnableableAny) != 0 && a->EnableableCount != 0;
 
         private static void FreeQuery(WorldData* w, QueryData* q)
         {

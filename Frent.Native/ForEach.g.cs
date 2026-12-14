@@ -63,16 +63,29 @@ namespace Frent.Native
     {
         /// <summary>
         /// Runs <paramref name="job"/> for every matching entity on the calling thread (main thread). Archetypes of the
-        /// query that lack one of the types are skipped. Marks the columns of every visited chunk as changed with the
-        /// current global version. Tag (zero-size) types are not allowed.
+        /// query that lack one of the types are skipped, and so are rows filtered out by the enabled state of enableable
+        /// components. Marks the columns of every visited chunk as changed with the current global version. Tag
+        /// (zero-size) types are not allowed; pass a dynamic buffer as <c>DynamicBuffer&lt;TElement&gt;</c>.
         /// </summary>
+        [SkipLocalsInit]
         public readonly void ForEach<TJob, T1>(ref TJob job) where TJob : struct, IForEach<T1> where T1 : unmanaged
         {
             ComponentType t1 = ComponentType<T1>.Value;
             if (t1.Size == 0) ThrowTag();
+            if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
             WorldOps.UpdateMatches(_world, _query);
             QueryData* q = _query;
-            uint version = _world->GlobalVersion;
+            WorldData* world = _world;
+            uint version = world->GlobalVersion;
+            T1 tmp1 = default;
+            FilterScratch scratch;
+            ArchFilter* filter = null;
+            ulong* mask = null;
+            if ((q->FilterCount | q->HasEnableableAny) != 0)
+            {
+                filter = &scratch.Filter;
+                mask = scratch.Mask;
+            }
             for (int ai = 0; ai < q->MatchCount; ai++)
             {
                 ArchetypeData* a = q->Matches[ai];
@@ -80,13 +93,39 @@ namespace Frent.Native
                 int col1 = WorldOps.ColumnOf(a, t1.TypeIndex);
                 if (col1 < 0) continue;
                 int off1 = a->Offsets[col1];
+                int s1 = a->Sizes[col1];
+                bool filtered = false;
+                if (filter != null && a->EnableableCount != 0)
+                {
+                    EnableOps.Resolve(q, a, filter);
+                    filtered = filter->Active != 0;
+                }
                 for (int ci = 0; ci < a->ChunkCount; ci++)
                 {
                     byte* chunk = (byte*)a->Chunks[ci];
                     int count = ((ChunkHeader*)chunk)->Count;
-                    T1* p1 = (T1*)(chunk + off1);
-                    for (int i = 0; i < count; i++)
-                        job.Execute(ref p1[i]);
+                    bool masked = false;
+                    if (filtered)
+                    {
+                        int r = EnableOps.Evaluate(filter, a, (ChunkHeader*)chunk, mask);
+                        if (r == 0) continue;
+                        masked = r > 0;
+                    }
+                    byte* p1 = chunk + off1;
+                    if (!masked)
+                    {
+                        for (int i = 0; i < count; i++)
+                            job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world));
+                    }
+                    else
+                    {
+                        int pos = 0;
+                        while (EnableOps.NextRun(mask, ref pos, count, out int runStart, out int runEnd))
+                        {
+                            for (int i = runStart, e = runEnd; i < e; i++)
+                                job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world));
+                        }
+                    }
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
                 }
@@ -95,18 +134,33 @@ namespace Frent.Native
 
         /// <summary>
         /// Runs <paramref name="job"/> for every matching entity on the calling thread (main thread). Archetypes of the
-        /// query that lack one of the types are skipped. Marks the columns of every visited chunk as changed with the
-        /// current global version. Tag (zero-size) types are not allowed.
+        /// query that lack one of the types are skipped, and so are rows filtered out by the enabled state of enableable
+        /// components. Marks the columns of every visited chunk as changed with the current global version. Tag
+        /// (zero-size) types are not allowed; pass a dynamic buffer as <c>DynamicBuffer&lt;TElement&gt;</c>.
         /// </summary>
+        [SkipLocalsInit]
         public readonly void ForEach<TJob, T1, T2>(ref TJob job) where TJob : struct, IForEach<T1, T2> where T1 : unmanaged where T2 : unmanaged
         {
             ComponentType t1 = ComponentType<T1>.Value;
             ComponentType t2 = ComponentType<T2>.Value;
             if (t1.Size == 0 || t2.Size == 0) ThrowTag();
             if (t1.TypeIndex == t2.TypeIndex) ThrowDuplicate();
+            if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
+            if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
             WorldOps.UpdateMatches(_world, _query);
             QueryData* q = _query;
-            uint version = _world->GlobalVersion;
+            WorldData* world = _world;
+            uint version = world->GlobalVersion;
+            T1 tmp1 = default;
+            T2 tmp2 = default;
+            FilterScratch scratch;
+            ArchFilter* filter = null;
+            ulong* mask = null;
+            if ((q->FilterCount | q->HasEnableableAny) != 0)
+            {
+                filter = &scratch.Filter;
+                mask = scratch.Mask;
+            }
             for (int ai = 0; ai < q->MatchCount; ai++)
             {
                 ArchetypeData* a = q->Matches[ai];
@@ -115,15 +169,42 @@ namespace Frent.Native
                 int col2 = WorldOps.ColumnOf(a, t2.TypeIndex);
                 if (col1 < 0 || col2 < 0) continue;
                 int off1 = a->Offsets[col1];
+                int s1 = a->Sizes[col1];
                 int off2 = a->Offsets[col2];
+                int s2 = a->Sizes[col2];
+                bool filtered = false;
+                if (filter != null && a->EnableableCount != 0)
+                {
+                    EnableOps.Resolve(q, a, filter);
+                    filtered = filter->Active != 0;
+                }
                 for (int ci = 0; ci < a->ChunkCount; ci++)
                 {
                     byte* chunk = (byte*)a->Chunks[ci];
                     int count = ((ChunkHeader*)chunk)->Count;
-                    T1* p1 = (T1*)(chunk + off1);
-                    T2* p2 = (T2*)(chunk + off2);
-                    for (int i = 0; i < count; i++)
-                        job.Execute(ref p1[i], ref p2[i]);
+                    bool masked = false;
+                    if (filtered)
+                    {
+                        int r = EnableOps.Evaluate(filter, a, (ChunkHeader*)chunk, mask);
+                        if (r == 0) continue;
+                        masked = r > 0;
+                    }
+                    byte* p1 = chunk + off1;
+                    byte* p2 = chunk + off2;
+                    if (!masked)
+                    {
+                        for (int i = 0; i < count; i++)
+                            job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world));
+                    }
+                    else
+                    {
+                        int pos = 0;
+                        while (EnableOps.NextRun(mask, ref pos, count, out int runStart, out int runEnd))
+                        {
+                            for (int i = runStart, e = runEnd; i < e; i++)
+                                job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world));
+                        }
+                    }
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
                     versions[col2] = version;
@@ -133,9 +214,11 @@ namespace Frent.Native
 
         /// <summary>
         /// Runs <paramref name="job"/> for every matching entity on the calling thread (main thread). Archetypes of the
-        /// query that lack one of the types are skipped. Marks the columns of every visited chunk as changed with the
-        /// current global version. Tag (zero-size) types are not allowed.
+        /// query that lack one of the types are skipped, and so are rows filtered out by the enabled state of enableable
+        /// components. Marks the columns of every visited chunk as changed with the current global version. Tag
+        /// (zero-size) types are not allowed; pass a dynamic buffer as <c>DynamicBuffer&lt;TElement&gt;</c>.
         /// </summary>
+        [SkipLocalsInit]
         public readonly void ForEach<TJob, T1, T2, T3>(ref TJob job) where TJob : struct, IForEach<T1, T2, T3> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged
         {
             ComponentType t1 = ComponentType<T1>.Value;
@@ -143,9 +226,24 @@ namespace Frent.Native
             ComponentType t3 = ComponentType<T3>.Value;
             if (t1.Size == 0 || t2.Size == 0 || t3.Size == 0) ThrowTag();
             if (t1.TypeIndex == t2.TypeIndex || t1.TypeIndex == t3.TypeIndex || t2.TypeIndex == t3.TypeIndex) ThrowDuplicate();
+            if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
+            if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
+            if (t3.IsBuffer != ParamKind<T3>.IsBuffer) ForEachArg.Check<T3>(t3);
             WorldOps.UpdateMatches(_world, _query);
             QueryData* q = _query;
-            uint version = _world->GlobalVersion;
+            WorldData* world = _world;
+            uint version = world->GlobalVersion;
+            T1 tmp1 = default;
+            T2 tmp2 = default;
+            T3 tmp3 = default;
+            FilterScratch scratch;
+            ArchFilter* filter = null;
+            ulong* mask = null;
+            if ((q->FilterCount | q->HasEnableableAny) != 0)
+            {
+                filter = &scratch.Filter;
+                mask = scratch.Mask;
+            }
             for (int ai = 0; ai < q->MatchCount; ai++)
             {
                 ArchetypeData* a = q->Matches[ai];
@@ -155,17 +253,45 @@ namespace Frent.Native
                 int col3 = WorldOps.ColumnOf(a, t3.TypeIndex);
                 if (col1 < 0 || col2 < 0 || col3 < 0) continue;
                 int off1 = a->Offsets[col1];
+                int s1 = a->Sizes[col1];
                 int off2 = a->Offsets[col2];
+                int s2 = a->Sizes[col2];
                 int off3 = a->Offsets[col3];
+                int s3 = a->Sizes[col3];
+                bool filtered = false;
+                if (filter != null && a->EnableableCount != 0)
+                {
+                    EnableOps.Resolve(q, a, filter);
+                    filtered = filter->Active != 0;
+                }
                 for (int ci = 0; ci < a->ChunkCount; ci++)
                 {
                     byte* chunk = (byte*)a->Chunks[ci];
                     int count = ((ChunkHeader*)chunk)->Count;
-                    T1* p1 = (T1*)(chunk + off1);
-                    T2* p2 = (T2*)(chunk + off2);
-                    T3* p3 = (T3*)(chunk + off3);
-                    for (int i = 0; i < count; i++)
-                        job.Execute(ref p1[i], ref p2[i], ref p3[i]);
+                    bool masked = false;
+                    if (filtered)
+                    {
+                        int r = EnableOps.Evaluate(filter, a, (ChunkHeader*)chunk, mask);
+                        if (r == 0) continue;
+                        masked = r > 0;
+                    }
+                    byte* p1 = chunk + off1;
+                    byte* p2 = chunk + off2;
+                    byte* p3 = chunk + off3;
+                    if (!masked)
+                    {
+                        for (int i = 0; i < count; i++)
+                            job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world));
+                    }
+                    else
+                    {
+                        int pos = 0;
+                        while (EnableOps.NextRun(mask, ref pos, count, out int runStart, out int runEnd))
+                        {
+                            for (int i = runStart, e = runEnd; i < e; i++)
+                                job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world));
+                        }
+                    }
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
                     versions[col2] = version;
@@ -176,9 +302,11 @@ namespace Frent.Native
 
         /// <summary>
         /// Runs <paramref name="job"/> for every matching entity on the calling thread (main thread). Archetypes of the
-        /// query that lack one of the types are skipped. Marks the columns of every visited chunk as changed with the
-        /// current global version. Tag (zero-size) types are not allowed.
+        /// query that lack one of the types are skipped, and so are rows filtered out by the enabled state of enableable
+        /// components. Marks the columns of every visited chunk as changed with the current global version. Tag
+        /// (zero-size) types are not allowed; pass a dynamic buffer as <c>DynamicBuffer&lt;TElement&gt;</c>.
         /// </summary>
+        [SkipLocalsInit]
         public readonly void ForEach<TJob, T1, T2, T3, T4>(ref TJob job) where TJob : struct, IForEach<T1, T2, T3, T4> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged
         {
             ComponentType t1 = ComponentType<T1>.Value;
@@ -187,9 +315,26 @@ namespace Frent.Native
             ComponentType t4 = ComponentType<T4>.Value;
             if (t1.Size == 0 || t2.Size == 0 || t3.Size == 0 || t4.Size == 0) ThrowTag();
             if (t1.TypeIndex == t2.TypeIndex || t1.TypeIndex == t3.TypeIndex || t1.TypeIndex == t4.TypeIndex || t2.TypeIndex == t3.TypeIndex || t2.TypeIndex == t4.TypeIndex || t3.TypeIndex == t4.TypeIndex) ThrowDuplicate();
+            if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
+            if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
+            if (t3.IsBuffer != ParamKind<T3>.IsBuffer) ForEachArg.Check<T3>(t3);
+            if (t4.IsBuffer != ParamKind<T4>.IsBuffer) ForEachArg.Check<T4>(t4);
             WorldOps.UpdateMatches(_world, _query);
             QueryData* q = _query;
-            uint version = _world->GlobalVersion;
+            WorldData* world = _world;
+            uint version = world->GlobalVersion;
+            T1 tmp1 = default;
+            T2 tmp2 = default;
+            T3 tmp3 = default;
+            T4 tmp4 = default;
+            FilterScratch scratch;
+            ArchFilter* filter = null;
+            ulong* mask = null;
+            if ((q->FilterCount | q->HasEnableableAny) != 0)
+            {
+                filter = &scratch.Filter;
+                mask = scratch.Mask;
+            }
             for (int ai = 0; ai < q->MatchCount; ai++)
             {
                 ArchetypeData* a = q->Matches[ai];
@@ -200,19 +345,48 @@ namespace Frent.Native
                 int col4 = WorldOps.ColumnOf(a, t4.TypeIndex);
                 if (col1 < 0 || col2 < 0 || col3 < 0 || col4 < 0) continue;
                 int off1 = a->Offsets[col1];
+                int s1 = a->Sizes[col1];
                 int off2 = a->Offsets[col2];
+                int s2 = a->Sizes[col2];
                 int off3 = a->Offsets[col3];
+                int s3 = a->Sizes[col3];
                 int off4 = a->Offsets[col4];
+                int s4 = a->Sizes[col4];
+                bool filtered = false;
+                if (filter != null && a->EnableableCount != 0)
+                {
+                    EnableOps.Resolve(q, a, filter);
+                    filtered = filter->Active != 0;
+                }
                 for (int ci = 0; ci < a->ChunkCount; ci++)
                 {
                     byte* chunk = (byte*)a->Chunks[ci];
                     int count = ((ChunkHeader*)chunk)->Count;
-                    T1* p1 = (T1*)(chunk + off1);
-                    T2* p2 = (T2*)(chunk + off2);
-                    T3* p3 = (T3*)(chunk + off3);
-                    T4* p4 = (T4*)(chunk + off4);
-                    for (int i = 0; i < count; i++)
-                        job.Execute(ref p1[i], ref p2[i], ref p3[i], ref p4[i]);
+                    bool masked = false;
+                    if (filtered)
+                    {
+                        int r = EnableOps.Evaluate(filter, a, (ChunkHeader*)chunk, mask);
+                        if (r == 0) continue;
+                        masked = r > 0;
+                    }
+                    byte* p1 = chunk + off1;
+                    byte* p2 = chunk + off2;
+                    byte* p3 = chunk + off3;
+                    byte* p4 = chunk + off4;
+                    if (!masked)
+                    {
+                        for (int i = 0; i < count; i++)
+                            job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world), ref ForEachArg.Get<T4>(p4, i, s4, &tmp4, world));
+                    }
+                    else
+                    {
+                        int pos = 0;
+                        while (EnableOps.NextRun(mask, ref pos, count, out int runStart, out int runEnd))
+                        {
+                            for (int i = runStart, e = runEnd; i < e; i++)
+                                job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world), ref ForEachArg.Get<T4>(p4, i, s4, &tmp4, world));
+                        }
+                    }
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
                     versions[col2] = version;
@@ -224,16 +398,30 @@ namespace Frent.Native
 
         /// <summary>
         /// Runs <paramref name="job"/> for every matching entity on the calling thread (main thread). Archetypes of the
-        /// query that lack one of the types are skipped. Marks the columns of every visited chunk as changed with the
-        /// current global version. Tag (zero-size) types are not allowed.
+        /// query that lack one of the types are skipped, and so are rows filtered out by the enabled state of enableable
+        /// components. Marks the columns of every visited chunk as changed with the current global version. Tag
+        /// (zero-size) types are not allowed; pass a dynamic buffer as <c>DynamicBuffer&lt;TElement&gt;</c>.
         /// </summary>
+        [SkipLocalsInit]
         public readonly void ForEachWithEntity<TJob, T1>(ref TJob job) where TJob : struct, IForEachWithEntity<T1> where T1 : unmanaged
         {
             ComponentType t1 = ComponentType<T1>.Value;
             if (t1.Size == 0) ThrowTag();
+            if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
             WorldOps.UpdateMatches(_world, _query);
             QueryData* q = _query;
-            uint version = _world->GlobalVersion;
+            WorldData* world = _world;
+            uint version = world->GlobalVersion;
+            EntityRecord* table = world->Entities;
+            T1 tmp1 = default;
+            FilterScratch scratch;
+            ArchFilter* filter = null;
+            ulong* mask = null;
+            if ((q->FilterCount | q->HasEnableableAny) != 0)
+            {
+                filter = &scratch.Filter;
+                mask = scratch.Mask;
+            }
             for (int ai = 0; ai < q->MatchCount; ai++)
             {
                 ArchetypeData* a = q->Matches[ai];
@@ -241,18 +429,46 @@ namespace Frent.Native
                 int col1 = WorldOps.ColumnOf(a, t1.TypeIndex);
                 if (col1 < 0) continue;
                 int off1 = a->Offsets[col1];
+                int s1 = a->Sizes[col1];
                 int offE = a->EntityOffset;
-                EntityRecord* table = _world->Entities;
+                bool filtered = false;
+                if (filter != null && a->EnableableCount != 0)
+                {
+                    EnableOps.Resolve(q, a, filter);
+                    filtered = filter->Active != 0;
+                }
                 for (int ci = 0; ci < a->ChunkCount; ci++)
                 {
                     byte* chunk = (byte*)a->Chunks[ci];
                     int count = ((ChunkHeader*)chunk)->Count;
-                    T1* p1 = (T1*)(chunk + off1);
-                    int* pe = (int*)(chunk + offE);
-                    for (int i = 0; i < count; i++)
+                    bool masked = false;
+                    if (filtered)
                     {
-                        int idx = pe[i];
-                        job.Execute(new Entity(idx, table[idx].Version), ref p1[i]);
+                        int r = EnableOps.Evaluate(filter, a, (ChunkHeader*)chunk, mask);
+                        if (r == 0) continue;
+                        masked = r > 0;
+                    }
+                    byte* p1 = chunk + off1;
+                    int* pe = (int*)(chunk + offE);
+                    if (!masked)
+                    {
+                        for (int i = 0; i < count; i++)
+                            {
+                                int idx = pe[i];
+                                job.Execute(new Entity(idx, table[idx].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world));
+                            }
+                    }
+                    else
+                    {
+                        int pos = 0;
+                        while (EnableOps.NextRun(mask, ref pos, count, out int runStart, out int runEnd))
+                        {
+                            for (int i = runStart, e = runEnd; i < e; i++)
+                                {
+                                    int idx = pe[i];
+                                    job.Execute(new Entity(idx, table[idx].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world));
+                                }
+                        }
                     }
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
@@ -262,18 +478,34 @@ namespace Frent.Native
 
         /// <summary>
         /// Runs <paramref name="job"/> for every matching entity on the calling thread (main thread). Archetypes of the
-        /// query that lack one of the types are skipped. Marks the columns of every visited chunk as changed with the
-        /// current global version. Tag (zero-size) types are not allowed.
+        /// query that lack one of the types are skipped, and so are rows filtered out by the enabled state of enableable
+        /// components. Marks the columns of every visited chunk as changed with the current global version. Tag
+        /// (zero-size) types are not allowed; pass a dynamic buffer as <c>DynamicBuffer&lt;TElement&gt;</c>.
         /// </summary>
+        [SkipLocalsInit]
         public readonly void ForEachWithEntity<TJob, T1, T2>(ref TJob job) where TJob : struct, IForEachWithEntity<T1, T2> where T1 : unmanaged where T2 : unmanaged
         {
             ComponentType t1 = ComponentType<T1>.Value;
             ComponentType t2 = ComponentType<T2>.Value;
             if (t1.Size == 0 || t2.Size == 0) ThrowTag();
             if (t1.TypeIndex == t2.TypeIndex) ThrowDuplicate();
+            if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
+            if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
             WorldOps.UpdateMatches(_world, _query);
             QueryData* q = _query;
-            uint version = _world->GlobalVersion;
+            WorldData* world = _world;
+            uint version = world->GlobalVersion;
+            EntityRecord* table = world->Entities;
+            T1 tmp1 = default;
+            T2 tmp2 = default;
+            FilterScratch scratch;
+            ArchFilter* filter = null;
+            ulong* mask = null;
+            if ((q->FilterCount | q->HasEnableableAny) != 0)
+            {
+                filter = &scratch.Filter;
+                mask = scratch.Mask;
+            }
             for (int ai = 0; ai < q->MatchCount; ai++)
             {
                 ArchetypeData* a = q->Matches[ai];
@@ -282,20 +514,49 @@ namespace Frent.Native
                 int col2 = WorldOps.ColumnOf(a, t2.TypeIndex);
                 if (col1 < 0 || col2 < 0) continue;
                 int off1 = a->Offsets[col1];
+                int s1 = a->Sizes[col1];
                 int off2 = a->Offsets[col2];
+                int s2 = a->Sizes[col2];
                 int offE = a->EntityOffset;
-                EntityRecord* table = _world->Entities;
+                bool filtered = false;
+                if (filter != null && a->EnableableCount != 0)
+                {
+                    EnableOps.Resolve(q, a, filter);
+                    filtered = filter->Active != 0;
+                }
                 for (int ci = 0; ci < a->ChunkCount; ci++)
                 {
                     byte* chunk = (byte*)a->Chunks[ci];
                     int count = ((ChunkHeader*)chunk)->Count;
-                    T1* p1 = (T1*)(chunk + off1);
-                    T2* p2 = (T2*)(chunk + off2);
-                    int* pe = (int*)(chunk + offE);
-                    for (int i = 0; i < count; i++)
+                    bool masked = false;
+                    if (filtered)
                     {
-                        int idx = pe[i];
-                        job.Execute(new Entity(idx, table[idx].Version), ref p1[i], ref p2[i]);
+                        int r = EnableOps.Evaluate(filter, a, (ChunkHeader*)chunk, mask);
+                        if (r == 0) continue;
+                        masked = r > 0;
+                    }
+                    byte* p1 = chunk + off1;
+                    byte* p2 = chunk + off2;
+                    int* pe = (int*)(chunk + offE);
+                    if (!masked)
+                    {
+                        for (int i = 0; i < count; i++)
+                            {
+                                int idx = pe[i];
+                                job.Execute(new Entity(idx, table[idx].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world));
+                            }
+                    }
+                    else
+                    {
+                        int pos = 0;
+                        while (EnableOps.NextRun(mask, ref pos, count, out int runStart, out int runEnd))
+                        {
+                            for (int i = runStart, e = runEnd; i < e; i++)
+                                {
+                                    int idx = pe[i];
+                                    job.Execute(new Entity(idx, table[idx].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world));
+                                }
+                        }
                     }
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
@@ -306,9 +567,11 @@ namespace Frent.Native
 
         /// <summary>
         /// Runs <paramref name="job"/> for every matching entity on the calling thread (main thread). Archetypes of the
-        /// query that lack one of the types are skipped. Marks the columns of every visited chunk as changed with the
-        /// current global version. Tag (zero-size) types are not allowed.
+        /// query that lack one of the types are skipped, and so are rows filtered out by the enabled state of enableable
+        /// components. Marks the columns of every visited chunk as changed with the current global version. Tag
+        /// (zero-size) types are not allowed; pass a dynamic buffer as <c>DynamicBuffer&lt;TElement&gt;</c>.
         /// </summary>
+        [SkipLocalsInit]
         public readonly void ForEachWithEntity<TJob, T1, T2, T3>(ref TJob job) where TJob : struct, IForEachWithEntity<T1, T2, T3> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged
         {
             ComponentType t1 = ComponentType<T1>.Value;
@@ -316,9 +579,25 @@ namespace Frent.Native
             ComponentType t3 = ComponentType<T3>.Value;
             if (t1.Size == 0 || t2.Size == 0 || t3.Size == 0) ThrowTag();
             if (t1.TypeIndex == t2.TypeIndex || t1.TypeIndex == t3.TypeIndex || t2.TypeIndex == t3.TypeIndex) ThrowDuplicate();
+            if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
+            if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
+            if (t3.IsBuffer != ParamKind<T3>.IsBuffer) ForEachArg.Check<T3>(t3);
             WorldOps.UpdateMatches(_world, _query);
             QueryData* q = _query;
-            uint version = _world->GlobalVersion;
+            WorldData* world = _world;
+            uint version = world->GlobalVersion;
+            EntityRecord* table = world->Entities;
+            T1 tmp1 = default;
+            T2 tmp2 = default;
+            T3 tmp3 = default;
+            FilterScratch scratch;
+            ArchFilter* filter = null;
+            ulong* mask = null;
+            if ((q->FilterCount | q->HasEnableableAny) != 0)
+            {
+                filter = &scratch.Filter;
+                mask = scratch.Mask;
+            }
             for (int ai = 0; ai < q->MatchCount; ai++)
             {
                 ArchetypeData* a = q->Matches[ai];
@@ -328,22 +607,52 @@ namespace Frent.Native
                 int col3 = WorldOps.ColumnOf(a, t3.TypeIndex);
                 if (col1 < 0 || col2 < 0 || col3 < 0) continue;
                 int off1 = a->Offsets[col1];
+                int s1 = a->Sizes[col1];
                 int off2 = a->Offsets[col2];
+                int s2 = a->Sizes[col2];
                 int off3 = a->Offsets[col3];
+                int s3 = a->Sizes[col3];
                 int offE = a->EntityOffset;
-                EntityRecord* table = _world->Entities;
+                bool filtered = false;
+                if (filter != null && a->EnableableCount != 0)
+                {
+                    EnableOps.Resolve(q, a, filter);
+                    filtered = filter->Active != 0;
+                }
                 for (int ci = 0; ci < a->ChunkCount; ci++)
                 {
                     byte* chunk = (byte*)a->Chunks[ci];
                     int count = ((ChunkHeader*)chunk)->Count;
-                    T1* p1 = (T1*)(chunk + off1);
-                    T2* p2 = (T2*)(chunk + off2);
-                    T3* p3 = (T3*)(chunk + off3);
-                    int* pe = (int*)(chunk + offE);
-                    for (int i = 0; i < count; i++)
+                    bool masked = false;
+                    if (filtered)
                     {
-                        int idx = pe[i];
-                        job.Execute(new Entity(idx, table[idx].Version), ref p1[i], ref p2[i], ref p3[i]);
+                        int r = EnableOps.Evaluate(filter, a, (ChunkHeader*)chunk, mask);
+                        if (r == 0) continue;
+                        masked = r > 0;
+                    }
+                    byte* p1 = chunk + off1;
+                    byte* p2 = chunk + off2;
+                    byte* p3 = chunk + off3;
+                    int* pe = (int*)(chunk + offE);
+                    if (!masked)
+                    {
+                        for (int i = 0; i < count; i++)
+                            {
+                                int idx = pe[i];
+                                job.Execute(new Entity(idx, table[idx].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world));
+                            }
+                    }
+                    else
+                    {
+                        int pos = 0;
+                        while (EnableOps.NextRun(mask, ref pos, count, out int runStart, out int runEnd))
+                        {
+                            for (int i = runStart, e = runEnd; i < e; i++)
+                                {
+                                    int idx = pe[i];
+                                    job.Execute(new Entity(idx, table[idx].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world));
+                                }
+                        }
                     }
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
@@ -355,9 +664,11 @@ namespace Frent.Native
 
         /// <summary>
         /// Runs <paramref name="job"/> for every matching entity on the calling thread (main thread). Archetypes of the
-        /// query that lack one of the types are skipped. Marks the columns of every visited chunk as changed with the
-        /// current global version. Tag (zero-size) types are not allowed.
+        /// query that lack one of the types are skipped, and so are rows filtered out by the enabled state of enableable
+        /// components. Marks the columns of every visited chunk as changed with the current global version. Tag
+        /// (zero-size) types are not allowed; pass a dynamic buffer as <c>DynamicBuffer&lt;TElement&gt;</c>.
         /// </summary>
+        [SkipLocalsInit]
         public readonly void ForEachWithEntity<TJob, T1, T2, T3, T4>(ref TJob job) where TJob : struct, IForEachWithEntity<T1, T2, T3, T4> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged
         {
             ComponentType t1 = ComponentType<T1>.Value;
@@ -366,9 +677,27 @@ namespace Frent.Native
             ComponentType t4 = ComponentType<T4>.Value;
             if (t1.Size == 0 || t2.Size == 0 || t3.Size == 0 || t4.Size == 0) ThrowTag();
             if (t1.TypeIndex == t2.TypeIndex || t1.TypeIndex == t3.TypeIndex || t1.TypeIndex == t4.TypeIndex || t2.TypeIndex == t3.TypeIndex || t2.TypeIndex == t4.TypeIndex || t3.TypeIndex == t4.TypeIndex) ThrowDuplicate();
+            if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
+            if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
+            if (t3.IsBuffer != ParamKind<T3>.IsBuffer) ForEachArg.Check<T3>(t3);
+            if (t4.IsBuffer != ParamKind<T4>.IsBuffer) ForEachArg.Check<T4>(t4);
             WorldOps.UpdateMatches(_world, _query);
             QueryData* q = _query;
-            uint version = _world->GlobalVersion;
+            WorldData* world = _world;
+            uint version = world->GlobalVersion;
+            EntityRecord* table = world->Entities;
+            T1 tmp1 = default;
+            T2 tmp2 = default;
+            T3 tmp3 = default;
+            T4 tmp4 = default;
+            FilterScratch scratch;
+            ArchFilter* filter = null;
+            ulong* mask = null;
+            if ((q->FilterCount | q->HasEnableableAny) != 0)
+            {
+                filter = &scratch.Filter;
+                mask = scratch.Mask;
+            }
             for (int ai = 0; ai < q->MatchCount; ai++)
             {
                 ArchetypeData* a = q->Matches[ai];
@@ -379,24 +708,55 @@ namespace Frent.Native
                 int col4 = WorldOps.ColumnOf(a, t4.TypeIndex);
                 if (col1 < 0 || col2 < 0 || col3 < 0 || col4 < 0) continue;
                 int off1 = a->Offsets[col1];
+                int s1 = a->Sizes[col1];
                 int off2 = a->Offsets[col2];
+                int s2 = a->Sizes[col2];
                 int off3 = a->Offsets[col3];
+                int s3 = a->Sizes[col3];
                 int off4 = a->Offsets[col4];
+                int s4 = a->Sizes[col4];
                 int offE = a->EntityOffset;
-                EntityRecord* table = _world->Entities;
+                bool filtered = false;
+                if (filter != null && a->EnableableCount != 0)
+                {
+                    EnableOps.Resolve(q, a, filter);
+                    filtered = filter->Active != 0;
+                }
                 for (int ci = 0; ci < a->ChunkCount; ci++)
                 {
                     byte* chunk = (byte*)a->Chunks[ci];
                     int count = ((ChunkHeader*)chunk)->Count;
-                    T1* p1 = (T1*)(chunk + off1);
-                    T2* p2 = (T2*)(chunk + off2);
-                    T3* p3 = (T3*)(chunk + off3);
-                    T4* p4 = (T4*)(chunk + off4);
-                    int* pe = (int*)(chunk + offE);
-                    for (int i = 0; i < count; i++)
+                    bool masked = false;
+                    if (filtered)
                     {
-                        int idx = pe[i];
-                        job.Execute(new Entity(idx, table[idx].Version), ref p1[i], ref p2[i], ref p3[i], ref p4[i]);
+                        int r = EnableOps.Evaluate(filter, a, (ChunkHeader*)chunk, mask);
+                        if (r == 0) continue;
+                        masked = r > 0;
+                    }
+                    byte* p1 = chunk + off1;
+                    byte* p2 = chunk + off2;
+                    byte* p3 = chunk + off3;
+                    byte* p4 = chunk + off4;
+                    int* pe = (int*)(chunk + offE);
+                    if (!masked)
+                    {
+                        for (int i = 0; i < count; i++)
+                            {
+                                int idx = pe[i];
+                                job.Execute(new Entity(idx, table[idx].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world), ref ForEachArg.Get<T4>(p4, i, s4, &tmp4, world));
+                            }
+                    }
+                    else
+                    {
+                        int pos = 0;
+                        while (EnableOps.NextRun(mask, ref pos, count, out int runStart, out int runEnd))
+                        {
+                            for (int i = runStart, e = runEnd; i < e; i++)
+                                {
+                                    int idx = pe[i];
+                                    job.Execute(new Entity(idx, table[idx].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world), ref ForEachArg.Get<T4>(p4, i, s4, &tmp4, world));
+                                }
+                        }
                     }
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;

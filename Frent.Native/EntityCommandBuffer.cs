@@ -89,6 +89,39 @@ namespace Frent.Native
             EcbOps.WriteTyped(_data, 0, 0, EcbOps.OpSet, e, type, &copy);
         }
 
+        /// <summary>Records enabling or disabling an enableable component (main thread: reads <see cref="ComponentType{T}"/>).</summary>
+        public readonly void SetComponentEnabled<T>(Entity e, bool enabled) where T : unmanaged
+            => EcbOps.WriteSetEnabled(_data, 0, 0, e, ComponentType<T>.Value, enabled);
+
+        /// <summary>Records enabling or disabling an enableable component with an explicit type.</summary>
+        public readonly void SetComponentEnabled(Entity e, ComponentType type, bool enabled)
+            => EcbOps.WriteSetEnabled(_data, 0, 0, e, type, enabled);
+
+        /// <summary>Records adding an empty dynamic buffer of element type <typeparamref name="T"/> (no-op at playback when present).</summary>
+        public readonly void AddBuffer<T>(Entity e) where T : unmanaged
+        {
+            ComponentType t = ComponentType<T>.Value;
+            if (!t.IsBuffer) EcbOps.ThrowNotBuffer();
+            EcbOps.WriteTyped(_data, 0, 0, EcbOps.OpAddZero, e, t, null);
+        }
+
+        /// <summary>
+        /// Records appending an element to the entity's dynamic buffer (main thread: reads <see cref="ComponentType{T}"/>).
+        /// The buffer must exist when the command plays (it may be added earlier in this buffer).
+        /// </summary>
+        public readonly void AppendToBuffer<T>(Entity e, in T element) where T : unmanaged
+        {
+            T copy = element;
+            EcbOps.WriteAppend(_data, 0, 0, e, ComponentType<T>.Value, &copy, sizeof(T));
+        }
+
+        /// <summary>Records appending an element to the entity's dynamic buffer of <paramref name="type"/>.</summary>
+        public readonly void AppendToBuffer<T>(Entity e, ComponentType type, in T element) where T : unmanaged
+        {
+            T copy = element;
+            EcbOps.WriteAppend(_data, 0, 0, e, type, &copy, sizeof(T));
+        }
+
         /// <summary>A writer that many threads may use at once (see <see cref="ParallelWriter"/>).</summary>
         public readonly ParallelWriter AsParallelWriter() => new ParallelWriter(_data, 0);
 
@@ -202,6 +235,37 @@ namespace Frent.Native
                 T copy = value;
                 EcbOps.WriteTyped(_data, Slot(sortKey), sortKey, EcbOps.OpSet, e, ComponentType<T>.Value, &copy);
             }
+
+            /// <summary>Records enabling or disabling an enableable component (Burst-safe).</summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void SetComponentEnabled(int sortKey, Entity e, ComponentType type, bool enabled)
+                => EcbOps.WriteSetEnabled(_data, Slot(sortKey), sortKey, e, type, enabled);
+
+            /// <summary>Records enabling or disabling an enableable component (.NET only: reads <see cref="ComponentType{T}"/>).</summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void SetComponentEnabled<T>(int sortKey, Entity e, bool enabled) where T : unmanaged
+                => EcbOps.WriteSetEnabled(_data, Slot(sortKey), sortKey, e, ComponentType<T>.Value, enabled);
+
+            /// <summary>Records adding an empty dynamic buffer of <paramref name="type"/> (Burst-safe).</summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void AddBuffer(int sortKey, Entity e, ComponentType type)
+                => EcbOps.WriteTyped(_data, Slot(sortKey), sortKey, EcbOps.OpAddZero, e, type, null);
+
+            /// <summary>Records appending an element to the entity's dynamic buffer of <paramref name="type"/> (Burst-safe).</summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void AppendToBuffer<T>(int sortKey, Entity e, ComponentType type, in T element) where T : unmanaged
+            {
+                T copy = element;
+                EcbOps.WriteAppend(_data, Slot(sortKey), sortKey, e, type, &copy, sizeof(T));
+            }
+
+            /// <summary>Records appending an element to the entity's dynamic buffer (.NET only: reads <see cref="ComponentType{T}"/>).</summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void AppendToBuffer<T>(int sortKey, Entity e, in T element) where T : unmanaged
+            {
+                T copy = element;
+                EcbOps.WriteAppend(_data, Slot(sortKey), sortKey, e, ComponentType<T>.Value, &copy, sizeof(T));
+            }
         }
     }
 
@@ -261,6 +325,8 @@ namespace Frent.Native
         public int TypeIndex;
         public int Size;
         public byte* Value; // null = zero
+        public int Flags;   // EcbOps.PendingWrite | PendingEnable | PendingEnabledOn
+        public int Pad;
     }
 
     /// <summary>
@@ -283,7 +349,11 @@ namespace Frent.Native
         public const int DeferredBits = 23;
         public const int InitialCapacity = 4096;
 
-        public const byte OpKey = 1, OpCreate = 2, OpDestroy = 3, OpAdd = 4, OpAddZero = 5, OpRemove = 6, OpSet = 7;
+        public const byte OpKey = 1, OpCreate = 2, OpDestroy = 3, OpAdd = 4, OpAddZero = 5, OpRemove = 6, OpSet = 7,
+            OpSetEnabled = 8, OpAppend = 9;
+        private const int PendingWrite = 1, PendingEnable = 2, PendingEnabledOn = 4;
+        /// <summary>Ops that never change an entity's archetype: a buffer made of only these plays in place, with no grouping.</summary>
+        private const int InPlaceOps = (1 << OpSet) | (1 << OpSetEnabled) | (1 << OpAppend);
         public const int TypedHeader = 13;
         private const int MaxPending = 256;
 
@@ -461,6 +531,7 @@ namespace Frent.Native
         public static void WriteTyped(EcbData* d, int slot, int sortKey, byte op, Entity e, ComponentType type, void* value)
         {
             if (type.TypeIndex <= 0 | type.TypeIndex > ushort.MaxValue) ThrowInvalidType();
+            if (type.IsBuffer && (op == OpAdd || op == OpSet)) ThrowBufferValue();
             int payload = op == OpAdd || op == OpSet ? type.Size : 0;
             byte* p = Begin(d, slot, sortKey, TypedHeader + payload, out EcbSlot* s);
             *p = (byte)(op | (Log2(type.Alignment) << 4));
@@ -470,6 +541,47 @@ namespace Frent.Native
             if (payload > 0) Mem.CopySmall(p + TypedHeader, value, payload);
             End(s, slot, op);
         }
+
+        /// <summary>Set-enabled: the typed header without payload; the state rides in the op byte's high bits.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void WriteSetEnabled(EcbData* d, int slot, int sortKey, Entity e, ComponentType type, bool enabled)
+        {
+            if (type.TypeIndex <= 0 | type.TypeIndex > ushort.MaxValue) ThrowInvalidType();
+            byte* p = Begin(d, slot, sortKey, TypedHeader, out EcbSlot* s);
+            *p = (byte)(OpSetEnabled | (enabled ? 16 : 0));
+            *(Entity*)(p + 1) = e;
+            *(ushort*)(p + 9) = (ushort)type.TypeIndex;
+            *(ushort*)(p + 11) = 0;
+            End(s, slot, OpSetEnabled);
+        }
+
+        /// <summary>Append: the typed header with the element size in the size field, then the element.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void WriteAppend(EcbData* d, int slot, int sortKey, Entity e, ComponentType type, void* value, int elemSize)
+        {
+            if (type.TypeIndex <= 0 | type.TypeIndex > ushort.MaxValue) ThrowInvalidType();
+            if (!type.IsBuffer || type.BufferElementSize != elemSize) ThrowNotBuffer();
+            if (elemSize > ushort.MaxValue) ThrowTooLarge();
+            byte* p = Begin(d, slot, sortKey, TypedHeader + elemSize, out EcbSlot* s);
+            *p = OpAppend;
+            *(Entity*)(p + 1) = e;
+            *(ushort*)(p + 9) = (ushort)type.TypeIndex;
+            *(ushort*)(p + 11) = (ushort)elemSize;
+            Mem.CopySmall(p + TypedHeader, value, elemSize);
+            End(s, slot, OpAppend);
+        }
+
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        private static void ThrowBufferValue()
+            => throw new InvalidOperationException("EntityCommandBuffer: a dynamic buffer cannot be added or set from a value; use AddBuffer and AppendToBuffer.");
+
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        public static void ThrowNotBuffer()
+            => throw new ArgumentException("EntityCommandBuffer: the component type is not a dynamic buffer of that element type.");
+
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        private static void ThrowNotEnableable()
+            => throw new InvalidOperationException("EntityCommandBuffer: the component type is not enableable (IEnableableComponent).");
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int Log2(int align) // align is a power of two below 2^16
@@ -496,7 +608,8 @@ namespace Frent.Native
                 case OpCreate: return 17;
                 case OpDestroy: return 9;
                 case OpAdd:
-                case OpSet: return TypedHeader + *(ushort*)(p + 11);
+                case OpSet:
+                case OpAppend: return TypedHeader + *(ushort*)(p + 11);
                 default: return TypedHeader;
             }
         }
@@ -530,7 +643,7 @@ namespace Frent.Native
                     mask |= s->OpMask;
                 }
                 if (n == 0) return;
-                bool setOnly = mask == 1 << OpSet;
+                bool setOnly = (mask & ~InPlaceOps) == 0;
 
                 // scratch: runs, merge buffer, ordered command pointers, then (grouping) next links, group heads and tails, hash map
                 long runBytes = (long)runs * sizeof(EcbRun);
@@ -591,7 +704,7 @@ namespace Frent.Native
 
                 if (setOnly)
                 {
-                    for (int i = 0; i < n; i++) ApplySet(w, cmds[i]);
+                    for (int i = 0; i < n; i++) ApplyInPlace(w, cmds[i]);
                     return;
                 }
 
@@ -707,20 +820,36 @@ namespace Frent.Native
             return src;
         }
 
-        /// <summary>Set-only fast path: writes one value in place and bumps the column version.</summary>
+        /// <summary>In-place fast path (Set, SetEnabled, Append): applies one command and bumps the column version.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void ApplySet(WorldData* w, byte* p)
+        private static void ApplyInPlace(WorldData* w, byte* p)
         {
             Entity e = EntityOf(p);
             if (e.Index < 0) ThrowDeferredBeforeCreate();
             EntityRecord* r = WorldOps.GetRecordChecked(w, e);
             ChunkSlot slot = w->ChunkTable[r->ChunkId];
+            ArchetypeData* a = slot.Archetype;
             int ti = *(ushort*)(p + 9);
             int size = *(ushort*)(p + 11);
-            int col = WorldOps.ColumnOf(slot.Archetype, ti);
+            int col = WorldOps.ColumnOf(a, ti);
             if (col < 0) WorldOps.ThrowMissing(e, ti);
-            if (size > 0)
-                Mem.CopySmall((byte*)slot.Chunk + slot.Archetype->Offsets[col] + r->Row * size, p + TypedHeader, size);
+            int op = Op(p);
+            if (op == OpSet)
+            {
+                if (size > 0)
+                    Mem.CopySmall((byte*)slot.Chunk + a->Offsets[col] + r->Row * size, p + TypedHeader, size);
+            }
+            else if (op == OpSetEnabled)
+            {
+                int s = a->EnableSlot[col];
+                if (s < 0) ThrowNotEnableable();
+                if (!EnableOps.SetAtomic(a, slot.Chunk, s, r->Row, (*p & 16) != 0)) return;
+            }
+            else
+            {
+                if ((a->Infos[col] & ComponentType.FlagBuffer) == 0) ThrowNotBuffer();
+                BufferOps.Append(w, a, col, BufferOps.HeaderAt(a, slot.Chunk, col, r->Row), p + TypedHeader);
+            }
             ((uint*)((byte*)slot.Chunk + ChunkHeader.VersionsOffset))[col] = w->GlobalVersion;
         }
 
@@ -759,6 +888,8 @@ namespace Frent.Native
             bool destroyed = false;
             int pendingCount = 0;
             int steps = 0;
+            int appends = 0;
+            int firstCmd = first;
             ArchetypeEdge* lastEdge = null;
 
             for (int i = first; i >= 0; i = next[i])
@@ -784,6 +915,7 @@ namespace Frent.Native
                             cur = lastEdge->Dst;
                             steps++;
                             SetPending(pending, ref pendingCount, cur, type, op == OpAdd ? p + TypedHeader : null);
+                            SetPendingEnable(pending, pendingCount, type.TypeIndex, true); // a component starts enabled
                         }
                         else if (op == OpAdd)
                         {
@@ -797,11 +929,30 @@ namespace Frent.Native
                             cur = lastEdge->Dst;
                             steps++;
                             SetPending(pending, ref pendingCount, cur, type, null); // starts zeroed if it comes back
+                            SetPendingEnable(pending, pendingCount, type.TypeIndex, true); // and enabled
                         }
                         break;
                     case OpSet:
                         if (!has) WorldOps.ThrowMissing(e, type.TypeIndex);
                         SetPending(pending, ref pendingCount, cur, type, p + TypedHeader);
+                        break;
+                    case OpSetEnabled:
+                    {
+                        if (!has) WorldOps.ThrowMissing(e, type.TypeIndex);
+                        int ecol = WorldOps.ColumnOf(cur, type.TypeIndex);
+                        if (cur->EnableSlot[ecol] < 0) ThrowNotEnableable();
+                        if (FindPending(pending, pendingCount, type.TypeIndex) < 0)
+                        {
+                            SetPending(pending, ref pendingCount, cur, new ComponentType(type.TypeIndex, cur->Sizes[ecol], 1), null);
+                            pending[pendingCount - 1].Flags = 0; // enable only, no value write
+                        }
+                        SetPendingEnable(pending, pendingCount, type.TypeIndex, (*p & 16) != 0);
+                        break;
+                    }
+                    case OpAppend:
+                        if (!has) WorldOps.ThrowMissing(e, type.TypeIndex);
+                        if ((cur->Infos[WorldOps.ColumnOf(cur, type.TypeIndex)] & ComponentType.FlagBuffer) == 0) ThrowNotBuffer();
+                        appends++;
                         break;
                     default:
                         ThrowCorrupt();
@@ -876,14 +1027,64 @@ namespace Frent.Native
                 int col = WorldOps.ColumnOf(cur, pending[i].TypeIndex);
                 if (col < 0) continue; // removed again
                 int size = pending[i].Size;
-                if (size > 0)
+                int flags = pending[i].Flags;
+                if (size > 0 && (flags & PendingWrite) != 0)
                 {
                     byte* dst = cb + cur->Offsets[col] + row * size;
                     if (pending[i].Value != null) Mem.CopySmall(dst, pending[i].Value, size);
-                    else if (!deferred) Mem.Clear(dst, size); // a created entity is already zeroed
+                    else if (!deferred)
+                    {
+                        // removed and added again: a buffer that was on the entity before still owns its heap block
+                        if ((cur->Infos[col] & ComponentType.FlagBuffer) != 0 && WorldOps.OffsetOf(src, pending[i].TypeIndex) >= 0)
+                            BufferOps.FreeHeader(w->Allocator, (BufferHeader*)dst, cur->Infos[col] >> 8, BufferOps.HeapAlign(cur, col));
+                        Mem.Clear(dst, size); // a created entity is already zeroed
+                    }
+                }
+                if ((flags & PendingEnable) != 0)
+                {
+                    int s = cur->EnableSlot[col];
+                    if (s >= 0) EnableOps.SetAtomic(cur, chunk, s, row, (flags & PendingEnabledOn) != 0);
                 }
                 if (bumpVersions) versions[col] = version;
             }
+
+            if (appends > 0)
+            {
+                // an append survives unless the buffer is removed later in the group (removing drops its elements)
+                for (int i = firstCmd; i >= 0; i = next[i])
+                {
+                    byte* p = cmds[i];
+                    if (Op(p) != OpAppend) continue;
+                    int ti = *(ushort*)(p + 9);
+                    int col = WorldOps.ColumnOf(cur, ti);
+                    if (col < 0) continue;
+                    bool removedLater = false;
+                    for (int j = next[i]; j >= 0; j = next[j])
+                    {
+                        byte* q = cmds[j];
+                        if (Op(q) == OpRemove && *(ushort*)(q + 9) == ti) { removedLater = true; break; }
+                    }
+                    if (removedLater) continue;
+                    BufferOps.Append(w, cur, col, BufferOps.HeaderAt(cur, chunk, col, row), p + TypedHeader);
+                    if (bumpVersions) versions[col] = version;
+                }
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int FindPending(EcbPending* pending, int count, int typeIndex)
+        {
+            for (int i = 0; i < count; i++)
+                if (pending[i].TypeIndex == typeIndex) return i;
+            return -1;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void SetPendingEnable(EcbPending* pending, int count, int typeIndex, bool enabled)
+        {
+            int k = FindPending(pending, count, typeIndex);
+            if (k < 0) return;
+            pending[k].Flags = (pending[k].Flags & PendingWrite) | PendingEnable | (enabled ? PendingEnabledOn : 0);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -894,6 +1095,7 @@ namespace Frent.Native
                 if (pending[i].TypeIndex == type.TypeIndex)
                 {
                     pending[i].Value = value;
+                    pending[i].Flags |= PendingWrite;
                     return;
                 }
             }
@@ -909,6 +1111,7 @@ namespace Frent.Native
             pending[count].TypeIndex = type.TypeIndex;
             pending[count].Size = type.Size;
             pending[count].Value = value;
+            pending[count].Flags = PendingWrite;
             count++;
         }
     }

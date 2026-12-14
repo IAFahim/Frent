@@ -13,10 +13,14 @@ Burst compiler. It sits beside managed Frent and does not depend on it.
   and row, plus version) in the entity table. The `Entity` handle is 8 bytes (32-bit index, 32-bit version).
 * Bulk operations work on whole chunks: `CreateEntities`, `DestroyEntities(query)`, and `AddComponent`/`RemoveComponent`
   by query, which relabels chunks in place when only a tag changes.
+* Enableable components (`IEnableableComponent`) and dynamic buffers (`IBufferElementData`, `DynamicBuffer<T>`) follow
+  Unity's model: per-row enabled bits that queries filter on, and per-entity arrays stored inline in the chunk that
+  spill to the native heap. See "Enableable components and dynamic buffers" below.
 * `DESIGN.md` is the API contract. Its "As built" section lists the implementation choices and the small deviations.
 * `Frent.Native.Perf/results-native.md` holds the benchmark numbers. The harness mirrors `Frent.Perf`.
   `Frent.Native.Perf/results-storage-before-after.md` compares the storage rework with the previous layout.
   `results-mt.md` holds the multithreading, command buffer and system numbers (`-- --mt <label>`).
+  `results-parity.md` holds the enableable-component and buffer numbers (`-- <label> --parity`).
 
 ## Quick start
 
@@ -77,6 +81,62 @@ ecb.Playback(ref world);
 ecb.Dispose();
 world.Dispose();   // frees every chunk, table and query
 ```
+
+## Enableable components and dynamic buffers
+
+```csharp
+struct Alive : IEnableableComponent { public int Hp; }      // rows carry an enabled bit; new rows start enabled
+[InternalBufferCapacity(8)]                                  // elements stored in the chunk before spilling to the heap
+struct Waypoint : IBufferElementData { public float X, Y; }
+
+Entity e = world.CreateEntity(new Position(), new Alive { Hp = 3 });
+world.SetComponentEnabled<Alive>(e, false);                 // no structural change, no row move
+bool on = world.IsComponentEnabled<Alive>(e);
+
+var alive  = world.Query().With<Position>().With<Alive>().Build();          // only rows with Alive enabled
+var dead   = world.Query().WithDisabled<Alive>().Build();                   // Alive present and disabled
+var all    = world.Query().WithPresent<Alive>().Build();                    // either state
+var noLive = world.Query().With<Position>().Without<Alive>().Build();       // Alive absent or disabled
+var raw    = world.Query().With<Alive>().WithOptions(QueryOptions.IgnoreEnabledState).Build();
+int n = alive.CalculateEntityCount();                       // counts enabled rows; ...WithoutFiltering() counts all
+
+// From jobs: ComponentLookup toggles atomically; chunk jobs ask for the query's row mask
+var lookup = world.GetComponentLookup<Alive>();
+lookup.SetComponentEnabled(e, true);
+unsafe struct AliveChunks : IChunkJob
+{
+    public ComponentType Alive;
+    public void Execute(in ChunkView chunk, int chunkIndexInQuery)
+    {
+        ulong* mask = stackalloc ulong[ChunkView.EnabledMaskWords];
+        bool useMask = chunk.GetEnabledMask(mask);          // false: every row passes, no mask written
+        var it = new ChunkEntityEnumerator(useMask, mask, chunk.Count);
+        while (it.NextRun(out int start, out int end)) { /* rows [start, end) pass */ }
+    }
+}
+
+// Buffers: the ComponentType of the element type is the buffer type
+DynamicBuffer<Waypoint> path = world.AddBuffer<Waypoint>(e);
+path.Add(new Waypoint { X = 1 });
+Waypoint* p0 = path.AsPointer();                            // valid until the buffer grows or the entity moves
+var buffers = world.GetBufferLookup<Waypoint>();            // job-callable: buffers[e].Add(...), TryGetBuffer, HasBuffer
+struct Follow : IForEach<Position, DynamicBuffer<Waypoint>> // ForEach takes buffers as DynamicBuffer<E>
+{
+    public void Execute(ref Position pos, ref DynamicBuffer<Waypoint> path) { if (path.Length > 0) pos.X = path[0].X; }
+}
+
+// Command buffers: ecb.SetComponentEnabled<Alive>(e, false), ecb.AddBuffer<Waypoint>(e),
+// ecb.AppendToBuffer(e, new Waypoint()); the parallel writer has the same with a sort key and a ComponentType.
+```
+
+* Queries skip disabled rows in `ForEach`, `ScheduleParallelForEach`, entity counts and bulk operations by query. A
+  chunk whose rows all pass runs the ordinary loop; a chunk with no passing row is skipped from its per-chunk disabled
+  count without reading the bits. Chunk jobs get whole chunks and decide with `GetEnabledMask`.
+* A buffer starts inline in the chunk. When it grows past the inline capacity its elements move to one block from the
+  world's allocator. Moving the entity copies the 16-byte header and the inline bytes, never the heap block. The block
+  is freed when the buffer is removed, the entity is destroyed or the world is disposed.
+* `GetComponent<T>`, `SetComponent<T>`, `CreateEntity<T..>` and `AddComponent<T>(e, value)` throw for buffer types; use
+  `AddBuffer`, `GetBuffer` and `BufferLookup`.
 
 ## Parallel jobs and command buffers
 
@@ -160,7 +220,7 @@ systems.Run(world);   // the two run at the same time; then each system's comman
 | `EntityArchetype` | `Archetype` |
 | `ArchetypeChunk` (16 KiB) | `ChunkView` (16 KiB chunk, SoA columns, no 128-entity cap) |
 | `EntityManager.AddComponent(query, type)` and friends | `world.AddComponent<T>(query)`, `RemoveComponent<T>(query)`, `DestroyEntities(query)` |
-| `EntityQuery`, `EntityQueryBuilder` | `NativeQuery`, `QueryBuilder` / `QueryDesc` (All, None, Any) |
+| `EntityQuery`, `EntityQueryBuilder` | `NativeQuery`, `QueryBuilder` / `QueryDesc` (All, None, Any, Disabled, Present) |
 | `IJobEntity` / `SystemAPI.Query` foreach | `IForEach<T1..T4>`, `IForEachWithEntity<T1..T4>` with `query.ForEach` |
 | `IJobChunk` | `IChunkJob` with `query.RunChunks` / `query.ScheduleParallel` |
 | Change filters (`DidChange`, `SetChangedVersionFilter`) | `ChunkView.DidChange(type, sinceVersion)`, `MarkChanged`, `world.GlobalVersion` |
@@ -168,7 +228,12 @@ systems.Run(world);   // the two run at the same time; then each system's comman
 | `EntityCommandBuffer`, `.AsParallelWriter()` with sort keys | `EntityCommandBuffer`, `.AsParallelWriter()` with sort keys |
 | `ISystem`, system groups, `JobHandle` dependencies | `ISystem`, `SystemDesc`, `SystemScheduler`, `DependencyHandle` |
 | `IJobParallelFor` | `IParallelForJob` with `NativeJobs.ParallelFor` |
-| Shared components, enableable components, buffers, blobs | not implemented |
+| `IEnableableComponent`, `SetComponentEnabled`, `IsComponentEnabled` | same names, on `NativeWorld`, `ComponentLookup<T>`, `ChunkView` and the command buffer |
+| `WithDisabled`, `WithPresent`, `EntityQueryOptions.IgnoreComponentEnabledState` | `WithDisabled`, `WithPresent`, `QueryOptions.IgnoreEnabledState` |
+| `IJobChunk` arguments `useEnabledMask` / `chunkEnabledMask`, `ChunkEntityEnumerator` | `ChunkView.GetEnabledMask(ulong*)` (returns useMask), `ChunkEntityEnumerator` |
+| `IBufferElementData`, `DynamicBuffer<T>`, `[InternalBufferCapacity]` | same names |
+| `BufferLookup<T>`, `BufferAccessor<T>`, `ecb.AppendToBuffer` | `BufferLookup<T>`, `ChunkView.GetBufferAccessor<T>`, `ecb.AppendToBuffer` |
+| Shared components, blob assets, cleanup components | not implemented |
 
 Some behaviour differs from Unity:
 
@@ -254,8 +319,14 @@ by reading `ComponentType<T>.Value` once on the main thread.
 ## Not done yet
 
 * It has not been compiled or run under Unity or Burst. Burst compatibility follows the rules above but is unverified.
-* Shared components, enableable components, dynamic buffers, blob assets and safety handles (job conflict detection)
-  are not implemented. The system scheduler trusts each `SystemDesc`.
+* Shared components, cleanup components, blob assets and safety handles (job conflict detection) are not implemented.
+  The system scheduler trusts each `SystemDesc`.
+* Enableable components: at most 48 enabled-state constraints per query (16 per list). Bulk add, remove and destroy
+  on a query that filters rows move the passing entities one at a time; only queries whose chunks pass whole use the
+  chunk fast paths. Chunk jobs (`RunChunks`, `ScheduleParallel`, `GetChunk`) are not filtered for you.
+* Dynamic buffers: a `DynamicBuffer<T>` handle and pointers from `AsPointer` become invalid when the entity changes
+  archetype (inline storage moves) or the buffer grows. Nothing detects a stale handle. A buffer column may take at most
+  half a chunk. The command buffer can add a buffer and append to it but cannot set or clear a whole buffer.
 * There is no per-entity change filter, only per-chunk per-column versions. Queries have no built-in change or order filters.
 * Queries and archetypes are never freed before the world is disposed. Empty chunks are pooled until `TrimFreeChunks()`.
 * `ScheduleParallel` on the `netstandard2.1` build allocates one small object per helper thread, through the

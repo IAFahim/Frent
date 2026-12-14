@@ -35,9 +35,11 @@ for withEntity in (False, True):
         name = "ForEachWithEntity" if withEntity else "ForEach"
         w(f"        /// <summary>")
         w(f"        /// Runs <paramref name=\"job\"/> for every matching entity on the calling thread (main thread). Archetypes of the")
-        w(f"        /// query that lack one of the types are skipped. Marks the columns of every visited chunk as changed with the")
-        w(f"        /// current global version. Tag (zero-size) types are not allowed.")
+        w(f"        /// query that lack one of the types are skipped, and so are rows filtered out by the enabled state of enableable")
+        w(f"        /// components. Marks the columns of every visited chunk as changed with the current global version. Tag")
+        w(f"        /// (zero-size) types are not allowed; pass a dynamic buffer as <c>DynamicBuffer&lt;TElement&gt;</c>.")
         w(f"        /// </summary>")
+        w("        [SkipLocalsInit]")
         w(f"        public readonly void {name}<TJob, {tps}>(ref TJob job) where TJob : struct, {iface} {cons}")
         w("        {")
         for i in range(1, n+1):
@@ -47,9 +49,24 @@ for withEntity in (False, True):
         dups = [f"t{i}.TypeIndex == t{j}.TypeIndex" for i in range(1, n+1) for j in range(i+1, n+1)]
         if dups:
             w(f"            if ({' || '.join(dups)}) ThrowDuplicate();")
+        for i in range(1, n+1):
+            w(f"            if (t{i}.IsBuffer != ParamKind<T{i}>.IsBuffer) ForEachArg.Check<T{i}>(t{i});")
         w("            WorldOps.UpdateMatches(_world, _query);")
         w("            QueryData* q = _query;")
-        w("            uint version = _world->GlobalVersion;")
+        w("            WorldData* world = _world;")
+        w("            uint version = world->GlobalVersion;")
+        if withEntity:
+            w("            EntityRecord* table = world->Entities;")
+        for i in range(1, n+1):
+            w(f"            T{i} tmp{i} = default;")
+        w("            FilterScratch scratch;")
+        w("            ArchFilter* filter = null;")
+        w("            ulong* mask = null;")
+        w("            if ((q->FilterCount | q->HasEnableableAny) != 0)")
+        w("            {")
+        w("                filter = &scratch.Filter;")
+        w("                mask = scratch.Mask;")
+        w("            }")
         w("            for (int ai = 0; ai < q->MatchCount; ai++)")
         w("            {")
         w("                ArchetypeData* a = q->Matches[ai];")
@@ -60,26 +77,55 @@ for withEntity in (False, True):
         w(f"                if ({miss}) continue;")
         for i in range(1, n+1):
             w(f"                int off{i} = a->Offsets[col{i}];")
+            w(f"                int s{i} = a->Sizes[col{i}];")
         if withEntity:
             w("                int offE = a->EntityOffset;")
-            w("                EntityRecord* table = _world->Entities;")
+        w("                bool filtered = false;")
+        w("                if (filter != null && a->EnableableCount != 0)")
+        w("                {")
+        w("                    EnableOps.Resolve(q, a, filter);")
+        w("                    filtered = filter->Active != 0;")
+        w("                }")
         w("                for (int ci = 0; ci < a->ChunkCount; ci++)")
         w("                {")
         w("                    byte* chunk = (byte*)a->Chunks[ci];")
         w("                    int count = ((ChunkHeader*)chunk)->Count;")
+        w("                    bool masked = false;")
+        w("                    if (filtered)")
+        w("                    {")
+        w("                        int r = EnableOps.Evaluate(filter, a, (ChunkHeader*)chunk, mask);")
+        w("                        if (r == 0) continue;")
+        w("                        masked = r > 0;")
+        w("                    }")
         for i in range(1, n+1):
-            w(f"                    T{i}* p{i} = (T{i}*)(chunk + off{i});")
+            w(f"                    byte* p{i} = chunk + off{i};")
         if withEntity:
             w("                    int* pe = (int*)(chunk + offE);")
-        refs = ", ".join(f"ref p{i}[i]" for i in range(1, n+1))
-        w("                    for (int i = 0; i < count; i++)")
-        if withEntity:
-            w("                    {")
-            w("                        int idx = pe[i];")
-            w(f"                        job.Execute(new Entity(idx, table[idx].Version), {refs});")
-            w("                    }")
-        else:
-            w(f"                        job.Execute({refs});")
+        refs = ", ".join(f"ref ForEachArg.Get<T{i}>(p{i}, i, s{i}, &tmp{i}, world)" for i in range(1, n+1))
+        # Two loops: the unmasked one is the plain pre-enableable loop; the masked one walks runs of enabled rows.
+        # Run bounds are copied out of the `out` locals so the inner loop bound stays in a register.
+        def body(ind):
+            if withEntity:
+                w(ind + "{")
+                w(ind + "    int idx = pe[i];")
+                w(ind + f"    job.Execute(new Entity(idx, table[idx].Version), {refs});")
+                w(ind + "}")
+            else:
+                w(ind + f"job.Execute({refs});")
+        w("                    if (!masked)")
+        w("                    {")
+        w("                        for (int i = 0; i < count; i++)")
+        body("                            ")
+        w("                    }")
+        w("                    else")
+        w("                    {")
+        w("                        int pos = 0;")
+        w("                        while (EnableOps.NextRun(mask, ref pos, count, out int runStart, out int runEnd))")
+        w("                        {")
+        w("                            for (int i = runStart, e = runEnd; i < e; i++)")
+        body("                                ")
+        w("                        }")
+        w("                    }")
         w("                    uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);")
         for i in range(1, n+1):
             w(f"                    versions[col{i}] = version;")
