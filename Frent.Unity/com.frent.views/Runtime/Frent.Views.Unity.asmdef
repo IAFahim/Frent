@@ -1,0 +1,19 @@
+{
+    "name": "Frent.Views.Unity",
+    "rootNamespace": "Frent.Unmanaged.UnityBridge",
+    "references": [
+        "Unity.Burst",
+        "Unity.Collections"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": true,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "Frent.dll"
+    ],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

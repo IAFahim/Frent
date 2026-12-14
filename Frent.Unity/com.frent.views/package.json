@@ -1,0 +1,18 @@
+{
+  "name": "com.frent.views",
+  "displayName": "Frent World Views for Unity",
+  "version": "0.1.0-preview.1",
+  "unity": "2022.3",
+  "description": "Runs Burst jobs over the unmanaged components of an ordinary Frent World without copying them: job wrappers over Frent's NativeQueryView (per archetype, or per batch of rows) and NativeComponentLookup. Needs the precompiled Frent.dll (netstandard2.1) and its dependencies in Runtime/Plugins.",
+  "keywords": [
+    "ecs",
+    "burst",
+    "jobs",
+    "frent"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "com.unity.burst": "1.8.12",
+    "com.unity.collections": "2.1.4"
+  }
+}

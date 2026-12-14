@@ -30,10 +30,17 @@ Frent.Unity/
     Tests/Editor/              EditMode tests (asmdef Frent.Native.Unity.Tests.Editor)
     Tests/Runtime/             PlayMode tests (asmdef Frent.Native.Unity.Tests)
     Samples~/BurstMovement/    one sample, imported from the Package Manager
+  com.frent.views/             a second UPM package: Burst jobs over an ordinary Frent World (see "Frent World views")
+    package.json
+    Runtime/                   Frent.Views.Unity.asmdef and the glue
+    Runtime/Plugins/           put Frent.dll and its dependencies here (see its README.md)
+    Tests/Editor/              EditMode tests (asmdef Frent.Views.Unity.Tests.Editor)
   CompileCheck/                .NET projects that compile the package without Unity (outside the package on purpose)
 ```
 
-The package root is `com.frent.native/`, not `Frent.Unity/`, so that Unity never imports `CompileCheck/` or these docs.
+The package roots are `com.frent.native/` and `com.frent.views/`, not `Frent.Unity/`, so that Unity never imports
+`CompileCheck/` or these docs. The two packages are independent: install `com.frent.views` only if you use the managed
+Frent library, so that a project that uses only Frent.Native never needs `Frent.dll`.
 
 ## Versions
 
@@ -248,9 +255,68 @@ The commands use `scripts/unity-batch.sh` from the owner's unity-cli-skill repo
 
 9. Delete the scratch project's `Builds/` and `Library/Bee` when you are done.
 
+## Frent World views (`com.frent.views`)
+
+The managed Frent library keeps unmanaged component columns and entity rows in native memory, behind one native
+header per archetype. `Frent.Unmanaged.NativeQueryView` (in `Frent.dll`) is a blittable handle over the headers of the
+archetypes that match a `Query`, with the column index of each requested component per archetype and a split of the
+rows into batches that never cross an archetype. A Burst job reads and writes the columns in place; nothing is copied.
+
+```csharp
+[assembly: RegisterGenericJobType(typeof(ViewForEachJob<Move, Position, Velocity>))]
+
+public struct Move : IAction<Position, Velocity>          // Frent.Systems.IAction, the same functor as query.Inline
+{
+    public float Seconds;
+    public void Run(ref Position p, ref Velocity v) { p.X += v.X * Seconds; }
+}
+
+Query movers = world.CreateQuery().With<Position>().With<Velocity>().Build();
+NativeQueryView view = movers.CreateNativeView<Position, Velocity>(rowsPerBatch: 1024); // slot 0 = Position, 1 = Velocity
+JobHandle handle = view.ScheduleForEach<Move, Position, Velocity>(new Move { Seconds = Time.deltaTime });
+handle.Complete();          // before any structural change of the world
+view.Dispose();             // main thread, after the jobs, before the world
+```
+
+Wrappers (namespace `Frent.Unmanaged.UnityBridge`):
+
+- `ScheduleForEach<TJob, T1..T3>` / `ViewForEachJob<TJob, T1..T3>`: `IAction<T1..>` per row, one parallel-for index
+  per batch of rows.
+- `ScheduleForEachWithEntity<TJob, T1..T3>` / `ViewForEachWithEntityJob<...>`: `IEntityAction<T1..>`, with the row's
+  `Entity`.
+- `ScheduleArchetypes<TJob>`, `RunArchetypesBurst<TJob>` / `ArchetypeViewJobParallel<TJob>`: an `INativeArchetypeJob`
+  once per archetype; it gets a `NativeArchetypeView` with `Count`, `GetComponents<T>(slot)`,
+  `GetComponents<T>(ComponentID)`, `GetEntity(row)`.
+- `NativeEntityLookup` (`world.CreateNativeEntityLookup()`) and `NativeComponentLookup<T>`
+  (`lookup.GetComponentLookup<T>()`): random access by `Entity` from a job. The lookup is a main-thread snapshot of the
+  entity table (12 bytes per entity id); component values are still read in place.
+
+Rules, on top of "Burst rules for your job structs" above:
+
+- Components in a view must be unmanaged and not sparse. Types with managed references keep managed arrays and are
+  rejected; queries with sparse rules are rejected.
+- A view or lookup is valid until the next structural change of the world (create, delete, add or remove a component
+  or tag, anything that grows an archetype). Complete the jobs first, then change the world, then make a new view.
+  Every schedule throws on the main thread when `view.IsValid()` is false; that check sees every moved buffer and
+  every changed row count, not a set of changes that leaves all row counts as they were.
+- Archetypes created after the view are not in it.
+- Read `Component<T>.ID` and call `GetComponentLookup<T>` on the main thread; jobs use only the captured values.
+- Dispose views and lookups on the main thread, before the world. Copies share one block; dispose one of them once.
+- Frent's own safety (the world's structural-change lock during queries) does not see jobs. Nothing detects two jobs
+  writing the same component or a structural change while a job runs.
+
+Install: build `Frent` for netstandard2.1 and copy `Frent.dll` and its dependencies into
+`com.frent.views/Runtime/Plugins` (its README.md lists them), then add the package as in "Install" above with
+`file:.../Frent.Unity/com.frent.views` and `"testables": ["com.frent.views"]`.
+
+Only Unity can verify, beyond the list in "What only Unity can verify": that Burst compiles the view code from
+`Frent.dll` (it touches only pointers, `Entity` and constant-string throws, but `Frent.dll` is a larger assembly with
+dependencies Unity must resolve), that Unity accepts Frent's netstandard2.1 dependencies next to its own copies, and the
+four EditMode tests in `com.frent.views/Tests/Editor` (expect `passed="4"`).
+
 ## Compile check details
 
-`CompileCheck/` has four .NET projects, all netstandard2.1 with `LangVersion` 9 (Unity's C# version) and
+`CompileCheck/` has six .NET projects, all netstandard2.1 with `LangVersion` 9 (Unity's C# version) and
 `TreatWarningsAsErrors`:
 
 - `UnityStubs`: the Unity, Burst, Collections and NUnit types the glue uses, written from their public API shape with
@@ -261,6 +327,9 @@ The commands use `scripts/unity-batch.sh` from the owner's unity-cli-skill repo
 - `Runtime/CompileCheck.Runtime.csproj` (assembly name `Frent.Native.Unity`): compiles `com.frent.native/Runtime/**/*.cs`.
 - `TestsAndSamples/CompileCheck.TestsAndSamples.csproj`: compiles the EditMode tests, PlayMode tests and the sample
   against the Runtime assembly.
+- `ViewsRuntime/CompileCheck.ViewsRuntime.csproj` (assembly name `Frent.Views.Unity`) and
+  `ViewsTests/CompileCheck.ViewsTests.csproj`: compile `com.frent.views` against the `Frent` project itself
+  (netstandard2.1), in both `stub` and `real` mode.
 
 `build.sh real` copies `../Frent.Native` without `bin` and `obj` to a temporary folder and builds against that copy, so
 the check never writes into the core's folder.
