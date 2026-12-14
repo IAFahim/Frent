@@ -20,21 +20,31 @@ public static unsafe partial class Program
         public NativeQuery Roots;    // LocalTransform without Parent
         public NativeQuery Leaves;   // LocalTransform with Parent
         public int Entities;
+        public readonly Random Rng = new Random(1);
+        public readonly List<Entity> RootList = new();    // roots built by the constructor (destroy cases keep it current)
+        public readonly List<Entity> ChildList = new();   // their direct children
+        public readonly List<Entity> Orphans = new();     // children of roots destroyed by the previous setup
 
-        public TransformScene(int roots, int childrenPerRoot, int chain)
+        public TransformScene(int roots, int childrenPerRoot, int chain, int grandchildren = 0)
         {
-            World = NativeWorld.Create(Math.Max(1024, roots * (childrenPerRoot + 1) + chain + 1));
+            World = NativeWorld.Create(Math.Max(1024, roots * (childrenPerRoot + 1) * (grandchildren + 1) + chain + 1));
             Parents = ParentSystem.Create(World);
             Ltw = LocalToWorldSystem.Create(World);
             All = World.Query().With<LocalTransform>().Build();
             Roots = World.Query().With<LocalTransform>().Without<Parent>().Build();
             Leaves = World.Query().With<LocalTransform>().With<Parent>().Build();
-            var rng = new Random(1);
+            var rng = Rng;
             for (int r = 0; r < roots; r++)
             {
                 Entity root = World.CreateEntity(RandomLocal(rng), new LocalToWorld());
+                RootList.Add(root);
                 for (int c = 0; c < childrenPerRoot; c++)
-                    World.CreateEntity(RandomLocal(rng), new LocalToWorld(), new Parent { Value = root });
+                {
+                    Entity child = World.CreateEntity(RandomLocal(rng), new LocalToWorld(), new Parent { Value = root });
+                    ChildList.Add(child);
+                    for (int g = 0; g < grandchildren; g++)
+                        World.CreateEntity(RandomLocal(rng), new LocalToWorld(), new Parent { Value = child });
+                }
             }
             if (chain > 0)
             {
@@ -52,6 +62,46 @@ public static unsafe partial class Program
         {
             Parents.Run(World);
             Ltw.Run(World, options);
+        }
+
+        /// <summary>Destroys <paramref name="n"/> random direct children and attaches as many new ones to random roots.</summary>
+        public void ChurnChildren(int n)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                int k = Rng.Next(ChildList.Count);
+                World.DestroyEntity(ChildList[k]);
+                ChildList[k] = World.CreateEntity(RandomLocal(Rng), new LocalToWorld(),
+                    new Parent { Value = RootList[Rng.Next(RootList.Count)] });
+            }
+        }
+
+        /// <summary>
+        /// Gives the orphans of the previous call new roots (same fan-out), then destroys <paramref name="n"/> random roots
+        /// (their children become orphans in the timed update). Keeps the root and child counts constant.
+        /// </summary>
+        public void ChurnRoots(int n, int fanOut)
+        {
+            for (int i = 0; i < Orphans.Count; i += fanOut)
+            {
+                Entity root = World.CreateEntity(RandomLocal(Rng), new LocalToWorld());
+                RootList.Add(root);
+                for (int j = i; j < Math.Min(Orphans.Count, i + fanOut); j++) World.AddComponent(Orphans[j], new Parent { Value = root });
+            }
+            Orphans.Clear();
+            for (int i = 0; i < n; i++)
+            {
+                int k = Rng.Next(RootList.Count);
+                Entity root = RootList[k];
+                RootList[k] = RootList[^1];
+                RootList.RemoveAt(RootList.Count - 1);
+                if (World.HasBuffer<Child>(root))
+                {
+                    DynamicBuffer<Child> kids = World.GetBuffer<Child>(root);
+                    for (int j = 0; j < kids.Length; j++) Orphans.Add(kids[j].Value);
+                }
+                World.DestroyEntity(root);
+            }
         }
 
         public void Mark(NativeQuery q)
@@ -86,8 +136,11 @@ public static unsafe partial class Program
         };
 
         void Scene(string name, int roots, int children, int chain, params (string What, Action<TransformScene>? Change)[] cases)
+            => SceneG(name, roots, children, chain, 0, cases);
+
+        void SceneG(string name, int roots, int children, int chain, int grandchildren, params (string What, Action<TransformScene>? Change)[] cases)
         {
-            using var scene = new TransformScene(roots, children, chain);
+            using var scene = new TransformScene(roots, children, chain, grandchildren);
             foreach (var (what, change) in cases)
                 foreach (var (tname, opts) in threadings)
                 {
@@ -108,6 +161,18 @@ public static unsafe partial class Program
             ("all changed", s => s.Mark(s.All)),
             ("roots changed (children follow)", s => s.Mark(s.Roots)),
             ("children changed", s => s.Mark(s.Leaves)));
+        // destroy-heavy frames: 1% of the children destroyed and replaced, or 10 roots destroyed (100 orphans) and the
+        // previous frame's orphans attached to 10 new roots
+        Scene("10k roots x 10 children, destroys", 10_000, 10, 0,
+            ("1k children destroyed + 1k attached", s => s.ChurnChildren(1000)),
+            ("10 roots destroyed + 100 orphans reattached", s => s.ChurnRoots(10, 10)));
+        // wide: one root with 100k children; and 10 roots, each with one child that has 10k children
+        Scene("1 root x 100k children", 1, 100_000, 0,
+            ("no change", null),
+            ("root changed", s => s.Mark(s.Roots)),
+            ("children changed", s => s.Mark(s.Leaves)));
+        SceneG("10 roots x 1 x 10k grandchildren", 10, 1, 0, 10_000,
+            ("root changed", s => s.Mark(s.Roots)));
         Scene("chain of 1000", 0, 0, 1000,
             ("no change", null),
             ("root changed", s => s.Mark(s.Roots)));

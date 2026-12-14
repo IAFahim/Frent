@@ -192,6 +192,8 @@ public unsafe class TransformSystemTests : WorldTest
                 l.Add(e);
             }
         Assert.That(World.Query().With<PreviousParent>().Without<Parent>().Build().CalculateEntityCount(), Is.Zero);
+        Assert.That(World.Query().With<CleanupEntity>().Build().CalculateEntityCount(), Is.Zero,
+            "the sync frees every destroyed child and parent");
         int holders = 0;
         foreach (ChunkView chunk in World.Query().With<Child>().Build().GetChunkIterator())
             for (int i = 0; i < chunk.Count; i++)
@@ -671,7 +673,7 @@ public unsafe class TransformSystemTests : WorldTest
         {
             for (int op = 0; op < 12; op++)
             {
-                live.RemoveAll(e => !World.Exists(e));
+                live.RemoveAll(e => !IsLive(e));
                 if (live.Count < 10) live.AddRange(BuildForest(World, rng, 5, 2));
                 Entity e = live[rng.Next(live.Count)];
                 switch (rng.Next(9))
@@ -702,12 +704,300 @@ public unsafe class TransformSystemTests : WorldTest
         }
     }
 
+    [Test]
+    public void DestroyedChildrenAndParentsWaitForTheSync()
+    {
+        var rng = new Random(30);
+        Entity a = Node(rng, default), b = Node(rng, a), c = Node(rng, b), d = Node(rng, c);
+        Update();
+        World.DestroyEntity(b); // mid-chain: child of a, parent of c
+        Assert.That(World.Exists(b), Is.True, "pending: PreviousParent and Child are cleanup components");
+        Assert.That(World.HasComponent<CleanupEntity>(b), Is.True);
+        Assert.That(World.HasComponent<PreviousParent>(b), Is.True);
+        Assert.That(World.HasBuffer<Child>(b), Is.True);
+        Assert.That(World.HasComponent<LocalToWorld>(b), Is.False);
+        Update();
+        Assert.That(World.Exists(b), Is.False, "the sync frees it");
+        Assert.That(World.HasBuffer<Child>(a), Is.False, "a lost its only child");
+        Assert.That(World.HasComponent<Parent>(c), Is.False, "c is a root now");
+        Assert.That(World.GetComponent<Parent>(d).Value, Is.EqualTo(c));
+        CheckInvariants();
+        CheckAgainstReference();
+    }
+
+    [Test]
+    public void OtherCleanupComponentsKeepTheEntityPending()
+    {
+        var rng = new Random(31);
+        Entity a = Node(rng, default), b = Node(rng, a), c = Node(rng, b);
+        World.AddComponent(b, new CleanupA(7));
+        Update();
+        World.DestroyEntity(b);
+        Update();
+        Assert.That(World.Exists(b), Is.True);
+        Assert.That(World.HasComponent<PreviousParent>(b) || World.HasBuffer<Child>(b), Is.False, "the transform state is freed");
+        Assert.That(World.GetComponent<CleanupA>(b).V, Is.EqualTo(7));
+        Assert.That(World.HasBuffer<Child>(a), Is.False);
+        Assert.That(World.HasComponent<Parent>(c), Is.False);
+        World.RemoveComponent<CleanupA>(b);
+        Assert.That(World.Exists(b), Is.False);
+        CheckInvariants();
+    }
+
+    [Test]
+    public void AttachingToADestroyedParentOrphans()
+    {
+        var rng = new Random(32);
+        Entity a = Node(rng, default), b = Node(rng, a), x = Node(rng, default), y = Node(rng, default);
+        Update();
+        World.DestroyEntity(a);                                 // pending: holds b in its Child buffer
+        World.AddComponent(x, new Parent { Value = a });        // new child of a pending parent
+        World.SetComponent(b, new Parent { Value = y });        // b moves away from a in the same frame
+        Update();
+        Assert.That(World.HasComponent<Parent>(x), Is.False);
+        Assert.That(World.GetComponent<Parent>(b).Value, Is.EqualTo(y));
+        Assert.That(Children(y), Is.EqualTo(new[] { b }));
+        Assert.That(World.Exists(a), Is.False);
+        CheckInvariants();
+        CheckAgainstReference();
+    }
+
+    [Test]
+    public void DestroyingAWholeSubtreeAndCommandBufferDestroys()
+    {
+        var rng = new Random(33);
+        Entity a = Node(rng, default), b = Node(rng, a), c = Node(rng, b), d = Node(rng, b), e = Node(rng, a);
+        Update();
+        var ecb = World.CreateCommandBuffer();
+        try
+        {
+            ecb.DestroyEntity(b);
+            ecb.DestroyEntity(c);
+            ecb.DestroyEntity(d);
+            ecb.Playback(ref World);
+        }
+        finally { ecb.Dispose(); }
+        Update();
+        Assert.That(World.Exists(b) || World.Exists(c) || World.Exists(d), Is.False);
+        Assert.That(Children(a), Is.EqualTo(new[] { e }));
+        CheckInvariants();
+        // destroy by query: every entity of the hierarchy at once
+        World.DestroyEntities(World.Query().With<LocalToWorld>().Build());
+        Assert.That(World.EntityCount, Is.GreaterThan(0), "a and e wait for the sync");
+        Update();
+        Assert.That(World.EntityCount, Is.Zero);
+    }
+
+    [Test]
+    public void InstantiatedChildAndParentRegisterCorrectly()
+    {
+        var rng = new Random(34);
+        Entity a = Node(rng, default), b = Node(rng, a);
+        Update();
+        Entity b2 = World.Instantiate(b);   // copies Parent and the (cleanup) PreviousParent
+        Entity a2 = World.Instantiate(a);   // copies the (cleanup) Child buffer, which names b
+        Update();
+        CheckInvariants();
+        Assert.That(Children(a), Is.EqualTo(new[] { b, b2 }));
+        Assert.That(World.HasBuffer<Child>(a2), Is.False, "the copy's foreign entries are dropped");
+        World.DestroyEntity(b);
+        Update();
+        Assert.That(Children(a), Is.EqualTo(new[] { b2 }));
+        CheckInvariants();
+        CheckAgainstReference();
+    }
+
+    /// <summary>
+    /// Random edits, destroys included (leaves, parents, mid-chain nodes, whole subtrees, by command buffer), checked
+    /// after every update against a plain model of the Parent relation: which entities exist, who is whose parent, and
+    /// the children of every parent. With <paramref name="keepWorld"/> (no PostTransformMatrix, so world matrices stay
+    /// decomposable) orphans of destroyed parents must keep their world matrix.
+    /// </summary>
+    [Test]
+    public void FuzzAgainstModel([Values(1, 2, 3, 4)] int seed, [Values] bool keepWorld)
+    {
+        var rng = new Random(500 + seed);
+        _parents.KeepWorldTransformOfOrphans = keepWorld;
+        var model = new Dictionary<Entity, Entity>();   // live entity -> declared Parent (Entity.Null: none)
+        var keep = new HashSet<Entity>();               // entities that also hold a user cleanup component
+        var hasParent = new HashSet<Entity>();
+        Entity NewNode(Entity parent)
+        {
+            Entity e = World.CreateEntity(TransformMathTests.RandomTransform(rng), new LocalToWorld());
+            model[e] = Entity.Null;
+            if (!parent.IsNull) { World.AddComponent(e, new Parent { Value = parent }); model[e] = parent; hasParent.Add(e); }
+            if (!keepWorld && rng.Next(8) == 0) World.AddComponent(e, PostTransformMatrix.Scale(new float3(1, 2, 0.5f)));
+            if (rng.Next(10) == 0) { World.AddComponent(e, new CleanupA(1)); keep.Add(e); }
+            return e;
+        }
+        Entity Pick() { var l = model.Keys.ToList(); return l[rng.Next(l.Count)]; }
+        bool ModelCycle(Entity child, Entity parent)
+        {
+            for (Entity x = parent; !x.IsNull && model.ContainsKey(x); x = model[x])
+                if (x == child) return true;
+            return false;
+        }
+        void Destroy(Entity e, EntityCommandBuffer? ecb)
+        {
+            if (ecb.HasValue) ecb.Value.DestroyEntity(e); else World.DestroyEntity(e);
+            model.Remove(e);
+        }
+
+        for (int i = 0; i < 30; i++) NewNode(model.Count > 0 && rng.Next(3) > 0 ? Pick() : Entity.Null);
+        Update();
+        for (int frame = 0; frame < 50; frame++)
+        {
+            var ecb = World.CreateCommandBuffer();
+            try
+            {
+                for (int op = 0; op < 14; op++)
+                {
+                    if (model.Count < 15) { NewNode(model.Count > 0 ? Pick() : Entity.Null); continue; }
+                    Entity e = Pick();
+                    switch (rng.Next(12))
+                    {
+                        case 0: NewNode(Entity.Null); break;
+                        case 1: NewNode(e); break;
+                        case 2: // reparent (no cycles)
+                        {
+                            Entity p = Pick();
+                            if (ModelCycle(e, p)) break;
+                            World.AddComponent(e, new Parent { Value = p });
+                            model[e] = p;
+                            break;
+                        }
+                        case 3: World.RemoveComponent<Parent>(e); model[e] = Entity.Null; break;
+                        case 4: Destroy(e, null); break;                                   // any node
+                        case 5: Destroy(e, ecb); break;                                    // by command buffer
+                        case 6: // a whole subtree in one frame
+                        {
+                            var sub = model.Keys.Where(x => IsUnder(model, x, e)).ToList();
+                            foreach (Entity x in sub) Destroy(x, null);
+                            Destroy(e, null);
+                            break;
+                        }
+                        case 7: // a parent that is destroyed and named as a new parent in the same frame
+                        {
+                            Entity other = Pick();
+                            if (other == e) break;
+                            Destroy(e, null);
+                            World.AddComponent(other, new Parent { Value = e });
+                            model[other] = e; // resolved to Null by the sync
+                            break;
+                        }
+                        case 8: // copy (instantiate): Parent, PreviousParent and Child are copied
+                        {
+                            Entity copy = World.Instantiate(e);
+                            model[copy] = model[e];
+                            if (World.HasComponent<CleanupA>(copy)) keep.Add(copy);
+                            break;
+                        }
+                        case 9: // a Parent set to Null
+                            if (World.HasComponent<Parent>(e)) { World.SetComponent(e, new Parent { Value = Entity.Null }); model[e] = Entity.Null; }
+                            break;
+                        case 10: World.SetComponent(e, TransformMathTests.RandomTransform(rng)); break;
+                        default: World.AddComponent<Frent.Native.Tests.TagA>(e); break;
+                    }
+                    // Remove/Set of Parent on an entity without it is a no-op in the model too
+                    if (model.TryGetValue(e, out Entity declared) && !World.HasComponent<Parent>(e) && !declared.IsNull)
+                        model[e] = Entity.Null;
+                }
+                ecb.Playback(ref World);
+            }
+            finally { ecb.Dispose(); }
+
+            // the model's sync: a Parent that is null, itself or not alive is dropped (one pass: orphaning kills nobody)
+            var orphansOfDestroyed = new Dictionary<Entity, float4x4>();
+            foreach (Entity e in model.Keys.ToList())
+            {
+                Entity p = model[e];
+                if (p.IsNull) continue;
+                if (p == e || !model.ContainsKey(p))
+                {
+                    model[e] = Entity.Null;
+                    // registered last frame under a parent that is gone now: keeps its world matrix with keepWorld
+                    if (World.HasComponent<PreviousParent>(e) && World.GetComponent<PreviousParent>(e).Value == p
+                        && World.GetComponent<PreviousParent>(e).IsFor(e) && World.GetComponent<Parent>(e).Value == p)
+                        orphansOfDestroyed[e] = World.GetComponent<LocalToWorld>(e).Value;
+                }
+            }
+
+            Update(frame % 3 == 0 ? new ScheduleOptions { MinItemsPerThread = 1 } : default);
+
+            // compare with the model
+            foreach (var (e, p) in model)
+            {
+                Assert.That(IsLive(e), Is.True, $"frame {frame}: {e} should be live");
+                if (p.IsNull) Assert.That(World.HasComponent<Parent>(e), Is.False, $"frame {frame}: {e} should be a root");
+                else Assert.That(World.GetComponent<Parent>(e).Value, Is.EqualTo(p), $"frame {frame}: parent of {e}");
+                var expectedKids = model.Where(kv => kv.Value == e).Select(kv => kv.Key).ToList();
+                Assert.That(Children(e), Is.EquivalentTo(expectedKids), $"frame {frame}: children of {e}");
+            }
+            foreach (ChunkView chunk in World.Query().With<CleanupEntity>().Build().GetChunkIterator())
+                for (int i = 0; i < chunk.Count; i++)
+                {
+                    Entity x = chunk.Entities[i];
+                    Assert.That(keep.Contains(x), Is.True, "only user cleanup components keep a destroyed entity");
+                    Assert.That(World.HasComponent<PreviousParent>(x) || World.HasBuffer<Child>(x), Is.False);
+                }
+            CheckInvariantsLive();
+            CheckAgainstReference();
+            if (keepWorld)
+                foreach (var (e, before) in orphansOfDestroyed)
+                {
+                    float4x4 now = World.GetComponent<LocalToWorld>(e).Value;
+                    float* p0 = (float*)&before, p1 = (float*)&now;
+                    for (int k = 0; k < 16; k++)
+                        Assert.That(p1[k], Is.EqualTo(p0[k]).Within(2e-3f * (1 + MathF.Abs(p0[k]))), $"frame {frame}: orphan {e} keeps its world matrix");
+                }
+        }
+        // free the user cleanup components of destroyed entities
+        World.RemoveComponent<CleanupA>(World.Query().With<CleanupA>().With<CleanupEntity>().Build());
+    }
+
+    static bool IsUnder(Dictionary<Entity, Entity> model, Entity x, Entity root)
+    {
+        for (int guard = 0; model.TryGetValue(x, out Entity p) && !p.IsNull && guard < 10_000; guard++)
+        {
+            if (p == root) return true;
+            x = p;
+        }
+        return false;
+    }
+
+    /// <summary><see cref="CheckInvariants"/> for worlds that may hold pending entities with user cleanup components.</summary>
+    void CheckInvariantsLive()
+    {
+        var expected = new Dictionary<Entity, List<Entity>>();
+        foreach (ChunkView chunk in World.Query().With<Parent>().Build().GetChunkIterator())
+            for (int i = 0; i < chunk.Count; i++)
+            {
+                Entity e = chunk.Entities[i];
+                Entity p = World.GetComponent<Parent>(e).Value;
+                Assert.That(IsLive(p), Is.True, "a child points at a dead parent after the sync");
+                Assert.That(World.GetComponent<PreviousParent>(e).Value, Is.EqualTo(p));
+                if (!expected.TryGetValue(p, out var l)) expected[p] = l = new List<Entity>();
+                l.Add(e);
+            }
+        Assert.That(World.Query().With<PreviousParent>().Without<Parent>().Build().CalculateEntityCount(), Is.Zero);
+        foreach (ChunkView chunk in World.Query().With<Child>().Build().GetChunkIterator())
+            for (int i = 0; i < chunk.Count; i++)
+            {
+                Entity h = chunk.Entities[i];
+                Assert.That(expected.ContainsKey(h), Is.True, "an entity without children keeps a Child buffer");
+                Assert.That(Children(h), Is.EquivalentTo(expected[h]));
+            }
+    }
+
+    /// <summary>Exists and is not pending cleanup (a destroyed child or parent waits for the ParentSystem).</summary>
+    bool IsLive(Entity e) => World.Exists(e) && !World.HasComponent<CleanupEntity>(e);
+
     bool IsDescendantOrSelf(Entity candidate, Entity root)
     {
         for (Entity x = candidate; ; )
         {
             if (x == root) return true;
-            if (!World.Exists(x) || !World.HasComponent<Parent>(x)) return false;
+            if (!IsLive(x) || !World.HasComponent<Parent>(x)) return false;
             x = World.GetComponent<Parent>(x).Value;
         }
     }

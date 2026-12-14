@@ -165,11 +165,12 @@ namespace Frent.Native.Transforms
     /// <summary>
     /// One child of the entity. The <see cref="ParentSystem"/> owns this buffer: it adds the buffer to an entity when the
     /// first child names it as <see cref="Parent"/>, keeps the children in the order they were attached, and removes the
-    /// buffer when the last child leaves. Read it; do not write it.
+    /// buffer when the last child leaves. Read it; do not write it. It is a cleanup buffer (<see cref="ICleanupComponent"/>):
+    /// a destroyed parent keeps it until the ParentSystem has orphaned its children, which then frees the parent.
     /// </summary>
     [InternalBufferCapacity(8)]
     [StructLayout(LayoutKind.Sequential)]
-    public struct Child : IBufferElementData
+    public struct Child : IBufferElementData, ICleanupComponent
     {
         /// <summary>The child entity.</summary>
         public Entity Value;
@@ -179,10 +180,11 @@ namespace Frent.Native.Transforms
     /// Bookkeeping of the <see cref="ParentSystem"/>: the parent whose <see cref="Child"/> buffer lists this entity. The
     /// system adds, updates and removes it; do not add, write or remove it yourself. It also records the entity it was
     /// written for, so a copy made by instantiating an entity (which copies every component) is recognized as not yet
-    /// registered with its parent.
+    /// registered with its parent. It is a cleanup component (<see cref="ICleanupComponent"/>): a destroyed child keeps
+    /// it until the ParentSystem has removed the child from its parent's buffer, which then frees the child.
     /// </summary>
     [StructLayout(LayoutKind.Sequential)]
-    public struct PreviousParent
+    public struct PreviousParent : ICleanupComponent
     {
         /// <summary>The parent the entity is registered with.</summary>
         public Entity Value;

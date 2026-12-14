@@ -37,6 +37,19 @@ namespace Frent.Native.Transforms
         public static bool IsAlive(WorldData* w, Entity e)
             => (uint)e.Index < (uint)w->EntityHighWater & e.Version > 0 && w->Entities[e.Index].Version == e.Version;
 
+        /// <summary>
+        /// True when the entity handle refers to a live entity that is not pending cleanup (destroyed but kept alive by its
+        /// cleanup components: its archetype has <see cref="CleanupEntity"/>).
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool IsLive(WorldData* w, Entity e)
+            => Locate(w, e, out _, out ArchetypeData* a, out _) && a->HasCleanupTag == 0;
+
+        /// <summary>True when the entity is pending cleanup and still holds the given (cleanup) type.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool IsPendingWith(WorldData* w, Entity e, int typeIndex)
+            => Locate(w, e, out _, out ArchetypeData* a, out _) && a->HasCleanupTag != 0 && Column(a, typeIndex) >= 0;
+
         /// <summary>Byte offset of a type's column in the archetype's chunks, or -1.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int Offset(ArchetypeData* a, int typeIndex)
