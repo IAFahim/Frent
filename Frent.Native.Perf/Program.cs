@@ -3,6 +3,7 @@
 // Usage: dotnet run -c Release --project Frent.Native.Perf -- [label] [--quick] [--parity]     (label defaults to "native";
 //        --parity runs only b. iteration and i. enableable/buffer scenarios)
 // Async jobs: dotnet run -c Release --project Frent.Native.Perf -- --jobs [label] [--quick]   (see JobBench.cs)
+// System pipeline: dotnet run -c Release --project Frent.Native.Perf -- --pipeline [label] [--quick]   (see PipelineBench.cs)
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime;
@@ -88,6 +89,8 @@ public static unsafe partial class Program
             return MtMain(args.Skip(1).ToArray());
         if (args.Length >= 1 && args[0] == "--jobs")
             return JobsMain(args.Skip(1).ToArray());
+        if (args.Length >= 1 && args[0] == "--pipeline")
+            return PipelineMain(args.Skip(1).ToArray());
 
         string label = args.Length > 0 && !args[0].StartsWith("--") ? args[0] : "native";
         bool quick = args.Contains("--quick");

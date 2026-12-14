@@ -262,6 +262,47 @@ systems.Run(world);   // the two run at the same time; then each system's comman
 * Create queries before the run. Make structural changes through the command buffer, or directly only in an exclusive
   system. The scheduler refreshes query caches before the run and after each exclusive system.
 
+## System groups and playback points
+
+`SystemPipeline` arranges systems the way Unity's system groups do. Groups are empty structs that implement
+`ISystemGroup`; attributes place systems and groups and order them. The pipeline sorts the tree once, caches the plan
+and runs it every `Update`.
+
+```csharp
+[UpdateInGroup(typeof(SimulationGroup))]                       public struct PhysicsGroup : ISystemGroup { }
+[UpdateInGroup(typeof(SimulationGroup)), UpdateAfter(typeof(PhysicsGroup))] public struct AiGroup : ISystemGroup { }
+
+[UpdateInGroup(typeof(PhysicsGroup), OrderFirst = true)] struct Integrate : ISystem { ... }
+[UpdateInGroup(typeof(AiGroup)), UpdateBefore(typeof(Steer))] struct Sense : ISystem { ... }
+
+struct Spawner : ISystem
+{
+    public PlaybackPoint EndSim; public Archetype Arch;
+    public void Update(ref SystemContext ctx) => ctx.GetCommandBuffer(EndSim).CreateEntity(Arch);
+}
+
+using var pipeline = new SystemPipeline();
+var endSim = pipeline.GetPlaybackPoint<EndSimulationCommandBuffer>();
+pipeline.Add(new Integrate { ... }, SystemDesc.FromQuery(bodies.Desc).Write<Position>());
+pipeline.Add(new Sense { ... }, desc);
+pipeline.Add(new Spawner { EndSim = endSim, Arch = arch }, default);   // no group attribute: SimulationGroup
+pipeline.Update(world);                       // or pipeline.Update<SimulationGroup>(world) for one phase
+```
+
+* The built-in root groups run `InitializationGroup`, `SimulationGroup`, `PresentationGroup`. Each has
+  `Begin…CommandBuffer` (first) and `End…CommandBuffer` (last) playback points, created on first use.
+* `OrderFirst` and `OrderLast` win over `UpdateBefore`/`UpdateAfter`. An order against a system in another group moves
+  the two groups. A cycle throws with the names. An unknown target or a contradiction ends up in `Warnings`.
+* Consecutive systems in one group form a segment that runs on a `SystemScheduler`, so the ones that do not conflict run
+  at the same time; declared orders inside the segment are kept. `GetExecutionOrder()` shows the sorted plan.
+* `ctx.GetCommandBuffer(point)` records into a playback point. The point replays the buffers of the systems after it
+  first and of those before it last, so commands from a later system play at the next update. A job that writes into
+  such a buffer goes to `ctx.AddJobHandleForProducer(handle)`; the point completes it before playing.
+* `ctx.CommandBuffer` still plays at the end of the system's segment.
+* Before a system starts, the pipeline completes only the async jobs that touch the types in its `SystemDesc`.
+* The plan is rebuilt after an `Add`; system state and recorded commands survive. `Update` allocates nothing after
+  warm-up. Numbers are in `Frent.Native.Perf/results-pipeline.md` (`--pipeline` mode).
+
 ## Cleanup components
 
 A component struct that implements the empty `ICleanupComponent` interface survives destruction. Destroying an entity
@@ -311,7 +352,10 @@ world.RemoveComponent<NativeHandle>(dead); // last cleanup component removed: th
 | Change filters (`DidChange`, `SetChangedVersionFilter`) | `ChunkView.DidChange(type, sinceVersion)`, `MarkChanged`, `world.GlobalVersion` |
 | `ComponentLookup<T>` | `ComponentLookup<T>` |
 | `EntityCommandBuffer`, `.AsParallelWriter()` with sort keys | `EntityCommandBuffer`, `.AsParallelWriter()` with sort keys |
-| `ISystem`, system groups, `JobHandle` dependencies | `ISystem`, `SystemDesc`, `SystemScheduler`, `DependencyHandle` |
+| `ISystem`, `JobHandle` dependencies between systems | `ISystem`, `SystemDesc`, `SystemScheduler`, `DependencyHandle` |
+| `ComponentSystemGroup`, `[UpdateInGroup]`, `[UpdateBefore]`, `[UpdateAfter]`, `OrderFirst`/`OrderLast` | `ISystemGroup`, same attribute names, `SystemPipeline` |
+| `InitializationSystemGroup`, `SimulationSystemGroup`, `PresentationSystemGroup` | `InitializationGroup`, `SimulationGroup`, `PresentationGroup` |
+| `EntityCommandBufferSystem` (`EndSimulationEntityCommandBufferSystem`, …), `AddJobHandleForProducer` | `ICommandBufferPoint` (`EndSimulationCommandBuffer`, …), `ctx.GetCommandBuffer(point)`, `ctx.AddJobHandleForProducer` |
 | `JobHandle`, `IJobChunk.Schedule`, `CompleteDependency` | `JobHandle`, `query.Schedule` / `ScheduleForEach`, `ComponentAccess`, `world.CompleteJobs` |
 | `IJobParallelFor` | `IParallelForJob` with `NativeJobs.ParallelFor` |
 | `IEnableableComponent`, `SetComponentEnabled`, `IsComponentEnabled` | same names, on `NativeWorld`, `ComponentLookup<T>`, `ChunkView` and the command buffer |
@@ -419,15 +463,18 @@ by reading `ComponentType<T>.Value` once on the main thread.
 * Queries and archetypes are never freed before the world is disposed. Empty chunks are pooled until `TrimFreeChunks()`.
 * `ScheduleParallel` on the `netstandard2.1` build allocates one small object per helper thread, through the
   `WaitCallback` overload. The `net8.0` and `net10.0` builds do not allocate.
-* `SystemScheduler` is .NET-side orchestration, not a Burst path: it allocates a small work item each time it wakes a
-  pool thread, and a run costs about 4 microseconds for 8 empty systems on the test machine (mostly per-system command
-  buffer bookkeeping), so it suits tens of systems per frame, not thousands.
+* `SystemScheduler` and `SystemPipeline` are .NET-side orchestration, not a Burst path. On the `netstandard2.1` build
+  the scheduler allocates a small work item each time it wakes a pool thread. A run costs about 17 ns per empty system on
+  one thread and about 130 ns per empty system with helpers on the test machine (`results-pipeline.md`).
+* The scheduler decides whether a system is worth a helper thread from its measured run time in earlier runs, so a
+  system that is usually tiny and suddenly slow runs on the threads already working for that update.
 * At most 128 components per archetype, 16 types per query list and 65,535 registered component types.
 * At most 1,048,576 chunks (16 GiB of chunk memory) per world, because an entity's location packs the chunk id into
   20 bits.
 * The async job system runs on the .NET thread pool, not on Unity's job system. Blocking calls
-  (`ScheduleParallel`, `ForEach`, `GetComponent`, `SetComponent`, `ComponentLookup` on the main thread) and the `SystemScheduler` do
-  not wait for async jobs: call `CompleteJobs(access)` first. Jobs from `NativeJobs.Schedule` are not tracked by any
+  (`ScheduleParallel`, `ForEach`, `GetComponent`, `SetComponent`, `ComponentLookup` on the main thread) do not wait for
+  async jobs: call `CompleteJobs(access)` first. Systems run by `SystemScheduler` and `SystemPipeline` do: each completes
+  the in-flight jobs that touch its declared types before it starts. Jobs from `NativeJobs.Schedule` are not tracked by any
   world. A command buffer that jobs record into must have those jobs completed before `Playback`.
 * An empty async job costs about 0.6 to 1 microsecond end to end on the test machine (see
   `Frent.Native.Perf/results-jobs.md`), so a job should cover at least tens of microseconds of work.

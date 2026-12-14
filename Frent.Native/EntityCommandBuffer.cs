@@ -306,6 +306,10 @@ namespace Frent.Native
         public int LastCreates;
         public int LastDestroys;
         public int LastGroups;       // distinct entities touched (0 on the Set-only path)
+
+        // one bit per slot that may hold commands (set on a slot's first write after a reset), so empty buffers and
+        // buffers with a few writers are checked, played and reset without walking all 193 slots
+        public fixed ulong UsedSlots[EcbOps.MaskWords];
     }
 
     /// <summary>A run of commands with one sort key in one slot.</summary>
@@ -351,6 +355,7 @@ namespace Frent.Native
         public const int FirstThreadSlot = 1 + LaneCount;
         public const int ThreadSlots = JobThreadIndex.Capacity;
         public const int SlotCount = FirstThreadSlot + ThreadSlots; // 193: fits the 8 slot bits of a deferred id
+        public const int MaskWords = (SlotCount + 63) / 64;
         public const int DeferredBits = 23;
         public const int InitialCapacity = 4096;
 
@@ -367,27 +372,27 @@ namespace Frent.Native
             if (!alloc.IsValid) throw new ArgumentException("Allocator is not valid.");
             var d = (EcbData*)Mem.AllocZeroed(alloc, sizeof(EcbData), 64);
             d->Allocator = alloc;
-            d->Slots = (EcbSlot*)Mem.AllocZeroed(alloc, (long)SlotCount * sizeof(EcbSlot), 64);
-            return d;
+            return d; // the slot array (12 KiB) comes with the first command, so unused buffers stay small
         }
 
         public static void Destroy(EcbData* d)
         {
             FreeBlocks(d);
             NativeAllocator a = d->Allocator;
-            Mem.Free(a, d->Slots, (long)SlotCount * sizeof(EcbSlot), 64);
+            if (d->Slots != null) Mem.Free(a, d->Slots, (long)SlotCount * sizeof(EcbSlot), 64);
             Mem.Free(a, d, sizeof(EcbData), 64);
         }
 
         /// <summary>Frees every slot buffer and the playback scratch.</summary>
         public static void FreeBlocks(EcbData* d)
         {
-            for (int i = 0; i < SlotCount; i++)
+            for (int i = 0; d->Slots != null && i < SlotCount; i++)
             {
                 EcbSlot* s = d->Slots + i;
                 Mem.Free(d->Allocator, s->Data, s->Capacity, 64);
                 *s = default;
             }
+            for (int w = 0; w < MaskWords; w++) d->UsedSlots[w] = 0;
             Mem.Free(d->Allocator, d->Scratch, d->ScratchBytes, 64);
             d->Scratch = null;
             d->ScratchBytes = 0;
@@ -396,45 +401,87 @@ namespace Frent.Native
         /// <summary>Drops all commands but keeps the buffers for reuse.</summary>
         public static void Reset(EcbData* d)
         {
-            for (int i = 0; i < SlotCount; i++)
+            for (int w = 0; w < MaskWords; w++)
             {
-                EcbSlot* s = d->Slots + i;
-                if (s->Used == 0 && s->Deferred == 0 && s->HasKey == 0) continue;
-                s->Used = 0;
-                s->Lock = 0;
-                s->HasKey = 0;
-                s->Commands = 0;
-                s->Runs = 0;
-                s->Deferred = 0;
-                s->OpMask = 0;
+                ulong m = d->UsedSlots[w];
+                d->UsedSlots[w] = 0;
+                while (m != 0)
+                {
+                    EcbSlot* s = d->Slots + ((w << 6) | Bits.TrailingZeroCount(m));
+                    m &= m - 1;
+                    s->Used = 0;
+                    s->Lock = 0;
+                    s->HasKey = 0;
+                    s->Commands = 0;
+                    s->Runs = 0;
+                    s->Deferred = 0;
+                    s->OpMask = 0;
+                }
             }
         }
 
+        /// <summary>No commands recorded. O(1) for a buffer nobody wrote to since its last reset.</summary>
         public static bool IsEmpty(EcbData* d)
         {
-            EcbSlot* slots = d->Slots;
-            for (int i = 0; i < SlotCount; i++) if (slots[i].Used != 0) return false;
+            for (int w = 0; w < MaskWords; w++)
+            {
+                ulong m = d->UsedSlots[w];
+                while (m != 0)
+                {
+                    if (d->Slots[(w << 6) | Bits.TrailingZeroCount(m)].Used != 0) return false;
+                    m &= m - 1;
+                }
+            }
             return true;
+        }
+
+        /// <summary>Allocates the slot array on the first command (writers on several threads may race; one array wins).</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static EcbSlot* AllocSlots(EcbData* d)
+        {
+            var fresh = (EcbSlot*)Mem.AllocZeroed(d->Allocator, (long)SlotCount * sizeof(EcbSlot), 64);
+            var won = (EcbSlot*)Interlocked.CompareExchange(ref *(IntPtr*)&d->Slots, (IntPtr)fresh, IntPtr.Zero);
+            if (won == null) return fresh;
+            Mem.Free(d->Allocator, fresh, (long)SlotCount * sizeof(EcbSlot), 64);
+            return won;
+        }
+
+        /// <summary>Marks <paramref name="slot"/> as written (first write since a reset; writers of other slots may race).</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void MarkUsed(EcbData* d, int slot)
+        {
+            ulong bit = 1UL << (slot & 63);
+            long* word = (long*)&d->UsedSlots[slot >> 6];
+            long old = Volatile.Read(ref *word);
+            while ((old & (long)bit) == 0)
+            {
+                long seen = Interlocked.CompareExchange(ref *word, old | (long)bit, old);
+                if (seen == old) return;
+                old = seen;
+            }
         }
 
         public static int CountCommands(EcbData* d)
         {
             int n = 0;
-            for (int i = 0; i < SlotCount; i++) n += d->Slots[i].Commands;
+            for (int w = 0; w < MaskWords; w++)
+                for (ulong m = d->UsedSlots[w]; m != 0; m &= m - 1) n += d->Slots[(w << 6) | Bits.TrailingZeroCount(m)].Commands;
             return n;
         }
 
         public static long CountBytes(EcbData* d)
         {
             long n = 0;
-            for (int i = 0; i < SlotCount; i++) n += d->Slots[i].Used;
+            for (int w = 0; w < MaskWords; w++)
+                for (ulong m = d->UsedSlots[w]; m != 0; m &= m - 1) n += d->Slots[(w << 6) | Bits.TrailingZeroCount(m)].Used;
             return n;
         }
 
         public static int CountDeferred(EcbData* d)
         {
             int n = 0;
-            for (int i = 0; i < SlotCount; i++) n += d->Slots[i].Deferred;
+            for (int w = 0; w < MaskWords; w++)
+                for (ulong m = d->UsedSlots[w]; m != 0; m &= m - 1) n += d->Slots[(w << 6) | Bits.TrailingZeroCount(m)].Deferred;
             return n;
         }
 
@@ -453,8 +500,11 @@ namespace Frent.Native
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static byte* Begin(EcbData* d, int slot, int sortKey, int size, out EcbSlot* s)
         {
-            s = d->Slots + slot;
+            EcbSlot* slots = d->Slots;
+            if (slots == null) slots = AllocSlots(d);
+            s = slots + slot;
             if (IsLane(slot)) Lock(s);
+            if (s->Used == 0) MarkUsed(d, slot);
             if (s->Used + size + 5 > s->Capacity) Grow(d, s, size + 5);
             byte* p = s->Data + s->Used;
             int used = s->Used + size;
@@ -647,12 +697,15 @@ namespace Frent.Native
             try
             {
                 int n = 0, runs = 0, mask = 0;
-                for (int i = 0; i < SlotCount; i++)
+                for (int mw = 0; mw < MaskWords; mw++)
                 {
-                    EcbSlot* s = d->Slots + i;
-                    n += s->Commands;
-                    runs += s->Runs;
-                    mask |= s->OpMask;
+                    for (ulong m = d->UsedSlots[mw]; m != 0; m &= m - 1)
+                    {
+                        EcbSlot* s = d->Slots + ((mw << 6) | Bits.TrailingZeroCount(m));
+                        n += s->Commands;
+                        runs += s->Runs;
+                        mask |= s->OpMask;
+                    }
                 }
                 if (n == 0) return;
                 bool setOnly = (mask & ~InPlaceOps) == 0;
@@ -670,9 +723,10 @@ namespace Frent.Native
 
                 // 1. runs of the parallel slots, in slot order
                 int r = 0;
-                for (int i = 1; i < SlotCount; i++)
+                for (int mw = 0; mw < MaskWords; mw++)
+                for (ulong m = d->UsedSlots[mw] & (mw == 0 ? ~1UL : ~0UL); m != 0; m &= m - 1)
                 {
-                    EcbSlot* s = d->Slots + i;
+                    EcbSlot* s = d->Slots + ((mw << 6) | Bits.TrailingZeroCount(m));
                     if (s->Used == 0) continue;
                     byte* p = s->Data, end = s->Data + s->Used;
                     while (p < end)

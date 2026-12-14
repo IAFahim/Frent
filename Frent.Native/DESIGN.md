@@ -130,7 +130,9 @@ public unsafe struct SystemDesc { FromQuery(in QueryDesc); Read(ComponentType); 
                                   Exclusive(); After(SystemId); bool ConflictsWith(in SystemDesc other); }
 public interface ISystem { void Update(ref SystemContext context); }   // struct functor
 public struct SystemContext { NativeWorld World; SystemId System; DependencyHandle Dependency;
-                              EntityCommandBuffer CommandBuffer; ScheduleOptions Options; }
+                              EntityCommandBuffer CommandBuffer; ScheduleOptions Options;
+                              EntityCommandBuffer GetCommandBuffer(PlaybackPoint point);   // pipeline playback points
+                              void AddJobHandleForProducer(JobHandle job); }               // jobs writing into those buffers
 public readonly unsafe struct DependencyHandle { bool IsCompleted { get; } void Complete(); int Count { get; } }
 public sealed class SystemScheduler : IDisposable
 {
@@ -140,6 +142,24 @@ public sealed class SystemScheduler : IDisposable
     public DependencyHandle GetHandle(SystemId id); public DependencyHandle GetHandleForAll();
     public SystemId[] GetDependencies(SystemId id); public int LevelCount { get; } public SystemId[] GetSystemsOnLevel(int level);
     public ref T Get<T>(SystemId id) where T : struct, ISystem;
+}
+
+// system groups (SystemGroups.cs, SystemPipeline.cs)
+public interface ISystemGroup { }                 // marker on an empty struct: a group
+public interface ICommandBufferPoint { }          // marker on an empty struct: a playback point
+[UpdateInGroup(typeof(G), OrderFirst = .., OrderLast = ..)] [UpdateBefore(typeof(X))] [UpdateAfter(typeof(X))]
+// built in: InitializationGroup -> SimulationGroup -> PresentationGroup, each with Begin*/End*CommandBuffer points
+public sealed class SystemPipeline : IDisposable
+{
+    public PipelineSystemId Add<T>(T system, in SystemDesc desc[, Type group]) where T : struct, ISystem; // default: SimulationGroup
+    public void AddGroup<TGroup>() where TGroup : struct, ISystemGroup;
+    public PlaybackPoint GetPlaybackPoint<TPoint>() where TPoint : struct, ICommandBufferPoint;
+    public void Build();                                                            // sorted once, cached until Add
+    public void Update(NativeWorld world, in ScheduleOptions options = default);   // every stage
+    public void Update<TGroup>(NativeWorld world, in ScheduleOptions options = default) where TGroup : struct, ISystemGroup;
+    public ref T Get<T>(PipelineSystemId id) where T : struct, ISystem;
+    public IReadOnlyList<string> Warnings { get; } public int StageCount { get; }
+    public string[] GetExecutionOrder(); public string[] GetGroupOrder<TGroup>(); public SystemScheduler GetScheduler(PipelineSystemId id);
 }
 
 public unsafe struct ChunkView                           // what a job sees for one chunk
@@ -470,3 +490,30 @@ This section records the choices made while implementing the contract above. See
   the scheduler refreshes every query's chunk cache, so systems running at the same time only read shared queries.
   A system exception stops dispatch (systems already running finish), clears the command buffers and is rethrown as
   `AggregateException` from `Run`/`Complete`.
+  With one worker (`MaxThreads = 1`, or a single system) `Run` walks an order computed at Build (the FIFO order the
+  dispatcher produces with one worker) with no locks or hand-offs: about 17 ns per empty system. With more workers the
+  scheduler keeps a moving average of each system's run time and wakes pool helpers only when the ready systems' total
+  pays for a wake-up (about 10 µs; unmeasured systems count as big), so measured tiny systems run on the threads already
+  working; idle workers spin up to 20 µs on a completion counter before sleeping or leaving. Before a system starts, it
+  completes only the in-flight async jobs that touch its declared types (`JobSync.CompleteConflicting`).
+* **System groups and playback points** (`SystemGroups.cs`, `SystemPipeline.cs`, `Internal/SystemSorter.cs`): a
+  `SystemPipeline` is a tree of groups (empty structs implementing `ISystemGroup`), systems and command-buffer playback
+  points (`ICommandBufferPoint`). `UpdateInGroup`, `UpdateBefore` and `UpdateAfter` attributes (read by reflection once
+  per type and cached process-wide) place and order them; `OrderFirst`/`OrderLast` put a child in the first or last of
+  three buckets. Each group's children are sorted once by `SystemSorter` (pointer-only Kahn sort with registration-index
+  tie break per bucket; a cross-bucket edge that agrees with the buckets is implied, one that contradicts them is ignored
+  with a warning; a cycle throws with the names). An order between nodes in different groups moves their ancestors
+  under the closest common group; ordering a node against its own ancestor throws; an unknown target is a warning
+  (silently skipped for the built-in groups and points). The sorted tree is flattened into stages: runs of consecutive
+  systems inside one group form a segment, run by its own `SystemScheduler` (non-conflicting systems in parallel;
+  bucket order and explicit orders inside the segment become graph edges), and each point is a stage that plays the
+  buffers recorded for it. A point plays every system's buffer for it, starting with the first system after the point
+  and wrapping around, so commands from systems after the point play at the next update in the same position. Before a
+  buffer plays, the jobs registered with `AddJobHandleForProducer` complete. A system's own `ctx.CommandBuffer` plays at
+  the end of its segment. The plan is cached until the next `Add`; system structs, their point buffers and their own
+  buffers (all owned by the pipeline, not the segment schedulers) survive rebuilds. Segment graphs are built on the
+  thread pool when the pipeline has at least 64 systems. Steady-state `Update` allocates nothing.
+* **Command buffer used-slot mask**: `EcbData` keeps a 4-word bitmask of slots written since the last reset (set with a
+  CAS on a slot's first write) and allocates its 193-slot array (12 KiB) on the first command. Empty checks, playback,
+  reset and counting walk only marked slots, so an unused buffer costs a few loads and about 100 bytes; scheduler and
+  pipeline runs with many systems that record nothing no longer scan 193 slots per system.

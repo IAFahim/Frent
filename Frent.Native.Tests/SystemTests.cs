@@ -375,4 +375,98 @@ public unsafe class SystemTests : WorldTest
         Assert.That(stays.ReadCount, Is.EqualTo(0));
         Assert.That(stays.WriteCount, Is.EqualTo(1));
     }
+
+    struct OnThread : ISystem
+    {
+        public int* Log; public int* Threads;
+        public void Update(ref SystemContext ctx)
+        {
+            int i = ctx.System.Index;
+            Log[1 + 2 * i] = Interlocked.Increment(ref Log[0]);
+            Threads[i] = Environment.CurrentManagedThreadId;
+        }
+    }
+
+    struct ThrowsOnce : ISystem
+    {
+        public int* Armed;
+        public void Update(ref SystemContext ctx)
+        {
+            if (*Armed != 0) { *Armed = 0; throw new InvalidOperationException("once"); }
+        }
+    }
+
+    [Test]
+    public void OneWorkerRunsOnTheCallerInDispatchOrder()
+    {
+        using var s = new SystemScheduler();
+        using var log = new Log(5);
+        int* threads = stackalloc int[5];
+        s.Add(new OnThread { Log = log.Data, Threads = threads }, D().Write<Position>());                 // 0
+        s.Add(new OnThread { Log = log.Data, Threads = threads }, D().Read<Position>());                  // 1 after 0
+        s.Add(new OnThread { Log = log.Data, Threads = threads }, D().Write<Velocity>());                 // 2
+        s.Add(new OnThread { Log = log.Data, Threads = threads }, D().Read<Position>().Write<Velocity>()); // 3 after 0, 2
+        s.Add(new OnThread { Log = log.Data, Threads = threads }, D().Read<Position>().Read<Velocity>());  // 4 after 3
+        for (int round = 0; round < 3; round++)
+        {
+            log.Data[0] = 0;
+            s.Run(World, ScheduleOptions.Threads(1));
+            // ready systems in FIFO order: 0 and 2 start ready, 0 releases 1, 2 releases 3, 3 releases 4
+            int[] order = Enumerable.Range(0, 5).OrderBy(i => log.Start(i)).ToArray();
+            Assert.That(order, Is.EqualTo(new[] { 0, 2, 1, 3, 4 }));
+            for (int i = 0; i < 5; i++) Assert.That(threads[i], Is.EqualTo(Environment.CurrentManagedThreadId));
+            Assert.That(s.GetHandleForAll().IsCompleted);
+        }
+    }
+
+    [Test]
+    public void OneWorkerStopsAtAnExceptionAndRunsAgain()
+    {
+        using var s = new SystemScheduler();
+        using var log = new Log(3);
+        int armed = 1;
+        s.Add(new Logged { Log = log.Data }, D().Write<Position>());
+        s.Add(new ThrowsOnce { Armed = &armed }, D().Write<Position>());
+        var last = s.Add(new Logged { Log = log.Data }, D().Write<Position>());
+        var ex = Assert.Throws<AggregateException>(() => s.Run(World, ScheduleOptions.Threads(1)));
+        Assert.That(ex!.InnerException, Is.InstanceOf<InvalidOperationException>());
+        Assert.That(s.Get<Logged>(last).Runs, Is.EqualTo(0), "systems after the failure are skipped");
+        Assert.That(s.GetHandleForAll().IsCompleted, "every handle of the failed run is released");
+        s.Run(World, ScheduleOptions.Threads(1));
+        Assert.That(s.Get<Logged>(last).Runs, Is.EqualTo(1));
+    }
+
+    [Test]
+    public void TinySystemsStayOnTheCallerOnceMeasured()
+    {
+        using var s = new SystemScheduler();
+        using var log = new Log(8);
+        int* threads = stackalloc int[8];
+        for (int i = 0; i < 8; i++) s.Add(new OnThread { Log = log.Data, Threads = threads }, D()); // no conflicts: all ready at once
+        int caller = Environment.CurrentManagedThreadId, inline = 0;
+        for (int round = 0; round < 20; round++)
+        {
+            s.Run(World, ScheduleOptions.Threads(4));
+            bool all = true;
+            for (int i = 0; i < 8; i++) all &= threads[i] == caller;
+            if (round >= 10 && all) inline++;
+        }
+        Assert.That(inline, Is.GreaterThan(0), "measured tiny systems do not wake pool threads");
+    }
+
+    [Test]
+    public void BigSystemsStillRunTogetherOnceMeasured()
+    {
+        using var s = new SystemScheduler();
+        using var log = new Log(2);
+        s.Add(new Logged { Log = log.Data, SpinMicros = 3000 }, D().Write<Position>());
+        s.Add(new Logged { Log = log.Data, SpinMicros = 3000 }, D().Write<Velocity>());
+        int overlapped = 0;
+        for (int round = 0; round < 6; round++)
+        {
+            s.Run(World, ScheduleOptions.Threads(2));
+            if (round >= 2 && log.Start(1) < log.End(0) && log.Start(0) < log.End(1)) overlapped++;
+        }
+        Assert.That(overlapped, Is.GreaterThan(0));
+    }
 }

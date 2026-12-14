@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 
 namespace Frent.Native
@@ -122,6 +123,7 @@ namespace Frent.Native
             ReadOrder(node, type, group, typeof(SimulationGroup));
             node.Extra = (SystemExtra*)Mem.AllocZeroed(_allocator, sizeof(SystemExtra));
             node.Extra->Allocator = _allocator;
+            node.Extra->Own = EcbOps.Create(_allocator); // the system's own buffer, kept across rebuilds
             int index = AddNode(node, type);
             _systemNodes.Add(index);
             Invalidate();
@@ -169,15 +171,34 @@ namespace Frent.Native
             return index;
         }
 
+        /// <summary>A type's ordering attributes, read by reflection once per type and process.</summary>
+        private sealed class OrderInfo
+        {
+            public UpdateInGroupAttribute? InGroup;
+            public Type[] Before = Type.EmptyTypes;
+            public Type[] After = Type.EmptyTypes;
+
+            private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, OrderInfo> Cache =
+                new System.Collections.Concurrent.ConcurrentDictionary<Type, OrderInfo>();
+
+            public static OrderInfo Of(Type type) => Cache.GetOrAdd(type, t => new OrderInfo
+            {
+                InGroup = t.GetCustomAttribute<UpdateInGroupAttribute>(false),
+                Before = t.GetCustomAttributes<UpdateBeforeAttribute>(false).Select(a => a.Target).ToArray(),
+                After = t.GetCustomAttributes<UpdateAfterAttribute>(false).Select(a => a.Target).ToArray(),
+            });
+        }
+
         private void ReadOrder(Node node, Type type, Type? groupOverride, Type defaultGroup)
         {
-            var inGroup = type.GetCustomAttribute<UpdateInGroupAttribute>(false);
+            OrderInfo info = OrderInfo.Of(type);
+            var inGroup = info.InGroup;
             Type? group = groupOverride ?? inGroup?.GroupType ?? (defaultGroup == typeof(void) ? null : defaultGroup);
             node.First = inGroup?.OrderFirst ?? false;
             node.Last = inGroup?.OrderLast ?? false;
             if (node.First && node.Last) throw new InvalidOperationException($"{type.Name} is both OrderFirst and OrderLast.");
-            foreach (var a in type.GetCustomAttributes<UpdateBeforeAttribute>(false)) node.Before.Add(a.Target);
-            foreach (var a in type.GetCustomAttributes<UpdateAfterAttribute>(false)) node.After.Add(a.Target);
+            node.Before.AddRange(info.Before);
+            node.After.AddRange(info.After);
             node.Parent = group == null ? 0 : EnsureGroup(group, 0);
         }
 
@@ -191,11 +212,12 @@ namespace Frent.Native
             if (!typeof(ISystemGroup).IsAssignableFrom(type)) throw new ArgumentException($"{type.Name} does not implement ISystemGroup.");
             if (depth > 64) throw new InvalidOperationException($"Group nesting through {type.Name} is a cycle.");
             var node = new Node { Kind = Kind.Group, Type = type, Name = type.Name };
-            var inGroup = type.GetCustomAttribute<UpdateInGroupAttribute>(false);
+            OrderInfo info = OrderInfo.Of(type);
+            var inGroup = info.InGroup;
             node.First = inGroup?.OrderFirst ?? false;
             node.Last = inGroup?.OrderLast ?? false;
-            foreach (var a in type.GetCustomAttributes<UpdateBeforeAttribute>(false)) node.Before.Add(a.Target);
-            foreach (var a in type.GetCustomAttributes<UpdateAfterAttribute>(false)) node.After.Add(a.Target);
+            node.Before.AddRange(info.Before);
+            node.After.AddRange(info.After);
             int parent = inGroup == null ? 0 : EnsureGroup(inGroup.GroupType, depth + 1);
             if (_byType.TryGetValue(type, out existing)) return existing; // registered while walking a cycle
             node.Parent = parent;
@@ -254,9 +276,40 @@ namespace Frent.Native
             _orderCount = order.Count;
             _order = (SystemExtra**)Mem.Alloc(_allocator, Math.Max(1, _orderCount) * (long)sizeof(void*));
             for (int i = 0; i < _orderCount; i++) _order[i] = _nodes[order[i]].Extra;
-            foreach (var st in _stages) st.Scheduler?.Build();
+            BuildSchedulers();
             _built = true;
         }
+
+        /// <summary>
+        /// Builds every segment's dependency graph. Segments are independent, so with enough systems they are built on the
+        /// thread pool at the same time (the allocator is already called from job threads, so it is thread-safe).
+        /// </summary>
+        private void BuildSchedulers()
+        {
+            int segments = 0;
+            foreach (var st in _stages) if (st.Scheduler != null) segments++;
+            if (segments < 2 || _systemNodes.Count < ParallelBuildSystems)
+            {
+                foreach (var st in _stages) st.Scheduler?.Build();
+                return;
+            }
+            var list = new SystemScheduler[segments];
+            int k = 0;
+            foreach (var st in _stages) if (st.Scheduler != null) list[k++] = st.Scheduler;
+            // biggest first so the long graphs start early
+            Array.Sort(list, (a, b) => b.Count.CompareTo(a.Count));
+            try
+            {
+                System.Threading.Tasks.Parallel.ForEach(list, s => s.Build());
+            }
+            catch (AggregateException ex) when (ex.InnerExceptions.Count == 1)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerException!).Throw();
+            }
+        }
+
+        /// <summary>Pipelines with at least this many systems build their segments in parallel.</summary>
+        internal static int ParallelBuildSystems = 64;
 
         private void AddOrder(Dictionary<int, List<int>> edges, int node, Type target, bool before)
         {
@@ -525,6 +578,7 @@ namespace Frent.Native
                 x->Producer.Complete();
                 for (int p = 0; p < x->PointCount; p++) if (x->Points[p] != null) EcbOps.Destroy(x->Points[p]);
                 if (x->Points != null) Mem.Free(_allocator, x->Points, (long)x->PointCount * sizeof(void*));
+                if (x->Own != null) EcbOps.Destroy(x->Own);
                 Mem.Free(_allocator, x, sizeof(SystemExtra));
                 _nodes[s].Extra = null;
             }

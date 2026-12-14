@@ -302,6 +302,7 @@ namespace Frent.Native
         public int PointCount;
         public NativeAllocator Allocator;
         public JobHandle Producer;    // jobs writing into this system's buffers since it last started
+        public EcbData* Own;          // the system's own buffer when a pipeline keeps it (null: the scheduler owns one)
     }
 
     /// <summary>A system: a struct functor the scheduler calls once per run. State in the struct persists between runs.</summary>
