@@ -12,15 +12,16 @@ namespace Frent.Core;
 public class CommandBuffer
 {
     internal FastStack<AddComponent> _addComponentBuffer = FastStack<AddComponent>.Create(2);
-    internal FastStack<DeleteComponent> _removeComponentBuffer = FastStack<DeleteComponent>.Create(2);
-    internal FastStack<TagCommand> _tagEntityBuffer = FastStack<TagCommand>.Create(2);
-    internal FastStack<TagCommand> _untagEntityBuffer = FastStack<TagCommand>.Create(2);
+    // unmanaged queues that can hold one item per entity: pooled so a large deferred query leaves no garbage behind
+    internal PooledStack<DeleteComponent> _removeComponentBuffer = new();
+    internal PooledStack<TagCommand> _tagEntityBuffer = new();
+    internal PooledStack<TagCommand> _untagEntityBuffer = new();
     internal FastStack<LinkCommand> _linkBuffer = FastStack<LinkCommand>.Create(2);
     internal FastStack<LinkCommand> _unlinkBuffer = FastStack<LinkCommand>.Create(2);
 
     internal FastStack<CreateCommand> _createEntityBuffer = FastStack<CreateCommand>.Create(2);
     internal FastStack<ComponentHandle> _createEntityComponents = FastStack<ComponentHandle>.Create(2);
-    internal FastStack<EntityIDOnly> _deleteEntityBuffer = FastStack<EntityIDOnly>.Create(2);
+    internal PooledStack<EntityIDOnly> _deleteEntityBuffer = new();
 
     internal readonly World _world;
     internal readonly ushort _worldId;
@@ -314,12 +315,12 @@ public class CommandBuffer
         _lastCreateEntityComponentsBufferIndex = -1;
         _createEntityComponents.Clear();
         _addComponentBuffer.Clear();
-        _removeComponentBuffer.Clear();
-        _tagEntityBuffer.Clear();
-        _untagEntityBuffer.Clear();
+        _removeComponentBuffer.ReturnToPool();
+        _tagEntityBuffer.ReturnToPool();
+        _untagEntityBuffer.ReturnToPool();
         _linkBuffer.Clear();
         _unlinkBuffer.Clear();
-        _deleteEntityBuffer.Clear();
+        _deleteEntityBuffer.ReturnToPool();
     }
 
     /// <summary>
@@ -456,40 +457,11 @@ public class CommandBuffer
             }
         }
 
-        while (_tagEntityBuffer.TryPop(out var command))
-        {
-            ref var record = ref _world.EntityTable[command.Entity.ID];
-            Entity concrete = command.Entity.ToEntity(_world);
-            if (record.Version == command.Entity.Version)
-            {
-                _world.MoveEntityToArchetypeIso(concrete, ref record,
-                    Archetype.GetAdjacentArchetypeLookup(_world, ArchetypeEdgeKey.Tag(command.TagID, record.Archetype.ID, ArchetypeEdgeType.AddTag)));
+        if (_tagEntityBuffer.Count != 0)
+            PlaybackTags(ref _tagEntityBuffer, untag: false);
 
-                _world.Tagged.Invoke(concrete, command.TagID);
-                if (record.HasFlag(EntityFlags.Tagged))
-                {
-                    _world.EventLookup.GetValueRefOrNullRef(command.Entity).Tag.Invoke(concrete, command.TagID);
-                }
-            }
-        }
-
-        while (_untagEntityBuffer.TryPop(out var command))
-        {
-            ref var record = ref _world.EntityTable[command.Entity.ID];
-            Entity concrete = command.Entity.ToEntity(_world);
-
-            if (record.Version == command.Entity.Version)
-            {
-                _world.MoveEntityToArchetypeIso(command.Entity.ToEntity(_world), ref record,
-                    Archetype.GetAdjacentArchetypeLookup(_world, ArchetypeEdgeKey.Tag(command.TagID, record.Archetype.ID, ArchetypeEdgeType.RemoveTag)));
-
-                _world.Untagged.Invoke(concrete, command.TagID);
-                if (record.HasFlag(EntityFlags.Untagged))
-                {
-                    _world.EventLookup.GetValueRefOrNullRef(command.Entity).Untag.Invoke(concrete, command.TagID);
-                }
-            }
-        }
+        if (_untagEntityBuffer.Count != 0)
+            PlaybackTags(ref _untagEntityBuffer, untag: true);
 
         while (_linkBuffer.TryPop(out var command))
         {
@@ -517,7 +489,56 @@ public class CommandBuffer
 
         _isInactive = true;
 
+        // every queue is empty here (commands pushed by callbacks during playback are only accepted while structural changes are deferred)
+        if (_tagEntityBuffer.Count == 0) _tagEntityBuffer.ReturnToPool();
+        if (_untagEntityBuffer.Count == 0) _untagEntityBuffer.ReturnToPool();
+        if (_deleteEntityBuffer.Count == 0) _deleteEntityBuffer.ReturnToPool();
+        if (_removeComponentBuffer.Count == 0) _removeComponentBuffer.ReturnToPool();
+
         return hasItems;
+    }
+
+    private void PlaybackTags(ref PooledStack<TagCommand> buffer, bool untag)
+    {
+        World world = _world;
+        // a deferred query usually queues the same tag for long runs of entities from the same archetype:
+        // remember the last edge instead of looking it up for every command
+        int lastSlot = 0;
+        TagID lastTag = default;
+        Archetype? destination = null;
+
+        while (buffer.TryPop(out var command))
+        {
+            ref var record = ref world.EntityTable[command.Entity.ID];
+            if (record.Version != command.Entity.Version)
+                continue;
+
+            if (record.ArchetypeSlot != lastSlot || command.TagID != lastTag || destination is null)
+            {
+                ArchetypeID from = record.Archetype.ID;
+                destination = untag
+                    ? world.RemoveTagLookup.FindAdjacentArchetypeID(command.TagID, from, world, ArchetypeEdgeType.RemoveTag).Archetype(world)
+                    : world.AddTagLookup.FindAdjacentArchetypeID(command.TagID, from, world, ArchetypeEdgeType.AddTag).Archetype(world);
+                lastSlot = record.ArchetypeSlot;
+                lastTag = command.TagID;
+            }
+
+            Entity concrete = command.Entity.ToEntity(world);
+            world.MoveEntityToArchetypeIso(concrete, ref record, destination);
+
+            if (untag)
+            {
+                world.Untagged.Invoke(concrete, command.TagID);
+                if (record.HasFlag(EntityFlags.Untagged))
+                    world.EventLookup.GetValueRefOrNullRef(command.Entity).Untag.Invoke(concrete, command.TagID);
+            }
+            else
+            {
+                world.Tagged.Invoke(concrete, command.TagID);
+                if (record.HasFlag(EntityFlags.Tagged))
+                    world.EventLookup.GetValueRefOrNullRef(command.Entity).Tag.Invoke(concrete, command.TagID);
+            }
+        }
     }
 
     private void PlaybackCreate(CreateCommand command)
