@@ -740,12 +740,40 @@ namespace Frent.Native
             End(s, slot, OpAppend);
         }
 
-        /// <summary>Records a clear followed by one append per element.</summary>
+        /// <summary>Bit 4 of an append's op byte: the record replaces the whole buffer (see <see cref="WriteSetBuffer{T}"/>).</summary>
+        public const int BulkSetFlag = 0x10;
+        /// <summary>Bytes before a bulk set's elements: the typed header, then the element count.</summary>
+        public const int BulkHeader = TypedHeader + 4;
+
+        /// <summary>
+        /// Set buffer: one append record with <see cref="BulkSetFlag"/>, the element size in the size field, the count after
+        /// the header and then the elements, copied in one block. Playback sizes the buffer once and copies them in. An
+        /// empty set is a clear.
+        /// </summary>
         public static void WriteSetBuffer<T>(EcbData* d, int slot, int sortKey, Entity e, ComponentType type, ReadOnlySpan<T> elements) where T : unmanaged
         {
-            WriteClearBuffer(d, slot, sortKey, e, type);
-            fixed (T* src = elements)
-                for (int i = 0; i < elements.Length; i++) WriteAppend(d, slot, sortKey, e, type, src + i, sizeof(T));
+            if (elements.Length == 0) { WriteClearBuffer(d, slot, sortKey, e, type); return; }
+            if (type.TypeIndex <= 0 | type.TypeIndex > ushort.MaxValue) ThrowInvalidType();
+            if (!type.IsBuffer || type.BufferElementSize != sizeof(T)) ThrowNotBuffer();
+            long bytes = (long)elements.Length * sizeof(T);
+            if (bytes > (1 << 30)) ThrowTooLarge();
+            byte* p = Begin(d, slot, sortKey, BulkHeader + (int)bytes, out EcbSlot* s);
+            *p = OpAppend | BulkSetFlag;
+            *(Entity*)(p + 1) = e;
+            *(ushort*)(p + 9) = (ushort)type.TypeIndex;
+            *(ushort*)(p + 11) = (ushort)sizeof(T);
+            *(int*)(p + TypedHeader) = elements.Length;
+            fixed (T* src = elements) Mem.Copy(p + BulkHeader, src, bytes);
+            End(s, slot, OpAppend);
+        }
+
+        /// <summary>Plays one append, clear or bulk set record into <paramref name="bh"/>.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void PlayAppend(WorldData* w, ArchetypeData* a, int col, BufferHeader* bh, byte* p)
+        {
+            if (*p == (OpAppend | BulkSetFlag)) BufferOps.Assign(w, a, col, bh, p + BulkHeader, *(int*)(p + TypedHeader));
+            else if (*(ushort*)(p + 11) == 0) bh->Length = 0; // clear (see WriteClearBuffer)
+            else BufferOps.Append(w, a, col, bh, p + TypedHeader);
         }
 
         [System.Diagnostics.CodeAnalysis.DoesNotReturn]
@@ -783,6 +811,8 @@ namespace Frent.Native
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int SizeOf(byte* p)
         {
+            // only an append's op byte can carry BulkSetFlag: on Add and Set records bit 4 is part of the alignment
+            if (*p == (OpAppend | BulkSetFlag)) return BulkHeader + *(int*)(p + TypedHeader) * *(ushort*)(p + 11);
             switch (*p & 15)
             {
                 case OpKey: return 5;
@@ -1036,9 +1066,7 @@ namespace Frent.Native
             else
             {
                 if ((a->Infos[col] & ComponentType.FlagBuffer) == 0) ThrowNotBuffer();
-                BufferHeader* bh = BufferOps.HeaderAt(a, slot.Chunk, col, r->Row);
-                if (size == 0) bh->Length = 0; // clear (see WriteClearBuffer)
-                else BufferOps.Append(w, a, col, bh, p + TypedHeader);
+                PlayAppend(w, a, col, BufferOps.HeaderAt(a, slot.Chunk, col, r->Row), p);
             }
             ((uint*)((byte*)slot.Chunk + ChunkHeader.VersionsOffset))[col] = w->GlobalVersion;
         }
@@ -1289,9 +1317,7 @@ namespace Frent.Native
                         if (Op(q) == OpRemove && *(ushort*)(q + 9) == ti) { removedLater = true; break; }
                     }
                     if (removedLater) continue;
-                    BufferHeader* bh = BufferOps.HeaderAt(cur, chunk, col, row);
-                    if (*(ushort*)(p + 11) == 0) bh->Length = 0; // clear (see WriteClearBuffer)
-                    else BufferOps.Append(w, cur, col, bh, p + TypedHeader);
+                    PlayAppend(w, cur, col, BufferOps.HeaderAt(cur, chunk, col, row), p);
                     if (bumpVersions) versions[col] = version;
                 }
             }

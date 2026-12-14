@@ -612,5 +612,24 @@ namespace Frent.Native
             Mem.CopySmall(data + (long)n * elemSize, value, elemSize);
             h->Length = n + 1;
         }
+
+        /// <summary>Replaces the buffer's elements with <paramref name="count"/> elements from <paramref name="src"/>, growing it once when needed.</summary>
+        public static void Assign(WorldData* w, ArchetypeData* a, int col, BufferHeader* h, byte* src, int count)
+        {
+            int elemSize = a->Infos[col] >> 8;
+            int inline = (a->Sizes[col] - BufferHeader.Size) / elemSize;
+            int cap = h->Pointer != null ? h->Capacity : inline;
+            if (count > cap)
+            {
+                int align = HeapAlign(a, col);
+                byte* p = (byte*)Mem.Alloc(w->Allocator, (long)count * elemSize, align); // old contents are replaced: no copy
+                if (h->Pointer != null) Mem.Free(w->Allocator, h->Pointer, (long)h->Capacity * elemSize, align);
+                h->Pointer = p;
+                h->Capacity = count;
+            }
+            byte* data = h->Pointer != null ? h->Pointer : (byte*)h + BufferHeader.Size;
+            Mem.Copy(data, src, (long)count * elemSize);
+            h->Length = count;
+        }
     }
 }

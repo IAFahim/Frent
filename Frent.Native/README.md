@@ -192,7 +192,8 @@ struct Follow : IForEach<Position, DynamicBuffer<Waypoint>> // ForEach takes buf
 
 // Command buffers: ecb.SetComponentEnabled<Alive>(e, false), ecb.AddBuffer<Waypoint>(e),
 // ecb.AppendToBuffer(e, new Waypoint()), ecb.ClearBuffer<Waypoint>(e), ecb.SetBuffer<Waypoint>(e, span);
-// the parallel writer has the same with a sort key and a ComponentType.
+// the parallel writer has the same with a sort key and a ComponentType. SetBuffer stores the elements as one block
+// and playback sizes the buffer once.
 ```
 
 * Queries skip disabled rows in `ForEach`, `ScheduleParallelForEach`, entity counts and bulk operations by query. A
@@ -1047,8 +1048,7 @@ by reading `ComponentType<T>.Value` once on the main thread.
   archetype (inline storage moves) or the buffer grows. Debug builds catch a stale handle taken by entity (`GetBuffer`,
   `AddBuffer`, `BufferLookup`): using it after the entity moved rows or died throws. Handles from `ForEach` rows,
   `BufferAccessor` and singleton calls are not checked, and nothing catches a stale `AsPointer` result. A buffer column may take at most
-  half a chunk. In a command buffer, `SetBuffer` records a clear and then one append per element, so a large set costs
-  as much buffer space as the same appends.
+  half a chunk.
 * Chunk components: a value belongs to its chunk, so swap-back and merges can hand an entity a different chunk value;
   only a chunk opened at row 0 by a move inherits the source chunk's values. A chunk value may take at most half a chunk.
 * Shared components: every value an entity holds costs at least one chunk. At most eight value filters per query. Only

@@ -97,4 +97,36 @@ public unsafe class CommandBufferSetBufferTests : WorldTest
         }
         ecb.Dispose();
     }
+
+    [Test]
+    public void Large_sets_mix_with_appends_and_moves()
+    {
+        Entity a = WithBuffer(1, 2);
+        Entity b = WithBuffer(3);
+        var big = Enumerable.Range(0, 1000).Select(i => new Elem(i)).ToArray();
+        using var ecb = World.CreateCommandBuffer();
+        ecb.SetBuffer<Elem>(a, big);
+        ecb.AppendToBuffer(a, new Elem(-1));
+        ecb.SetBuffer<Elem>(b, big);              // in the same group as a structural change of b
+        ecb.AddComponent(b, new Velocity(0, 0, 0));
+        ecb.AppendToBuffer(b, new Elem(-2));
+        ecb.SetBuffer<Elem>(b, new[] { new Elem(5), new Elem(6) }); // shrinks: keeps the heap block
+        ecb.Playback(ref World);
+        var va = Values(World.GetBuffer<Elem>(a));
+        Assert.That(va.Length, Is.EqualTo(1001));
+        Assert.That(va[0], Is.EqualTo(0));
+        Assert.That(va[999], Is.EqualTo(999));
+        Assert.That(va[1000], Is.EqualTo(-1));
+        Assert.That(Values(World.GetBuffer<Elem>(b)), Is.EqualTo(new[] { 5, 6 }));
+        Assert.That(World.HasComponent<Velocity>(b), Is.True);
+
+        // a set into a heap buffer that already has room, and one that does not fit it
+        using var ecb2 = World.CreateCommandBuffer();
+        ecb2.SetBuffer<Elem>(a, new[] { new Elem(42) });
+        ecb2.SetBuffer<Elem>(b, big.Concat(big).ToArray());
+        ecb2.Playback(ref World);
+        Assert.That(Values(World.GetBuffer<Elem>(a)), Is.EqualTo(new[] { 42 }));
+        Assert.That(World.GetBuffer<Elem>(b).Length, Is.EqualTo(2000));
+        Assert.That(World.GetBuffer<Elem>(b)[1999].V, Is.EqualTo(999));
+    }
 }
