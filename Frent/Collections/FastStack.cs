@@ -20,6 +20,7 @@ internal struct FastStack<T>(int initalComponents) : IEnumerable<T>
     private T[] _buffer = new T[initalComponents];
     private int _nextIndex = 0;
 
+    internal readonly bool IsInitialized => _buffer is not null;
     public readonly int Count => _nextIndex;
     public readonly T Top => _buffer[_nextIndex - 1];
     public readonly bool HasElements => _nextIndex > 0;
