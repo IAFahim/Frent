@@ -111,7 +111,7 @@ internal sealed class ComponentSparseSet<T>() : ComponentSparseSetBase(new T[Ini
             if (denseIndex == -1)
             {// creating new
                 denseIndex = _nextIndex++;
-                MemoryHelpers.GetValueOrResize(ref _ids, denseIndex) = id;
+                SetEntityId(denseIndex, id);
             }
 
             return ref AddRow(denseIndex);
@@ -128,7 +128,7 @@ internal sealed class ComponentSparseSet<T>() : ComponentSparseSetBase(new T[Ini
 
         denseIndex = _nextIndex++;
 
-        MemoryHelpers.GetValueOrResize(ref _ids, denseIndex) = id;
+        SetEntityId(denseIndex, id);
         return ref AddRow(denseIndex);
     }
 
@@ -258,7 +258,7 @@ internal abstract class ComponentSparseSetBase
 
     protected Array _dense;
     protected int[] _sparse = [];
-    protected int[] _ids = new int[InitialCapacity];
+    protected int[] _ids = [];
     protected int _nextIndex;
     internal readonly Type Type;
 
@@ -307,5 +307,27 @@ internal abstract class ComponentSparseSetBase
     internal ref int GetEntityIDsDataReference() => ref MemoryMarshal.GetArrayDataReference(_ids);
     internal Span<int> SparseSpan() => _sparse;
 
-    internal Span<int> IDSpan() => _ids;
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    protected void SetEntityId(int row, int id)
+    {
+        int[] ids = _ids;
+        if ((uint)row < (uint)ids.Length)
+            ids[row] = id;
+        else
+            GrowEntityIds(row, id);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void GrowEntityIds(int row, int id)
+    {
+        if (row == 0)
+        {
+            _ids = new int[InitialCapacity] { id, 0, 0, 0 };
+            return;
+        }
+        MemoryHelpers.GetValueOrResize(ref _ids, row) = id;
+    }
+
+    internal int GetEntityIdAt(int row) => _ids[row];
+    internal Span<int> IDSpan() => _ids.Length == 0 ? _ids = new int[InitialCapacity] : _ids;
 }

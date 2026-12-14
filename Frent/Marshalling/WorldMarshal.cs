@@ -93,7 +93,7 @@ public static class WorldMarshal
         public int EntityIdAt(int row)
         {
             if ((uint)row >= (uint)Count) throw new ArgumentOutOfRangeException(nameof(row));
-            return _set!.IDSpan()[row];
+            return _set!.GetEntityIdAt(row);
         }
 
         /// <summary>Finds the current row for a raw entity ID, or minus one if absent.</summary>
