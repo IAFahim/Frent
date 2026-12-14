@@ -28,14 +28,15 @@ namespace Frent.Core.Archetypes;
 /// </remarks>
 internal sealed unsafe class ArchetypeMovePlan
 {
-    internal readonly Archetype Destination;
+    /// <summary>The destination archetype, or <see langword="null"/> for a delete plan (every column is dropped).</summary>
+    internal readonly Archetype? Destination;
     private readonly int[] _ops;
     private readonly int _nativeMoveEnd;
     private readonly int _managedMoveEnd;
     private readonly int _nativeDropEnd;
     private readonly bool _hasSlowOps;
 
-    private ArchetypeMovePlan(Archetype destination, int[] ops, int nativeMoveEnd, int managedMoveEnd, int nativeDropEnd)
+    private ArchetypeMovePlan(Archetype? destination, int[] ops, int nativeMoveEnd, int managedMoveEnd, int nativeDropEnd)
     {
         Destination = destination;
         _ops = ops;
@@ -45,10 +46,13 @@ internal sealed unsafe class ArchetypeMovePlan
         _hasSlowOps = nativeMoveEnd != ops.Length;
     }
 
-    internal static ArchetypeMovePlan Create(Archetype from, Archetype to)
+    /// <summary>
+    /// Creates the plan for moving a row of <paramref name="from"/> to <paramref name="to"/>, or for deleting a row when <paramref name="to"/> is <see langword="null"/>.
+    /// </summary>
+    internal static ArchetypeMovePlan Create(Archetype from, Archetype? to)
     {
         ComponentStorageRecord[] fromComponents = from.Components;
-        byte[] toMap = to.ComponentTagTable;
+        byte[]? toMap = to?.ComponentTagTable;
         var fromTypes = from.ArchetypeTypeArray;
 
         var nativeMoves = new List<int>();
@@ -56,16 +60,15 @@ internal sealed unsafe class ArchetypeMovePlan
         var nativeDrops = new List<int>();
         var slowDrops = new List<int>();
 
-        for (int i = 0; i < fromTypes.Length; i++)
+        foreach (int src in ColumnOrder(fromComponents.Length, to is null))
         {
-            int src = i + 1;
-            int dst = toMap[fromTypes[i].RawIndex] & GlobalWorldTables.IndexBits;
+            int dst = toMap is null ? 0 : toMap[fromTypes[src - 1].RawIndex] & GlobalWorldTables.IndexBits;
             ComponentBufferManager manager = fromComponents[src].BufferManager;
             int size = manager.NativeElementSize;
 
             if (dst != 0)
             {
-                Debug.Assert(to.Components[dst].BufferManager == manager);
+                Debug.Assert(to!.Components[dst].BufferManager == manager);
                 if (size != 0)
                 {
                     nativeMoves.Add(src);
@@ -99,6 +102,26 @@ internal sealed unsafe class ArchetypeMovePlan
     }
 
     /// <summary>
+    /// The order columns are visited in, which is the order destroy callbacks run in.
+    /// Moves visit columns in ascending order (as the old per column move loop did).
+    /// Deletes keep the order of the old unrolled <c>Archetype.DeleteEntity</c>: columns 9 and up ascending, then 8 down to 1.
+    /// </summary>
+    private static IEnumerable<int> ColumnOrder(int length, bool delete)
+    {
+        if (!delete)
+        {
+            for (int i = 1; i < length; i++)
+                yield return i;
+            yield break;
+        }
+
+        for (int i = 9; i < length; i++)
+            yield return i;
+        for (int i = Math.Min(length - 1, 8); i >= 1; i--)
+            yield return i;
+    }
+
+    /// <summary>
     /// Moves row <paramref name="row"/> of <paramref name="from"/> to row <paramref name="newRow"/> of <see cref="Destination"/>,
     /// then fills the hole with row <paramref name="last"/> (the previous last row of <paramref name="from"/>).
     /// Columns only present in <paramref name="from"/> are destroyed (destroyer + swap back). New destination columns are left untouched.
@@ -106,8 +129,9 @@ internal sealed unsafe class ArchetypeMovePlan
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void Execute(Archetype from, int row, int last, int newRow)
     {
+        Debug.Assert(Destination is not null);
         void** fromColumns = from.Header->Columns;
-        void** toColumns = Destination.Header->Columns;
+        void** toColumns = Destination!.Header->Columns;
 
         ref int ops = ref MemoryMarshal.GetArrayDataReference(_ops);
         int end = _nativeMoveEnd;
@@ -143,34 +167,63 @@ internal sealed unsafe class ArchetypeMovePlan
     private void ExecuteSlow(Archetype from, int row, int last, int newRow)
     {
         ComponentStorageRecord[] fromRunners = from.Components;
-        ComponentStorageRecord[] destRunners = Destination.Components;
         int[] ops = _ops;
 
-        int i = _nativeMoveEnd;
-        for (; i < _managedMoveEnd; i += 2)
-            destRunners[ops[i + 1]].PullComponentFromAndClear(in fromRunners[ops[i]], newRow, row, last);
+        if (_nativeMoveEnd < _managedMoveEnd)
+        {
+            ComponentStorageRecord[] destRunners = Destination!.Components;
+            for (int i = _nativeMoveEnd; i < _managedMoveEnd; i += 2)
+                destRunners[ops[i + 1]].PullComponentFromAndClear(in fromRunners[ops[i]], newRow, row, last);
+        }
 
         if (row != last)
         {
             void** fromColumns = from.Header->Columns;
-            for (; i < _nativeDropEnd; i += 2)
+            for (int i = _managedMoveEnd; i < _nativeDropEnd; i += 2)
             {
                 nuint size = (nuint)ops[i + 1];
                 byte* column = (byte*)fromColumns[ops[i]];
                 CopyElement(column + (nuint)row * size, column + (nuint)last * size, size);
             }
         }
-        else
+
+        if (_nativeDropEnd < ops.Length)
+            ExecuteSlowDrops(from, row, last);
+    }
+
+    /// <summary>
+    /// Deletes row <paramref name="row"/> of <paramref name="from"/>: destroys every component and fills the hole with row <paramref name="last"/>.
+    /// Only valid on a delete plan (<see cref="Destination"/> is <see langword="null"/>).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void ExecuteDelete(Archetype from, int row, int last)
+    {
+        Debug.Assert(Destination is null && _nativeMoveEnd == 0 && _managedMoveEnd == 0);
+        if (row != last)
         {
-            i = _nativeDropEnd;
+            void** fromColumns = from.Header->Columns;
+            ref int ops = ref MemoryMarshal.GetArrayDataReference(_ops);
+            int end = _nativeDropEnd;
+            for (int i = 0; i < end; i += 2)
+            {
+                nuint size = (nuint)Unsafe.Add(ref ops, i + 1);
+                byte* column = (byte*)fromColumns[Unsafe.Add(ref ops, i)];
+                CopyElement(column + (nuint)row * size, column + (nuint)last * size, size);
+            }
         }
 
-        if (i < ops.Length)
-        {
-            DeleteComponentData deleteData = new DeleteComponentData(row, last);
-            for (; i < ops.Length; i++)
-                fromRunners[ops[i]].Delete(deleteData);
-        }
+        if (_nativeDropEnd != _ops.Length)
+            ExecuteSlowDrops(from, row, last);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void ExecuteSlowDrops(Archetype from, int row, int last)
+    {
+        ComponentStorageRecord[] fromRunners = from.Components;
+        int[] ops = _ops;
+        DeleteComponentData deleteData = new DeleteComponentData(row, last);
+        for (int i = _nativeDropEnd; i < ops.Length; i++)
+            fromRunners[ops[i]].Delete(deleteData);
     }
 
     /// <summary>

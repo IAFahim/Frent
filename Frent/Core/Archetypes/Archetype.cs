@@ -75,6 +75,11 @@ internal sealed unsafe partial class Archetype
 
     private bool _nativeReleased;
 
+    private ArchetypeMovePlan? _deletePlan;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private ArchetypeMovePlan CreateDeletePlan() => _deletePlan = ArchetypeMovePlan.Create(this, null);
+
     // Move plans from this archetype to each destination it has moved rows to. The last used plan is checked first,
     // which hits for every repeated add/remove/tag of the same component from the same archetype.
     private ArchetypeMovePlan? _lastMovePlan;
@@ -321,53 +326,10 @@ internal sealed unsafe partial class Archetype
     {
         NextComponentIndex--;
         Debug.Assert(NextComponentIndex >= 0);
-        //TODO: args
-        #region Unroll
         DeleteComponentData args = new(index, NextComponentIndex);
 
-        ref ComponentStorageRecord first = ref MemoryMarshal.GetArrayDataReference(Components);
-
-        switch (Components.Length)
-        {
-            case 1: goto end;
-            case 2: goto len2;
-            case 3: goto len3;
-            case 4: goto len4;
-            case 5: goto len5;
-            case 6: goto len6;
-            case 7: goto len7;
-            case 8: goto len8;
-            case 9: goto len9;
-            default: goto @long;
-        }
-
-    @long:
-        var comps = Components;
-        for (int i = 9; i < comps.Length; i++)
-        {
-            comps[i].Delete(args);
-        }
-
-    //TODO: figure out the distribution of component counts
-    len9:
-        Unsafe.Add(ref first, 8).Delete(args);
-    len8:
-        Unsafe.Add(ref first, 7).Delete(args);
-    len7:
-        Unsafe.Add(ref first, 6).Delete(args);
-    len6:
-        Unsafe.Add(ref first, 5).Delete(args);
-    len5:
-        Unsafe.Add(ref first, 4).Delete(args);
-    len4:
-        Unsafe.Add(ref first, 3).Delete(args);
-    len3:
-        Unsafe.Add(ref first, 2).Delete(args);
-    len2:
-        Unsafe.Add(ref first, 1).Delete(args);
-    #endregion
-
-    end:
+        // native columns without destroyers are swapped back with raw copies, everything else goes through ComponentBufferManager.Delete
+        (_deletePlan ?? CreateDeletePlan()).ExecuteDelete(this, args.ToIndex, args.FromIndex);
 
         CopyBitset(this, this, args.FromIndex, args.ToIndex);
         MoveLinks(world, this, null, args.ToIndex, args.FromIndex, 0);
