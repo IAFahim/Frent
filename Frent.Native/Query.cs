@@ -150,7 +150,7 @@ namespace Frent.Native
     }
 
     /// <summary>Fluent builder for a <see cref="NativeQuery"/>: <c>world.Query().With&lt;A&gt;().Without&lt;B&gt;().Build()</c>.</summary>
-    public struct QueryBuilder
+    public partial struct QueryBuilder
     {
         private readonly NativeWorld _world;
         private QueryDesc _desc;

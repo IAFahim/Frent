@@ -1039,6 +1039,7 @@ namespace Frent.Native
             }
             ((int*)(d + dst->EntityOffset))[dstRow] = e.Index;
             MarkAllChanged(dstChunk, dst->TypeCount, w->GlobalVersion);
+            if (dstRow == 0 && dst->ChunkColumnCount != 0 && src->ChunkColumnCount != 0) ChunkComponentOps.Inherit(src, srcChunk, dst, dstChunk); // chunk components: a new chunk keeps the source chunk's values
             if (dst->EnableableCount != 0) EnableOps.CopyRow(src, srcChunk, srcRow, dst, dstChunk, dstRow);
             if (src->BufferCount != 0) BufferOps.FreeDropped(w, src, dst, srcChunk, srcRow);
             RemoveRow(w, src, srcChunk, srcRow);
@@ -1048,6 +1049,7 @@ namespace Frent.Native
 
         public static void AddComponent(WorldData* w, Entity e, ComponentType type, void* value)
         {
+            if (type.IsChunkComponent) { ChunkComponentOps.AddComponent(w, e, type, value); return; } // one value per chunk
             EntityRecord* r = GetRecordChecked(w, e);
             ChunkSlot slot = w->ChunkTable[r->ChunkId];
             ArchetypeData* src = slot.Archetype;
@@ -1216,6 +1218,7 @@ namespace Frent.Native
                         dc = NewChunk(w, dst);
                     byte* d = (byte*)dc;
                     int start = dc->Count;
+                    if (start == 0 && dst->ChunkColumnCount != 0 && src->ChunkColumnCount != 0) ChunkComponentOps.Inherit(src, sc, dst, dc); // chunk components: a new chunk keeps the source chunk's values
                     int k = cap - start;
                     if (k > n - done) k = n - done;
 
@@ -1255,6 +1258,7 @@ namespace Frent.Native
         /// <summary>Writes <paramref name="value"/> into the <paramref name="type"/> column of every entity of an archetype.</summary>
         public static void FillColumn(WorldData* w, ArchetypeData* a, ComponentType type, void* value)
         {
+            if (type.IsChunkComponent) { ChunkComponentOps.FillChunks(w, a, type, value); return; } // one value per chunk
             int col = ColumnOf(a, type.TypeIndex);
             if (col < 0 || type.Size == 0 || value == null) return;
             int off = a->Offsets[col], size = type.Size;
@@ -1307,6 +1311,7 @@ namespace Frent.Native
                     if (add)
                     {
                         if (has) FillColumn(w, a, type, value);
+                        else if (type.IsChunkComponent) ChunkComponentOps.AddToArchetype(w, a, type, value); // value goes to the receiving chunks
                         else MoveAllInArchetype(w, a, GetAddEdge(w, a, type), value);
                     }
                     else if (has)

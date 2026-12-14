@@ -21,7 +21,7 @@ namespace Frent.Native
     /// the buffer and keeps its memory for reuse until <see cref="Dispose"/> or <see cref="ClearAndRelease"/>.
     /// </para>
     /// </summary>
-    public unsafe struct EntityCommandBuffer : IDisposable
+    public unsafe partial struct EntityCommandBuffer : IDisposable
     {
         /// <summary>Number of per-thread buffers (valid thread indices for <see cref="ParallelWriter.ForThread"/>).</summary>
         public const int ThreadSlotCount = EcbOps.ThreadSlots;
@@ -153,7 +153,7 @@ namespace Frent.Native
         /// </para>
         /// The overloads that take a <see cref="ComponentType"/> are Burst-safe; the others read <see cref="ComponentType{T}"/>.
         /// </summary>
-        public readonly struct ParallelWriter
+        public readonly partial struct ParallelWriter
         {
             private readonly EcbData* _data;
             private readonly int _slot; // 0 = unbound (lane picked by sort key); otherwise a thread slot
@@ -1052,6 +1052,7 @@ namespace Frent.Native
                         Mem.Clear(dst, size); // a created entity is already zeroed
                     }
                 }
+                else if (pending[i].Value != null && (flags & PendingWrite) != 0 && (cur->Infos[col] & ComponentType.FlagChunk) != 0) ChunkComponentOps.WriteColumn(cb, cur, col, pending[i].Value, version); // the chunk's value
                 if ((flags & PendingEnable) != 0)
                 {
                     int s = cur->EnableSlot[col];
