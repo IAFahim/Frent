@@ -26,6 +26,11 @@
     <ProjectReference Include="..\Frent.Native\Frent.Native.csproj" SetTargetFramework="TargetFramework=$(NativeTfm)" />
   </ItemGroup>
 
+  <!-- IJobEntity source generator (JobEntityTests.cs). -->
+  <ItemGroup>
+    <ProjectReference Include="..\Frent.Native.Generator\Frent.Native.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
   <ItemGroup>
     <Using Include="NUnit.Framework" />
   </ItemGroup>
