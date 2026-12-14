@@ -13,8 +13,7 @@ internal sealed class QueryImpl
     internal int ArchetypeCount => _archetypes.Count;
 
     private FastStack<Archetype> _archetypes = FastStack<Archetype>.Create(2);
-    private ImmutableArray<Rule> _archetypicalRules;
-    private ImmutableArray<Rule> _sparseRules;
+    private readonly ImmutableArray<Rule> _archetypicalRules;
 
     private readonly Bitset _hasSparseComponents;
     private readonly Bitset _excludeSparseComponents;
@@ -30,15 +29,12 @@ internal sealed class QueryImpl
     internal QueryImpl(World world, ImmutableArray<Rule> rules)
     {
         World = world;
-        var builderSparse = ImmutableArray.CreateBuilder<Rule>();
-        var builderArch = ImmutableArray.CreateBuilder<Rule>();
+        int sparseCount = 0;
         foreach (var rule in rules)
         {
             if (rule.IsSparseRule)
             {
-                HasSparseRules = true;
-
-                builderSparse.Add(rule);
+                sparseCount++;
 
                 Debug.Assert(rule.SparseIndex != 0);
                 Debug.Assert(rule.RuleStateValue == Rule.RuleState.HasComponent ||
@@ -50,13 +46,22 @@ internal sealed class QueryImpl
 
                 toModify.Set(rule.SparseIndex);
             }
-            else
-                builderArch.Add(rule);
             IncludeDisabled |= rule == Rule.IncludeDisabledRule || rule == Rule.HasTag(Tag<Disable>.ID);
         }
 
-        _sparseRules = builderSparse.ToImmutable();
-        _archetypicalRules = builderArch.ToImmutable();
+        HasSparseRules = sparseCount != 0;
+        if (sparseCount == 0)
+            _archetypicalRules = rules;
+        else if (sparseCount == rules.Length)
+            _archetypicalRules = ImmutableArray<Rule>.Empty;
+        else
+        {
+            var archetypical = ImmutableArray.CreateBuilder<Rule>(rules.Length - sparseCount);
+            foreach (var rule in rules)
+                if (!rule.IsSparseRule)
+                    archetypical.Add(rule);
+            _archetypicalRules = archetypical.MoveToImmutable();
+        }
 
         HasSparseExclusions = !_excludeSparseComponents.IsDefault;
     }
