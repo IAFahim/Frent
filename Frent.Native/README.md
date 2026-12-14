@@ -539,7 +539,11 @@ parents.Dispose(); localToWorld.Dispose();
   returns true.
 * Cost on the 4-core test VM (`Frent.Native.Perf/results-transforms.md`, noisy): a quiet frame with 110k entities about
   40 us; 10k roots x 10 children all changed about 1.7 ms on one thread and 0.9 ms on four; 100k changed roots 0.7 ms /
-  0.3 ms; a chain of 1000 about 22 us (serial). Attaching 100k children in one update costs about 9 ms once.
+  0.3 ms; a chain of 1000 about 20 us (serial). Attaching 100k children in one update costs about 9 ms once. The parent
+  sync of a frame that destroys 10 parents of 10 children each costs about 0.1 ms (1k destroyed children plus 1k
+  attaches about 1.3 ms; the LocalToWorld part of such frames is per-chunk recompute of the chunks the destroys
+  touched). One root with 100k children, root moved: about 1.5 ms on one thread, 0.5-0.9 ms on four; with `Static`
+  children about 0.6 ms.
 
 ## Saving and loading worlds
 
