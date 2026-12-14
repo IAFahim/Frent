@@ -213,8 +213,8 @@ namespace Frent.Native
             int n = _systems.Count;
             lock (_lock)
             {
-                _generation++;
-                if (_generation == int.MaxValue) _generation = 1; // handles compare with wrap-around arithmetic
+                _generation = unchecked(_generation + 1); // handles compare with wrap-around arithmetic
+                if (_generation == 0) _generation = 1;     // 0 is the initial Done value
                 _ready.Clear();
                 _running = 0;
                 _finished = 0;
@@ -266,7 +266,7 @@ namespace Frent.Native
                     // the caller waits for running systems; one of them may make more systems ready
                     lock (_lock)
                     {
-                        while (_ready.Count == 0 && _finished < n && !(_error != null && _running == 0))
+                        while (!(_error == null && _ready.Count > 0) && _finished < n && !(_error != null && _running == 0))
                             Monitor.Wait(_lock);
                     }
                     continue;
@@ -315,8 +315,15 @@ namespace Frent.Native
                             }
                         }
                     }
-                    if (_finished == n || (_error != null && _running == 0))
+                    if (_finished == n)
                         _allDone.Set();
+                    else if (_error != null && _running == 0)
+                    {
+                        // the run is over: release every handle of this run so nobody waits on skipped systems
+                        // (Complete still throws)
+                        for (int i = 0; i < n; i++) Volatile.Write(ref _graph->Done[i], _generation);
+                        _allDone.Set();
+                    }
                     Monitor.PulseAll(_lock);
                 }
                 if (newlyReady > 1) KickHelpers(reserve: 1); // this thread takes one; helpers for the rest

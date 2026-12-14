@@ -595,13 +595,49 @@ namespace Frent.Native
                     return;
                 }
 
-                // 4. group by entity: groups in order of first appearance, a group's commands in playback order.
-                // Open addressing keyed by the full entity; the slot starts at the index's low bits (entities recorded in
-                // chunk order have neighbouring indices, so the probes walk memory forwards), high bits and version mixed in.
                 int* next = (int*)(scratch + 2 * runBytes + cmdBytes);
                 int* head = next + n;
                 int* tail = head + n;
                 var map = (EcbMapEntry*)Mem.AlignUp8(tail + n);
+                EcbPending* pending = stackalloc EcbPending[MaxPending];
+
+                // 4a. one command per entity (common for "tag these", "destroy these"): a bitmap over entity indices, no
+                // bigger than the map it replaces, proves every entity distinct; then each command is its own group, in
+                // the same order the map path would give. Any doubt (creates, duplicates, invalid indices) takes 4b.
+                if ((mask & (1 << OpCreate)) == 0)
+                {
+                    int high = w->EntityHighWater;
+                    long words = ((long)high + 63) >> 6;
+                    if (words * 8 <= (long)mapCap * sizeof(EcbMapEntry))
+                    {
+                        ulong* seen = (ulong*)map;
+                        Mem.Clear(seen, words * 8);
+                        bool unique = true;
+                        for (int i = 0; i < n; i++)
+                        {
+                            uint idx = (uint)EntityOf(cmds[i]).Index;
+                            if (idx >= (uint)high) { unique = false; break; }
+                            ulong bit = 1UL << (int)(idx & 63);
+                            ulong word = seen[idx >> 6];
+                            if ((word & bit) != 0) { unique = false; break; }
+                            seen[idx >> 6] = word | bit;
+                        }
+                        if (unique)
+                        {
+                            d->LastGroups = n;
+                            for (int i = 0; i < n; i++)
+                            {
+                                next[i] = -1;
+                                PlayGroup(d, w, cmds, next, i, pending);
+                            }
+                            return;
+                        }
+                    }
+                }
+
+                // 4b. group by entity: groups in order of first appearance, a group's commands in playback order.
+                // Open addressing keyed by the full entity; the slot starts at the index's low bits (entities recorded in
+                // chunk order have neighbouring indices, so the probes walk memory forwards), high bits and version mixed in.
                 Mem.Clear(map, (long)mapCap * sizeof(EcbMapEntry));
                 int bits = Log2Pow2(mapCap);
                 int mapMask = mapCap - 1;
@@ -637,7 +673,6 @@ namespace Frent.Native
                 }
 
                 d->LastGroups = groups;
-                EcbPending* pending = stackalloc EcbPending[MaxPending];
                 for (int gi = 0; gi < groups; gi++)
                     PlayGroup(d, w, cmds, next, head[gi], pending);
             }

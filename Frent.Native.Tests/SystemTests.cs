@@ -199,6 +199,11 @@ public unsafe class SystemTests : WorldTest
             Assert.That(ex!.InnerException, Is.TypeOf<InvalidOperationException>());
             Assert.That(s.Get<Logged>(after).Runs, Is.EqualTo(before), "dependent of the failed system did not run");
         }
+        // with Schedule, the handles of a failed run still complete (no hang); Complete rethrows
+        DependencyHandle all = s.Schedule(World, ScheduleOptions.Threads(2));
+        all.Complete();
+        Assert.Throws<AggregateException>(() => s.Complete());
+        Assert.Throws<AggregateException>(() => s.Run(World, ScheduleOptions.Threads(2)), "usable again after a failed run");
     }
 
     // ---- command buffers and determinism -------------------------------------------------------------------------
