@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The Unity code samples of docs/native/unity.md, compiled as C# 9 with the com.frent.native runtime sources and the
+    working Unity fakes of Frent.Unity/CompileCheck/Smoke (jobs run synchronously, no Burst), then run against the real
+    Frent.Native. Like the Smoke runner, it checks the samples' logic, not Unity's behaviour.
+
+    dotnet run -c Release -p:UnityCollectionsChecks=true    as the Editor compiles them
+    dotnet run -c Release -p:UnityCollectionsChecks=false   as a player build does
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>9</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <NoWarn>$(NoWarn);CS0649;CS0414</NoWarn>
+    <DefineConstants Condition="'$(UnityCollectionsChecks)' == 'true'">$(DefineConstants);ENABLE_UNITY_COLLECTIONS_CHECKS</DefineConstants>
+    <SmokeDir>$(MSBuildThisFileDirectory)../../Frent.Unity/CompileCheck/Smoke/</SmokeDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="*.cs" />
+    <Compile Include="$(SmokeDir)*.cs" Link="Smoke/%(Filename)%(Extension)" />
+    <Compile Include="../../Frent.Unity/com.frent.native/Runtime/**/*.cs" Link="Runtime/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Frent.Native/Frent.Native.csproj" SetTargetFramework="TargetFramework=net8.0" />
+    <ProjectReference Include="../../Frent.Native.Generator/Frent.Native.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>

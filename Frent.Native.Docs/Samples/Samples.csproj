@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The code samples of docs/native. Every csharp block in those pages is a region of a file here (or of
+    ../UnitySamples, ../ManagedSamples), and DocSnippetTests checks that the page and the file agree.
+
+    dotnet test Frent.Native.Docs/Samples                       build and run every sample
+    FRENT_DOCS_UPDATE=1 dotnet test Frent.Native.Docs/Samples   copy the regions into the pages, then check
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <LangVersion>latest</LangVersion>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <NoWarn>$(NoWarn);CS0649;CS0169;CS0414;CS0219;CS0168</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.8.0" />
+    <PackageReference Include="NUnit" Version="3.14.0" />
+    <PackageReference Include="NUnit3TestAdapter" Version="4.5.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../Frent.Native/Frent.Native.csproj" />
+    <ProjectReference Include="../../Frent.Native.Generator/Frent.Native.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+</Project>

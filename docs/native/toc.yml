@@ -1,0 +1,43 @@
+# Written by Frent.Native.Docs/Samples/DocNavigationTests.cs. Change the page list there.
+- name: Start here
+  items:
+  - name: Overview
+    href: index.md
+  - name: Installation
+    href: installation.md
+  - name: Getting started
+    href: getting-started.md
+  - name: Core concepts
+    href: concepts.md
+- name: Guides
+  items:
+  - name: Components
+    href: components.md
+  - name: Queries
+    href: queries.md
+  - name: Jobs
+    href: jobs.md
+  - name: Command buffers
+    href: command-buffers.md
+  - name: Systems
+    href: systems.md
+  - name: Job safety
+    href: job-safety.md
+  - name: Prefabs and blob assets
+    href: prefabs-and-blobs.md
+  - name: Transforms
+    href: transforms.md
+  - name: Saving and loading
+    href: serialization.md
+- name: Unity
+  items:
+  - name: Unity
+    href: unity.md
+- name: Reference
+  items:
+  - name: Performance
+    href: performance.md
+  - name: Moving from Frent to Frent.Native
+    href: migration.md
+  - name: Frent.Native API reference
+    href: api-reference.md

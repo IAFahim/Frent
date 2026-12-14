@@ -13,6 +13,43 @@ Want to write systems anyway? Frent also has a Systems API that lets you query e
 > [!WARNING]
 > Frent is still in beta and is not completely stable.
 
+## Documentation
+
+- **Frent:** the [docs site](https://itsbuggingme.github.io/Frent/index.html) and the [Interactive Demo](https://itsbuggingme.github.io/Frent/interactive-game.html).
+- **Frent.Native**, the unmanaged ECS core with jobs and a Unity package: start at [docs/native](docs/native/index.md). The pages, in reading order:
+
+<!-- native-doc-pages -->
+
+**Start here**
+
+- [Overview](docs/native/index.md): what Frent.Native is, when to use it, and its status
+- [Installation](docs/native/installation.md): reference the library on .NET, or install the Unity package
+- [Getting started](docs/native/getting-started.md): a world, entities, a query and a job, step by step
+- [Core concepts](docs/native/concepts.md): archetypes, chunks, entity handles, versions, threads and limits
+
+**Guides**
+
+- [Components](docs/native/components.md): tags, enableable components, buffers, shared, chunk and cleanup components
+- [Queries](docs/native/queries.md): building queries, typed queries, change filters, singletons and bulk changes
+- [Jobs](docs/native/jobs.md): per-entity and per-chunk jobs, parallel and async jobs, lookups, the IJobEntity generator
+- [Command buffers](docs/native/command-buffers.md): deferred structural changes from the main thread and from jobs
+- [Systems](docs/native/systems.md): systems, the scheduler, groups, ordering and playback points
+- [Job safety](docs/native/job-safety.md): the checks a Debug build makes, and what they miss
+- [Prefabs and blob assets](docs/native/prefabs-and-blobs.md): prefabs, linked entity groups and read-only blob assets
+- [Transforms](docs/native/transforms.md): the transform hierarchy and its math types
+- [Saving and loading](docs/native/serialization.md): saving and loading a world or part of one
+
+**Unity**
+
+- [Unity](docs/native/unity.md): the com.frent.native package: scheduling, systems, Burst rules, Editor safety
+
+**Reference**
+
+- [Performance](docs/native/performance.md): measured numbers from the result files in the repository
+- [Moving from Frent to Frent.Native](docs/native/migration.md): moving code from managed Frent to Frent.Native
+- [Frent.Native API reference](docs/native/api-reference.md): every public type and member
+
+<!-- /native-doc-pages -->
 ## Quick Example
 
 ```csharp
