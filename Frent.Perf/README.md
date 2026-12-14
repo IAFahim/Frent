@@ -15,7 +15,7 @@ A quick Stopwatch-based performance and memory harness for Frent. It finishes in
 
 You can also run it by hand: `dotnet run -c Release --project <repo>/Frent.Perf -- <label> [--quick]`.
 The harness prints a markdown table to stdout and progress to stderr. It also writes the table to `<repo>/Frent.Perf/results-<label>.md`.
-`results-baseline.md` is master at commit `f7ded64` (the better of two runs). `results-baseline-run1.md` and `results-baseline-run2.md` are the two raw runs, kept to show how noisy the machine is.
+`results-baseline.md` is master at commit `f7ded64` (the better of two runs). `results-wave2.md` and `results-stage2.md` compare master with the `unmanaged-core` work after wave 2 and after the native entity table. `results-baseline-run1.md` and `results-baseline-run2.md` are the two raw runs, kept to show how noisy the machine is.
 
 Settings: net10.0, Release, workstation GC (Server GC off). TieredCompilation and TieredPGO stay at the runtime defaults.
 
