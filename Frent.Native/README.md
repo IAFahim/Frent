@@ -1055,14 +1055,14 @@ by reading `ComponentType<T>.Value` once on the main thread.
   `Archetype` handle is only meaningful while entities (or a pin) hold the value. Query variants for filtered values and
   empty archetypes are kept until the world is disposed. `ComponentLookup<T>` and `ForEach` do not read shared values;
   use the world or `ChunkView`.
-* There is no per-entity change filter, only per-chunk per-column versions (as in Unity). Queries have no order filter.
-  Bulk add and remove on a change-filtered query whose chunks do not all pass move the passing entities one at a time;
-  bulk destroy drops them in one pass.
+* There is no per-entity change filter, only per-chunk per-column versions. Queries have no order filter.
+  Bulk add, remove and destroy on a change-filtered query whose chunks do not all pass move or drop the passing rows in
+  one pass per archetype, with the same exceptions as the enabled-state case above.
 * Queries and archetypes are never freed before the world is disposed. Empty chunks are pooled until `TrimFreeChunks()`.
-* `ScheduleParallel` on the `netstandard2.1` build allocates one small object per helper thread, through the
-  `WaitCallback` overload. The `net8.0` and `net10.0` builds do not allocate.
-* `SystemScheduler` and `SystemPipeline` are .NET-side orchestration, not a Burst path. On the `netstandard2.1` build
-  the scheduler allocates a small work item each time it wakes a pool thread. A run costs about 17 ns per empty system on
+* On the `netstandard2.1` build, helper threads for `ScheduleParallel`, job pumps and the system scheduler come from
+  Frent.Native's own background threads (one per core, more only when every one is blocked) instead of the .NET thread
+  pool, whose queue call allocates on that target. Scheduling allocates nothing on any target once those threads exist.
+* `SystemScheduler` and `SystemPipeline` are .NET-side orchestration, not a Burst path. A run costs about 17 ns per empty system on
   one thread and about 130 ns per empty system with helpers on the test machine (`results-pipeline.md`).
 * The scheduler decides whether a system is worth a helper thread from its measured run time in earlier runs, so a
   system that is usually tiny and suddenly slow runs on the threads already working for that update.

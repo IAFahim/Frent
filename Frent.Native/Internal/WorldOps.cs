@@ -1739,19 +1739,25 @@ namespace Frent.Native
         }
 
         /// <summary>
-        /// <see cref="ChangeComponentForQuery"/> for a query with a change filter: classifies every archetype (all rows pass,
-        /// none, some) and collects the passing entities of the partial ones before the first move, then moves the
-        /// archetypes that pass whole in bulk and the collected entities one by one.
+        /// <see cref="ChangeComponentForQuery"/> for a query with a change filter. Moves mark the chunks they land in, so
+        /// the order matters: archetypes that already have the type (add) are set in place first, then rows move. A move's
+        /// source never has the type (add) or always has it (remove) and its destination the opposite, so no move lands in
+        /// an archetype that is still to be evaluated as a source, and partial sources move their passing rows in one pass.
+        /// Cases a plain move does not cover (chunk components, removing the last cleanup component) are listed per entity
+        /// before anything changes and applied last.
         /// </summary>
         private static void ChangeComponentForChangeFiltered(WorldData* w, QueryData* q, uint since, ArchetypeData** snapshot, int n,
             ArchFilter* filter, ulong* mask, ComponentType type, void* value, bool add)
         {
+            const byte Skip = 0, Whole = 1, PerEntity = 2, InPlace = 3, Rows = 4;
             long total = 0;
             for (int i = 0; i < n; i++) total += snapshot[i]->EntityCount;
             long listBytes = Math.Max(1, total) * sizeof(Entity);
             long kindBytes = n;
+            long rangeBytes = 2L * n * sizeof(int);
             var list = (Entity*)Mem.Alloc(w->Allocator, listBytes);
             var kind = (byte*)Mem.AllocZeroed(w->Allocator, kindBytes);
+            var range = (int*)Mem.AllocZeroed(w->Allocator, rangeBytes); // [2i] first, [2i + 1] end of archetype i's entities in list
             try
             {
                 int count = 0;
@@ -1760,21 +1766,31 @@ namespace Frent.Native
                     ArchetypeData* a = snapshot[i];
                     if (a->EntityCount == 0) continue;
                     EnableOps.Resolve(q, a, filter, since);
+                    bool has = OffsetOf(a, type.TypeIndex) >= 0;
+                    if (!add && !has) continue;
                     // a non-cleanup add must not reach a destroyed (cleanup-pending) entity: check before anything moves
-                    bool cleanupBlocks = add && a->HasCleanupTag != 0 && OffsetOf(a, type.TypeIndex) < 0
+                    bool cleanupBlocks = add && a->HasCleanupTag != 0 && !has
                         && GetAddEdge(w, a, type)->Dst->CleanupCount == a->CleanupCount;
                     if (AllRowsPass(a, filter, mask))
                     {
                         if (cleanupBlocks) ThrowAddToCleanupEntity();
-                        kind[i] = 1;
+                        kind[i] = Whole;
                         continue;
                     }
+                    byte k;
+                    if (add && has) k = InPlace;
+                    else if (add && !type.IsChunkComponent) k = Rows;
+                    else if (!add && GetRemoveEdge(w, a, type)->Dst->IsCleanupEmpty == 0) k = Rows;
+                    else k = PerEntity;
+                    range[2 * i] = count;
                     for (int ci = 0; ci < a->ChunkCount; ci++)
                     {
                         ChunkHeader* c = a->Chunks[ci];
                         int r = EnableOps.Evaluate(filter, a, c, mask);
                         if (r == 0) continue;
                         if (cleanupBlocks) ThrowAddToCleanupEntity();
+                        kind[i] = k;
+                        if (k == Rows) break; // MovePassing evaluates the chunks itself
                         int* ents = (int*)((byte*)c + a->EntityOffset);
                         for (int row = 0; row < c->Count; row++)
                         {
@@ -1783,32 +1799,57 @@ namespace Frent.Native
                             list[count++] = new Entity(idx, w->Entities[idx].Version);
                         }
                     }
+                    range[2 * i + 1] = count;
                 }
+                // in place: archetypes that keep their rows (add of a present type)
                 for (int i = 0; i < n; i++)
                 {
-                    if (kind[i] == 0) continue;
                     ArchetypeData* a = snapshot[i];
-                    if (a->EntityCount == 0) continue;
+                    if (!add || OffsetOf(a, type.TypeIndex) < 0) continue;
+                    if (kind[i] == Whole) FillColumn(w, a, type, value);
+                    else if (kind[i] == InPlace)
+                        for (int e = range[2 * i]; e < range[2 * i + 1]; e++) AddComponent(w, list[e], type, value);
+                }
+                // moves
+                for (int i = 0; i < n; i++)
+                {
+                    ArchetypeData* a = snapshot[i];
                     bool has = OffsetOf(a, type.TypeIndex) >= 0;
-                    if (add)
+                    if (add == has) continue;
+                    if (kind[i] == Whole)
                     {
-                        if (has) FillColumn(w, a, type, value);
-                        else if (type.IsChunkComponent) ChunkComponentOps.AddToArchetype(w, a, type, value); // value goes to the receiving chunks
-                        else MoveAllInArchetype(w, a, GetAddEdge(w, a, type), value);
+                        if (add)
+                        {
+                            if (type.IsChunkComponent) ChunkComponentOps.AddToArchetype(w, a, type, value); // value goes to the receiving chunks
+                            else MoveAllInArchetype(w, a, GetAddEdge(w, a, type), value);
+                        }
+                        else
+                        {
+                            ArchetypeEdge* edge = GetRemoveEdge(w, a, type);
+                            MoveAllInArchetype(w, a, edge, null);
+                            if (edge->Dst->IsCleanupEmpty != 0) DestroyAllInArchetype(w, edge->Dst); // last cleanup component removed
+                        }
                     }
-                    else if (has)
+                    else if (kind[i] == Rows)
                     {
-                        MoveAllInArchetype(w, a, GetRemoveEdge(w, a, type), null);
+                        EnableOps.Resolve(q, a, filter, since); // unchanged since it was classified: nothing has landed in it
+                        MovePassing(w, a, add ? GetAddEdge(w, a, type) : GetRemoveEdge(w, a, type), add ? value : null, filter, mask);
                     }
                 }
-                for (int i = 0; i < count; i++)
+                // per entity: what a plain move does not cover
+                for (int i = 0; i < n; i++)
                 {
-                    if (add) AddComponent(w, list[i], type, value);
-                    else RemoveComponent(w, list[i], type);
+                    if (kind[i] != PerEntity) continue;
+                    for (int e = range[2 * i]; e < range[2 * i + 1]; e++)
+                    {
+                        if (add) AddComponent(w, list[e], type, value);
+                        else RemoveComponent(w, list[e], type);
+                    }
                 }
             }
             finally
             {
+                Mem.Free(w->Allocator, range, rangeBytes);
                 Mem.Free(w->Allocator, kind, kindBytes);
                 Mem.Free(w->Allocator, list, listBytes);
             }

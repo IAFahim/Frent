@@ -439,7 +439,8 @@ This section records the choices made while implementing the contract above. See
   stably sorted by sort key (runs of equal keys are sorted, not individual commands). Deferred entities are
   `Entity(-(id+1), 1)`. Playback empties the buffer but keeps its blocks; `ClearAndRelease()`/`Dispose()` free them.
 * **ScheduleParallel**: one pooled runner per job type; helpers are the `WorkerPool` threads, or thread-pool items
-  (`IThreadPoolWorkItem`, allocation-free on .NET Core 3+; on netstandard2.1 `WaitCallback`, one small object per helper)
+  (`IThreadPoolWorkItem` on .NET Core 3+; on netstandard2.1 `BackgroundThreads`, Frent.Native's own parked threads, since
+  that target's thread-pool queue call allocates; neither allocates)
   when the pool is taken. The caller works too and then waits for every helper that joined. Exceptions are rethrown as
   `AggregateException`. The runner's wait event is made to allocate its lock once at construction, and its counter
   array grows once to the thread count, so later runs never allocate.

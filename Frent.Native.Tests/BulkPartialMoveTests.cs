@@ -119,4 +119,61 @@ public unsafe class BulkPartialMoveTests : WorldTest
         for (int i = 0; i < 1000; i++) Assert.That(model.ContainsKey(World.CreateEntity(new Health(-1))), Is.False); // freed slots come back with new versions
         CheckInvariants();
     }
+
+    [Test]
+    public void Random_change_filtered_adds_and_removes_match_the_query([Values(1, 2, 3)] int seed)
+    {
+        var rng = new Random(seed);
+        var has = new Dictionary<Entity, (bool Tag, bool Vel, bool Extra, int ExtraValue)>();
+        const int N = 12000;
+        var all = new List<Entity>();
+        for (int i = 0; i < N; i++)
+        {
+            Entity e = World.CreateEntity(new Health(i), new Position(i, 0, 0), new EnA(i));
+            bool vel = rng.Next(2) == 0, extra = rng.Next(3) == 0;
+            if (vel) World.AddComponent(e, new Velocity(i, 0, 0));
+            if (extra) World.AddComponent(e, new Counter { Visits = -1 });
+            if (rng.Next(4) == 0) World.SetComponentEnabled<EnA>(e, false);
+            has[e] = (false, vel, extra, -1);
+            all.Add(e);
+        }
+
+        for (int step = 0; step < 24; step++)
+        {
+            uint since = World.GlobalVersion;
+            World.IncrementVersion();
+            for (int k = 1 + rng.Next(6); k > 0; k--)
+            {
+                Entity e = all[rng.Next(all.Count)];
+                World.SetComponent(e, new Position(World.GetComponent<Health>(e).Value, 0, 0));
+            }
+            var qb = World.Query().With<Health>().WithChangeFilter<Position>();
+            if (rng.Next(2) == 0) qb = qb.With<EnA>();
+            NativeQuery q = qb.Build().WithChangeVersion(since);
+            var passing = new HashSet<Entity>();
+            foreach (Entity e in q.Entities) passing.Add(e);
+            Assert.That(passing.Count, Is.LessThan(all.Count));
+            int value = step * 11;
+            switch (rng.Next(5))
+            {
+                case 0: World.AddComponent<TagA>(q); foreach (Entity e in passing) has[e] = has[e] with { Tag = true }; break;
+                case 1: World.RemoveComponent<TagA>(q); foreach (Entity e in passing) has[e] = has[e] with { Tag = false }; break;
+                case 2: World.AddComponent(q, new Counter { Visits = value }); foreach (Entity e in passing) has[e] = has[e] with { Extra = true, ExtraValue = value }; break;
+                case 3: World.RemoveComponent<Counter>(q); foreach (Entity e in passing) has[e] = has[e] with { Extra = false }; break;
+                case 4: World.RemoveComponent<Velocity>(q); foreach (Entity e in passing) has[e] = has[e] with { Vel = false }; break;
+            }
+            CheckInvariants();
+            foreach (Entity e in all)
+            {
+                var m = has[e];
+                int id = World.GetComponent<Health>(e).Value;
+                Assert.That(World.GetComponent<Position>(e).X, Is.EqualTo(id));
+                Assert.That(World.HasComponent<TagA>(e), Is.EqualTo(m.Tag), "TagA");
+                Assert.That(World.HasComponent<Velocity>(e), Is.EqualTo(m.Vel), "Velocity");
+                if (m.Vel) Assert.That(World.GetComponent<Velocity>(e).X, Is.EqualTo(id));
+                Assert.That(World.HasComponent<Counter>(e), Is.EqualTo(m.Extra), "Counter");
+                if (m.Extra) Assert.That(World.GetComponent<Counter>(e).Visits, Is.EqualTo(m.ExtraValue), "Counter value (rows that did not pass keep theirs)");
+            }
+        }
+    }
 }

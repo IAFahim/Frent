@@ -142,10 +142,7 @@ public unsafe class AllocationTests : WorldTest
             {
                 q.ScheduleParallel(new ChunkMove { P = ComponentType<Position>.Value, V = ComponentType<Velocity>.Value });
             });
-            if (ParallelRunnerInfo.AllocationFree)
-                Assert.That(parallelBytes, Is.EqualTo(0), "ScheduleParallel (calling thread)");
-            else
-                Assert.That(parallelBytes, Is.LessThanOrEqualTo(64 * Environment.ProcessorCount), "netstandard2.1: one thread-pool callback per helper");
+            Assert.That(parallelBytes, Is.EqualTo(0), "ScheduleParallel (calling thread)");
 
             var pw = ecb.AsParallelWriter();
             var hp = ComponentType<Health>.Value;
