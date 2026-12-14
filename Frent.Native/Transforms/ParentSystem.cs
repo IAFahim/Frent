@@ -19,10 +19,13 @@ namespace Frent.Native.Transforms
     /// <item>Children are kept in the order in which this system attached them (query order within one update).</item>
     /// <item>Cycles (A under B under A) are not detected; entities in a cycle are not updated by LocalToWorldSystem.</item>
     /// </list>
-    /// Without cleanup components, destroys are detected from counts: when the number of entities that hold PreviousParent
-    /// (or a Child buffer) differs from what the previous update left, or a holder chunk changed, the system checks every
-    /// Child buffer for dead children (or every child for a dead parent). Steady frames with no hierarchy change cost a few
-    /// chunk version checks. As a scheduler system it is <see cref="SystemDesc.Exclusive"/> (<see cref="Describe"/>).
+    /// PreviousParent and Child are cleanup components (<see cref="ICleanupComponent"/>): a destroyed child keeps its
+    /// PreviousParent and a destroyed parent keeps its Child buffer until this system has run, so destroys are found
+    /// directly from the pending entities (<see cref="CleanupEntity"/>), with no scan of the hierarchy. This system removes
+    /// both from pending entities, which frees them (unless they hold other cleanup components). Until it runs, a destroyed
+    /// child or parent still exists (<see cref="NativeWorld.Exists"/> is true, with <see cref="CleanupEntity"/>).
+    /// Steady frames with no hierarchy change cost a few chunk version checks. As a scheduler system it is
+    /// <see cref="SystemDesc.Exclusive"/> (<see cref="Describe"/>).
     /// <para>The struct is a handle to native state shared by its copies; create it with <see cref="Create"/>, call
     /// <see cref="Dispose"/> once.</para>
     /// </summary>
@@ -31,8 +34,8 @@ namespace Frent.Native.Transforms
         private const int OpAdd = 0;     // Parent added: no PreviousParent yet
         private const int OpCopy = 1;    // PreviousParent copied from another entity (instantiate): not in any buffer
         private const int OpMove = 2;    // Parent changed
-        private const int OpRemove = 3;  // Parent removed
-        private const int OpOrphan = 4;  // parent dead, null or self: drop Parent
+        private const int OpRemove = 3;  // Parent removed, or the child was destroyed (pending with PreviousParent)
+        private const int OpOrphan = 4;  // parent dead, destroyed, null or self: drop Parent
 
         private struct Op
         {
@@ -40,6 +43,7 @@ namespace Frent.Native.Transforms
             public Entity Old;   // buffer to remove the child from (null: none)
             public Entity New;   // buffer to append the child to (null: none)
             public int Kind;
+            public int Registered; // orphan only: the child was registered, so its LocalToWorld was computed under a parent
         }
 
         private struct State
@@ -48,20 +52,23 @@ namespace Frent.Native.Transforms
             public NativeAllocator Allocator;
             public uint LastVersion;
             public int HasRun;
-            public int LastPreviousCount;
-            public int LastHolderCount;
             public int KeepWorld;
-            public NativeQuery New;        // Parent, no PreviousParent
-            public NativeQuery Existing;   // Parent and PreviousParent
-            public NativeQuery Removed;    // PreviousParent, no Parent
-            public NativeQuery Previous;   // PreviousParent
-            public NativeQuery Holders;    // Child buffer
+            public NativeQuery New;          // Parent, no PreviousParent
+            public NativeQuery Existing;     // Parent and PreviousParent
+            public NativeQuery Removed;      // PreviousParent, no Parent (live children that lost Parent, destroyed children)
+            public NativeQuery DeadParents;  // Child buffer and CleanupEntity (destroyed parents)
+            public NativeQuery Holders;      // Child buffer, no CleanupEntity
             public ComponentType Parent;
             public ComponentType PreviousParent;
             public ComponentType Child;
             public ComponentType LocalTransform;
             public ComponentType LocalToWorld;
             public ComponentType PostTransform;
+            // Per entity slot: the version of the holder whose Child buffer this system created or validated (0: none).
+            // A holder whose entry does not match got its buffer some other way, a copy made by instantiate (which copies
+            // the buffer with entries registered with the original) or a load, and is validated entry by entry.
+            public int* Owners;
+            public int OwnersCapacity;
         }
 
         private State* _state;
@@ -82,8 +89,8 @@ namespace Frent.Native.Transforms
             s->New = world.Query().With<Parent>().Without<PreviousParent>().Build();
             s->Existing = world.Query().With<Parent>().With<PreviousParent>().Build();
             s->Removed = world.Query().With<PreviousParent>().Without<Parent>().Build();
-            s->Previous = world.Query().With<PreviousParent>().Build();
-            s->Holders = world.Query().With<Child>().Build();
+            s->DeadParents = world.Query().With<Child>().With<CleanupEntity>().Build();
+            s->Holders = world.Query().With<Child>().Without<CleanupEntity>().Build();
             return new ParentSystem { _state = s };
         }
 
@@ -121,32 +128,34 @@ namespace Frent.Native.Transforms
             bool full = s->HasRun == 0;
             uint since = s->LastVersion - 1;
 
+            EnsureOwners(s, w->EntityHighWater);
             var ops = default(ScratchList<Op>);
             var emptied = default(ScratchList<Entity>);
             try
             {
-                // ---- what changed
-                bool holdersChanged = full || s->Holders.CalculateEntityCountWithoutFiltering() != s->LastHolderCount
-                    || AnyChanged(s->Holders, s->Child, since);
-                int copies = 0;
+                // ---- what changed (destroyed children are in Removed, destroyed parents in DeadParents)
                 GatherNew(s, ref ops, alloc);
-                GatherExisting(s, ref ops, alloc, since, scanAll: holdersChanged, ref copies);
-                GatherRemoved(s, ref ops, alloc, ref copies);
-                bool deadChildren = full || s->Previous.CalculateEntityCountWithoutFiltering() != s->LastPreviousCount + copies;
+                GatherExisting(s, ref ops, alloc, since, scanAll: full);
+                GatherRemoved(s, ref ops, alloc);
+                bool deadParents = GatherDeadParents(s, ref ops, alloc);
 
                 if (ops.Count > 0) Apply(s, world, ref ops, ref emptied, alloc);
-                Validate(s, ref emptied, alloc, since, all: deadChildren);
+                // destroyed parents drop their (cleanup) Child buffer: frees them unless they hold other cleanup components
+                if (deadParents) world.RemoveComponent(s->DeadParents, s->Child);
+                Validate(s, ref emptied, alloc, since, all: full);
 
                 for (int i = 0; i < emptied.Count; i++)
                 {
                     Entity p = emptied.Ptr[i];
-                    if (!TransformAccess.IsAlive(w, p)) continue;
+                    if (!TransformAccess.IsLive(w, p)) continue;
                     BufferHeader* h = HeaderOf(w, p, s->Child.TypeIndex);
-                    if (h != null && h->Length == 0) world.RemoveComponent(p, s->Child);
+                    if (h != null && h->Length == 0)
+                    {
+                        world.RemoveComponent(p, s->Child);
+                        s->Owners[p.Index] = 0;
+                    }
                 }
 
-                s->LastPreviousCount = s->Previous.CalculateEntityCountWithoutFiltering();
-                s->LastHolderCount = s->Holders.CalculateEntityCountWithoutFiltering();
                 s->LastVersion = w->GlobalVersion;
                 s->HasRun = 1;
             }
@@ -157,11 +166,19 @@ namespace Frent.Native.Transforms
             }
         }
 
-        private static bool AnyChanged(NativeQuery query, ComponentType type, uint since)
+        private static void EnsureOwners(State* s, int need)
         {
-            foreach (ChunkView chunk in query.GetChunkIterator())
-                if (chunk.DidChange(type, since)) return true;
-            return false;
+            if (need <= s->OwnersCapacity) return;
+            int cap = Math.Max(1024, s->OwnersCapacity);
+            while (cap < need) cap *= 2;
+            var p = (int*)Mem.AllocZeroed(s->Allocator, (long)cap * sizeof(int));
+            if (s->Owners != null)
+            {
+                Mem.Copy(p, s->Owners, (long)s->OwnersCapacity * sizeof(int));
+                Mem.Free(s->Allocator, s->Owners, (long)s->OwnersCapacity * sizeof(int));
+            }
+            s->Owners = p;
+            s->OwnersCapacity = cap;
         }
 
         private static void GatherNew(State* s, ref ScratchList<Op> ops, in NativeAllocator alloc)
@@ -174,13 +191,13 @@ namespace Frent.Native.Transforms
                 {
                     Entity e = chunk.Entities[i];
                     Entity p = parents[i].Value;
-                    bool valid = p != e && TransformAccess.IsAlive(w, p);
+                    bool valid = p != e && TransformAccess.IsLive(w, p);
                     ops.Add(alloc, new Op { Child = e, New = valid ? p : default, Kind = valid ? OpAdd : OpOrphan });
                 }
             }
         }
 
-        private static void GatherExisting(State* s, ref ScratchList<Op> ops, in NativeAllocator alloc, uint since, bool scanAll, ref int copies)
+        private static void GatherExisting(State* s, ref ScratchList<Op> ops, in NativeAllocator alloc, uint since, bool scanAll)
         {
             WorldData* w = s->World;
             foreach (ChunkView chunk in s->Existing.GetChunkIterator())
@@ -193,10 +210,17 @@ namespace Frent.Native.Transforms
                     Entity e = chunk.Entities[i];
                     Entity p = parents[i].Value;
                     bool registered = previous[i].IsFor(e);
-                    if (!registered) copies++;
                     Entity old = registered ? previous[i].Value : default;
-                    if (p == e || !TransformAccess.IsAlive(w, p))
-                        ops.Add(alloc, new Op { Child = e, Old = old, Kind = OpOrphan });
+                    // Unchanged registration: the parent held this child in its (cleanup) Child buffer, so it is live, or
+                    // destroyed and pending with that buffer, which GatherDeadParents handles. No lookup needed (a chunk
+                    // also changes when an unrelated row moves into it, so this is the common case).
+                    if (registered && p == old && !scanAll) continue;
+                    if (p == e || !TransformAccess.IsLive(w, p))
+                    {
+                        // a registered child of a destroyed parent is orphaned by GatherDeadParents (from the parent's buffer)
+                        if (registered && p == old && TransformAccess.IsPendingWith(w, p, s->Child.TypeIndex)) continue;
+                        ops.Add(alloc, new Op { Child = e, Old = old, Kind = OpOrphan, Registered = registered ? 1 : 0 });
+                    }
                     else if (!registered)
                         ops.Add(alloc, new Op { Child = e, New = p, Kind = OpCopy });
                     else if (p != old)
@@ -205,7 +229,8 @@ namespace Frent.Native.Transforms
             }
         }
 
-        private static void GatherRemoved(State* s, ref ScratchList<Op> ops, in NativeAllocator alloc, ref int copies)
+        /// <summary>Children that lost Parent: removed by the user, or destroyed (pending entities keep PreviousParent).</summary>
+        private static void GatherRemoved(State* s, ref ScratchList<Op> ops, in NativeAllocator alloc)
         {
             foreach (ChunkView chunk in s->Removed.GetChunkIterator())
             {
@@ -214,10 +239,44 @@ namespace Frent.Native.Transforms
                 {
                     Entity e = chunk.Entities[i];
                     bool registered = previous[i].IsFor(e);
-                    if (!registered) copies++;
                     ops.Add(alloc, new Op { Child = e, Old = registered ? previous[i].Value : default, Kind = OpRemove });
                 }
             }
+        }
+
+        /// <summary>
+        /// Destroyed parents (pending entities that kept their Child buffer): their live children that are still registered
+        /// with them and still name them as Parent become orphans. A child that was given another Parent, lost its Parent or
+        /// was destroyed too is handled by the other gathers. Returns true when there is any destroyed parent.
+        /// </summary>
+        private static bool GatherDeadParents(State* s, ref ScratchList<Op> ops, in NativeAllocator alloc)
+        {
+            WorldData* w = s->World;
+            int parentType = s->Parent.TypeIndex, prevType = s->PreviousParent.TypeIndex;
+            bool any = false;
+            foreach (ChunkView chunk in s->DeadParents.GetChunkIterator())
+            {
+                any = true;
+                BufferAccessor<Child> buffers = chunk.GetBufferAccessor<Child>(s->Child);
+                for (int r = 0; r < chunk.Count; r++)
+                {
+                    Entity holder = chunk.Entities[r];
+                    DynamicBuffer<Child> buffer = buffers[r];
+                    Entity* items = (Entity*)buffer.AsPointer();
+                    for (int j = 0, n = buffer.Length; j < n; j++)
+                    {
+                        Entity c = items[j];
+                        if (!TransformAccess.Locate(w, c, out ChunkHeader* ch, out ArchetypeData* a, out int row)) continue;
+                        int parentOff = TransformAccess.Offset(a, parentType), prevOff = TransformAccess.Offset(a, prevType);
+                        if (parentOff < 0 || prevOff < 0) continue; // destroyed too, or lost Parent: in Removed
+                        PreviousParent* pp = (PreviousParent*)((byte*)ch + prevOff) + row;
+                        if (pp->Value != holder || !pp->IsFor(c)) continue; // a stale entry
+                        if (((Parent*)((byte*)ch + parentOff))[row].Value != holder) continue; // moved on: in Existing
+                        ops.Add(alloc, new Op { Child = c, Kind = OpOrphan, Registered = 1 });
+                    }
+                }
+            }
+            return any;
         }
 
         private static void Apply(State* s, NativeWorld world, ref ScratchList<Op> ops, ref ScratchList<Entity> emptied, in NativeAllocator alloc)
@@ -232,27 +291,29 @@ namespace Frent.Native.Transforms
                 if (op[i].Kind != OpOrphan) continue;
                 Entity e = op[i].Child;
                 // only a registered child has a LocalToWorld that was computed under its parent
-                if (s->KeepWorld != 0 && !op[i].Old.IsNull) KeepWorld(s, world, e);
+                if (s->KeepWorld != 0 && op[i].Registered != 0) KeepWorld(s, world, e);
                 world.RemoveComponent(e, s->Parent);
                 world.RemoveComponent(e, s->PreviousParent);
             }
 
             // 2. new children get PreviousParent in bulk (the New query now holds exactly the OpAdd entities)
             if (s->New.CalculateEntityCountWithoutFiltering() > 0) world.AddComponent<PreviousParent>(s->New);
-            // 3. children whose Parent was removed drop PreviousParent in bulk
-            if (s->Removed.CalculateEntityCountWithoutFiltering() > 0) world.RemoveComponent(s->Removed, s->PreviousParent);
 
-            // 4. record the registration, and give new parents a Child buffer
+            // 3. record the registration, and give new parents a Child buffer
             for (int i = 0; i < n; i++)
             {
                 int k = op[i].Kind;
                 if (k != OpAdd && k != OpCopy && k != OpMove) continue;
                 var pp = (PreviousParent*)world.GetComponentPtr(op[i].Child, s->PreviousParent);
                 *pp = new PreviousParent(op[i].New, op[i].Child);
-                if (!world.HasComponent(op[i].New, s->Child)) world.AddBuffer<Child>(op[i].New);
+                if (!world.HasComponent(op[i].New, s->Child))
+                {
+                    world.AddBuffer<Child>(op[i].New);
+                    s->Owners[op[i].New.Index] = op[i].New.Version; // new parents are live, so below the high-water mark
+                }
             }
 
-            // 5. buffer edits (no structural change from here on)
+            // 4. buffer edits (no structural change from here on, until the bulk remove below)
             RemoveFromBuffers(s, op, n, ref emptied, alloc);
             for (int i = 0; i < n; i++)
             {
@@ -264,14 +325,21 @@ namespace Frent.Native.Transforms
                 buffer.Add(new Child { Value = op[i].Child });
                 MarkBufferChanged(w, op[i].New, s->Child.TypeIndex);
             }
+
+            // 5. children whose Parent was removed, and destroyed children, drop PreviousParent in bulk (this frees a
+            // destroyed child unless it is a destroyed parent too, or holds other cleanup components)
+            if (s->Removed.CalculateEntityCountWithoutFiltering() > 0) world.RemoveComponent(s->Removed, s->PreviousParent);
         }
 
-        /// <summary>Removes children from their old parents' buffers, grouped per parent (sorted by parent index).</summary>
+        /// <summary>
+        /// Removes children from their old parents' buffers, grouped per parent (sorted by parent index). A destroyed old
+        /// parent is skipped: its buffer goes with it.
+        /// </summary>
         private static void RemoveFromBuffers(State* s, Op* op, int n, ref ScratchList<Entity> emptied, in NativeAllocator alloc)
         {
             WorldData* w = s->World;
             int count = 0;
-            for (int i = 0; i < n; i++) if (!op[i].Old.IsNull && TransformAccess.IsAlive(w, op[i].Old)) count++;
+            for (int i = 0; i < n; i++) if (!op[i].Old.IsNull && TransformAccess.IsLive(w, op[i].Old)) count++;
             if (count == 0) return;
             long* keys = (long*)Mem.Alloc(alloc, (long)count * sizeof(long));
             long* set = null;
@@ -280,7 +348,7 @@ namespace Frent.Native.Transforms
             {
                 int m = 0;
                 for (int i = 0; i < n; i++)
-                    if (!op[i].Old.IsNull && TransformAccess.IsAlive(w, op[i].Old)) keys[m++] = ((long)op[i].Old.Index << 32) | (uint)i;
+                    if (!op[i].Old.IsNull && TransformAccess.IsLive(w, op[i].Old)) keys[m++] = ((long)op[i].Old.Index << 32) | (uint)i;
                 HeapSort(keys, m);
                 int childType = s->Child.TypeIndex;
                 for (int g = 0; g < m;)
@@ -336,47 +404,76 @@ namespace Frent.Native.Transforms
         }
 
         /// <summary>
-        /// Removes Child entries that are dead or not registered with the holder (stale copies, entries of entities that
-        /// moved on). Checks the holders in chunks whose Child column changed since the previous update, or all of them.
+        /// Removes Child entries that are dead or not registered with the holder: the stale entries a copy of a parent
+        /// (instantiate, load) brings along. Looks at the live holders in chunks whose Child column changed since the
+        /// previous update (a copy lands in a changed chunk) and, there, only at holders this system did not give their
+        /// buffer (the owner table), so its own buffer edits cost one table read per row. After
+        /// <see cref="RequestFullUpdate"/> every entry of every holder is checked. Destroys need no validation: they are
+        /// found from the pending entities.
         /// </summary>
         private static void Validate(State* s, ref ScratchList<Entity> emptied, in NativeAllocator alloc, uint since, bool all)
         {
             WorldData* w = s->World;
             int prevType = s->PreviousParent.TypeIndex;
-            foreach (ChunkView chunk in s->Holders.GetChunkIterator())
+            int* owners = s->Owners;
+            int ownersCap = s->OwnersCapacity;
+            long* set = null;   // entries kept so far in the row (a copy that a child then moved to may list it twice)
+            int setCap = 0;
+            try
             {
-                if (!all && !chunk.DidChange(s->Child, since)) continue;
-                BufferAccessor<Child> buffers = chunk.GetBufferAccessor<Child>(s->Child);
-                bool changed = false;
-                for (int r = 0; r < chunk.Count; r++)
+                foreach (ChunkView chunk in s->Holders.GetChunkIterator())
                 {
-                    Entity holder = chunk.Entities[r];
-                    DynamicBuffer<Child> buffer = buffers[r];
-                    Entity* items = (Entity*)buffer.AsPointer();
-                    int len = buffer.Length, write = 0;
-                    for (int j = 0; j < len; j++)
+                    if (!all && !chunk.DidChange(s->Child, since)) continue;
+                    BufferAccessor<Child> buffers = chunk.GetBufferAccessor<Child>(s->Child);
+                    int* indices = chunk.Entities.Indices;
+                    bool changed = false;
+                    for (int r = 0; r < chunk.Count; r++)
                     {
-                        Entity c = items[j];
-                        if (TransformAccess.Locate(w, c, out ChunkHeader* ch, out ArchetypeData* a, out int row))
+                        Entity holder = chunk.Entities[r];
+                        int slot = indices[r];
+                        if (!all && slot < ownersCap && owners[slot] == holder.Version) continue;
+                        DynamicBuffer<Child> buffer = buffers[r];
+                        Entity* items = (Entity*)buffer.AsPointer();
+                        int len = buffer.Length, write = 0;
+                        int need = 16;
+                        while (need < len * 2) need *= 2;
+                        if (need > setCap)
                         {
-                            int off = TransformAccess.Offset(a, prevType);
-                            if (off >= 0)
+                            if (set != null) Mem.Free(alloc, set, (long)setCap * sizeof(long));
+                            set = (long*)Mem.Alloc(alloc, (long)need * sizeof(long));
+                            setCap = need;
+                        }
+                        for (int j = 0; j < need; j++) set[j] = -1;
+                        for (int j = 0; j < len; j++)
+                        {
+                            Entity c = items[j];
+                            if (TransformAccess.Locate(w, c, out ChunkHeader* ch, out ArchetypeData* a, out int row))
                             {
-                                PreviousParent* pp = (PreviousParent*)((byte*)ch + off) + row;
-                                if (pp->Value == holder && pp->IsFor(c))
+                                int off = TransformAccess.Offset(a, prevType);
+                                if (off >= 0)
                                 {
-                                    items[write++] = c;
-                                    continue;
+                                    PreviousParent* pp = (PreviousParent*)((byte*)ch + off) + row;
+                                    if (pp->Value == holder && pp->IsFor(c) && !SetContains(set, need, c))
+                                    {
+                                        SetAdd(set, need, c);
+                                        items[write++] = c;
+                                        continue;
+                                    }
                                 }
                             }
                         }
+                        if (slot < ownersCap) owners[slot] = write > 0 ? holder.Version : 0;
+                        if (write == len) continue;
+                        buffer._header->Length = write;
+                        changed = true;
+                        if (write == 0) emptied.Add(alloc, holder);
                     }
-                    if (write == len) continue;
-                    buffer._header->Length = write;
-                    changed = true;
-                    if (write == 0) emptied.Add(alloc, holder);
+                    if (changed) chunk.MarkChanged(s->Child, w->GlobalVersion);
                 }
-                if (changed) chunk.MarkChanged(s->Child, w->GlobalVersion);
+            }
+            finally
+            {
+                if (set != null) Mem.Free(alloc, set, (long)setCap * sizeof(long));
             }
         }
 
@@ -470,6 +567,7 @@ namespace Frent.Native.Transforms
         {
             State* s = _state;
             if (s == null) return;
+            if (s->Owners != null) Mem.Free(s->Allocator, s->Owners, (long)s->OwnersCapacity * sizeof(int));
             Mem.Free(s->Allocator, s, sizeof(State));
             _state = null;
         }

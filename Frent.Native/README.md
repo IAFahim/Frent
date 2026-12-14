@@ -518,23 +518,41 @@ parents.Dispose(); localToWorld.Dispose();
 * `Parent` is yours: add, set or remove it, directly or through a command buffer. `ParentSystem` keeps the `Child`
   buffers in step (children in the order they were attached), adds a buffer to a new parent and removes it when the last
   child leaves. `PreviousParent` is its bookkeeping; leave it alone.
-* Destroying a child removes it from its parent's buffer. Destroying a parent turns its children into roots: they lose
-  `Parent`, keep their `LocalTransform` (now read as a world transform) and keep their own children. Set
-  `parents.KeepWorldTransformOfOrphans = true` to have their `LocalTransform` set from their last world matrix instead.
-  A `Parent` that is `Entity.Null`, dead or the entity itself is removed the same way. Cycles are not detected.
+* `PreviousParent` and `Child` are cleanup components: a destroyed child or parent stays pending (`CleanupEntity`, still
+  `Exists`) until the next `ParentSystem` update, which finds it directly, fixes the hierarchy and frees it (unless it
+  holds other cleanup components). Destroying a child removes it from its parent's buffer. Destroying a parent turns its
+  children into roots: they lose `Parent`, keep their `LocalTransform` (now read as a world transform) and keep their own
+  children. Set `parents.KeepWorldTransformOfOrphans = true` to have their `LocalTransform` set from their last world
+  matrix instead. A `Parent` that is `Entity.Null`, dead, pending or the entity itself is removed the same way. Cycles are
+  not detected.
+* `TransformHelpers.SetParentKeepWorld(world, child, newParent)` reparents (or, with `Entity.Null`, unparents) without
+  moving the child: its `LocalTransform` is set from its world matrix and the new parent's, both computed from the
+  components at the call (`TransformHelpers.ComputeWorldMatrix`), so edits made since the systems ran count. It throws
+  on a cycle. `ComputeLocalTransform(world, parentWorld[, postTransform])` is the job-callable math.
+* `Static` (tag, opt-in): the `LocalToWorld` of a static entity is computed when its own chunk changes (it appears, is
+  edited, reparented or moved) and not when an ancestor moves, and the walk skips its subtree unless something below it
+  changed. Use it for fixed parts of a hierarchy; remove the tag to have the entity follow its parent again.
 * `LocalToWorldSystem` recomputes only what changed since its previous update: roots in chunks whose `LocalTransform`
   or `PostTransformMatrix` changed, and children whose parent was recomputed or whose own chunk's `LocalTransform`,
   `PostTransformMatrix` or `Parent` changed. A mark pass flags the ancestors of changed children, so the depth-first walk
-  skips subtrees in which nothing changed. Detection is per chunk, as everywhere in Frent.Native. A change is seen by the
+  skips subtrees in which nothing changed. Trees of different roots run in parallel; a parent with at least
+  `localToWorld.WideSplitThreshold` children (default 256, 0 = off) is handed to a wide pass that splits its children
+  over the threads, so one root with 100k children, or a wide node deep in one tree, is no longer one thread's work. Detection is per chunk, as everywhere in Frent.Native. A change is seen by the
   update that follows it and once more by the next one, so writes made after an update at the same global version
   (later systems, command buffer playback) are never missed.
 * The three passes are Burst-compatible `IChunkJob`s. To schedule them yourself (for example as Unity jobs), call
   `localToWorld.BeginUpdate(world)`, run `pass.MarkJob` over `pass.ChildrenQuery` (when `pass.RunMark`), then
   `pass.RootJob` over `pass.RootsQuery`, then `pass.ChildJob` over `pass.RootsWithChildrenQuery`, each to completion,
-  and call `localToWorld.EndUpdate(pass)`.
+  and call `localToWorld.EndUpdate(pass)`. With `BeginUpdate(world, splitWide: true)`, run `pass.WideJob` (an
+  `IParallelForJob`) over `[0, count)` after the child pass while `localToWorld.NextWideBatch(ref pass, out int count)`
+  returns true.
 * Cost on the 4-core test VM (`Frent.Native.Perf/results-transforms.md`, noisy): a quiet frame with 110k entities about
   40 us; 10k roots x 10 children all changed about 1.7 ms on one thread and 0.9 ms on four; 100k changed roots 0.7 ms /
-  0.3 ms; a chain of 1000 about 22 us (serial). Attaching 100k children in one update costs about 9 ms once.
+  0.3 ms; a chain of 1000 about 20 us (serial). Attaching 100k children in one update costs about 9 ms once. The parent
+  sync of a frame that destroys 10 parents of 10 children each costs about 0.1 ms (1k destroyed children plus 1k
+  attaches about 1.3 ms; the LocalToWorld part of such frames is per-chunk recompute of the chunks the destroys
+  touched). One root with 100k children, root moved: about 1.5 ms on one thread, 0.5-0.9 ms on four; with `Static`
+  children about 0.6 ms.
 
 ## Saving and loading worlds
 
@@ -708,6 +726,7 @@ world.RemoveComponent<NativeHandle>(dead); // last cleanup component removed: th
 | `BlobBuilder`, `BlobAssetReference<T>`, `BlobArray<T>`, `BlobPtr<T>`, `BlobString` | same names |
 | `LocalTransform`, `PostTransformMatrix`, `LocalToWorld`, `Parent`, `Child`, `PreviousParent` | same names in `Frent.Native.Transforms` |
 | `ParentSystem`, `LocalToWorldSystem` (TransformSystemGroup) | `ParentSystem`, `LocalToWorldSystem`, `TransformSystems.Add` |
+| Static entities; a world matrix computed from the components; reparenting without moving | `Static` tag (opt-in, see Transforms), `TransformHelpers.ComputeWorldMatrix`, `TransformHelpers.SetParentKeepWorld` |
 | `Unity.Mathematics` `float3`, `quaternion`, `float4x4`, `math` | same names and layouts in `Frent.Native.Mathematics` (a small subset) |
 | Entity serialization (`SerializeUtility`, subscenes and sections) | `WorldSerializer`, `NativeByteWriter` / `NativeByteReader`, `WorldReadOptions.AddToEachEntity` for section markers |
 | Cleanup components (`ICleanupComponentData`, `ICleanupBufferElementData`, `CleanupEntity`) | `ICleanupComponent` (on a component, or on a buffer element type), `CleanupEntity` |
@@ -939,10 +958,11 @@ by reading `ComponentType<T>.Value` once on the main thread.
   before shared and chunk values were stored) load with default shared and chunk values. A loaded chunk value comes from
   the saved chunk of its first row: a subset save that skips rows, or rows appended to a chunk that already held entities
   in a live world, can regroup values. A shared value with `Entity` fields costs one move per loaded entity.
-* Transforms: `PreviousParent` is an ordinary component (not yet a cleanup component), so destroyed children and parents
-  are found from entity counts and chunk versions; after a destroy the next update validates every `Child` buffer or
-  checks every child (linear in the hierarchy size, on the main thread). There is no helper to reparent while keeping the
-  world position, no `TransformAspect`-style helper and no static-transform optimization. A deep chain is walked by one
-  thread. The math library covers what the transforms need, not all of Unity.Mathematics.
+* Transforms: `Instantiate` copies cleanup components (Unity's does not), so a copied `PreviousParent` or `Child` buffer
+  is recognized and repaired by `ParentSystem` (self index in `PreviousParent`, an owner table for `Child` buffers).
+  Destroyed children and parents stay pending until `ParentSystem` runs. A chain (fan-out 1) is walked by one thread,
+  and so is a tree whose fan-out stays under `WideSplitThreshold` below a single root. `Static` entities are still
+  visited (one lookup each) when an ancestor moves. There is no `TransformAspect`-style helper. The math library covers
+  what the transforms need, not all of Unity.Mathematics.
 * Bulk add, remove and destroy by query run on the main thread. The command buffer has no query-level commands.
 * The tag fast path needs both archetypes to have at most 16 component types. Above that a tag change copies rows.

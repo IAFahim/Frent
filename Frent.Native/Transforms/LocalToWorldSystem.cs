@@ -93,14 +93,31 @@ namespace Frent.Native.Transforms
     }
 
     /// <summary>
+    /// A parent whose children the walk handed to the wide pass (<see cref="WideChildLocalToWorldJob"/>) because its
+    /// Child buffer is long: the children, the parent's world matrix and whether it was recomputed. 32 bytes.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public unsafe struct WideTransformNode
+    {
+        internal Entity* Children;
+        internal float4x4* ParentLtw;
+        internal int Count;
+        internal int ParentChanged;
+        internal int Start;   // index of the first child in the wide pass's flat range
+        internal int Pad;
+    }
+
+    /// <summary>
     /// Pass 3 of <see cref="LocalToWorldSystem"/>: for each root that has children (<see cref="LocalTransform"/> is not
     /// required on the root; its <see cref="LocalToWorld"/> is read), walks the hierarchy depth-first through the
     /// <see cref="Child"/> buffers and writes <c>LocalToWorld(child) = LocalToWorld(parent) * local(child)</c>. A child is
     /// recomputed when its parent was recomputed or its own chunk's LocalTransform, PostTransformMatrix or Parent column
-    /// changed; its subtree is entered only when it was recomputed or pass 1 marked it, so unchanged subtrees are skipped.
-    /// Every root's tree is independent, so chunks of roots run in parallel. Run it over
+    /// changed (a <see cref="Static"/> child only for the latter); its subtree is entered only when it was recomputed or
+    /// pass 1 marked it, so unchanged subtrees are skipped. Every root's tree is independent, so chunks of roots run in
+    /// parallel. When the pass was begun with wide splitting, a parent (root or not) with at least the split threshold of
+    /// children is not walked here but handed to the wide pass, which splits its children over the threads. Run it over
     /// <see cref="LocalToWorldPass.RootsWithChildrenQuery"/>. Burst-compatible: an explicit stack (32 frames inline, then
-    /// a block from the world's allocator), pointers only.
+    /// a block from the world's allocator), pointers only, one atomic increment per handed-over parent.
     /// </summary>
     [StructLayout(LayoutKind.Sequential)]
     public unsafe struct ChildLocalToWorldJob : IChunkJob
@@ -116,9 +133,15 @@ namespace Frent.Native.Transforms
         internal int ParentIndex;
         internal int LocalToWorldIndex;
         internal int ChildIndex;
+        internal int StaticIndex;
         internal uint Since;
         internal uint Version;
         internal int Full;
+        // wide splitting (SplitThreshold 0: off): parents with at least SplitThreshold children go to WideOut
+        internal int SplitThreshold;
+        internal int WideCapacity;
+        internal WideTransformNode* WideOut;
+        internal int* WideOutCount;
 
         private struct Frame
         {
@@ -160,11 +183,14 @@ namespace Frent.Native.Transforms
             {
                 if (!rootsChanged && Dirty[indices[r]] == 0) continue;
                 DynamicBuffer<Child> buffer = children[r];
-                if (buffer.Length == 0) continue;
+                int length = buffer.Length;
+                if (length == 0) continue;
+                var kids = (Entity*)buffer.AsPointer();
+                if (length >= SplitThreshold && SplitThreshold > 0 && TryHandOver(kids, length, &ltw[r].Value, rootsChanged)) continue;
                 stack[0] = new Frame
                 {
-                    Children = (Entity*)buffer.AsPointer(),
-                    Count = buffer.Length,
+                    Children = kids,
+                    Count = length,
                     ParentLtw = &ltw[r].Value,
                     ParentChanged = rootsChanged ? 1 : 0,
                 };
@@ -174,16 +200,67 @@ namespace Frent.Native.Transforms
             if (heap != null) Mem.Free(World->Allocator, heap, (long)capacity * sizeof(Frame));
         }
 
+        /// <summary>
+        /// Wide pass body: walks children [<paramref name="start"/>, <paramref name="end"/>) of the flat range that the
+        /// handed-over parents <paramref name="nodes"/> span (sorted by <see cref="WideTransformNode.Start"/>).
+        /// </summary>
+        [SkipLocalsInit]
+        internal void ExecuteWide(WideTransformNode* nodes, int nodeCount, int start, int end)
+        {
+            int lo = 0, hi = nodeCount - 1;
+            while (lo < hi)
+            {
+                int mid = (lo + hi + 1) >> 1;
+                if (nodes[mid].Start <= start) lo = mid;
+                else hi = mid - 1;
+            }
+            InlineStack inline;
+            Frame* stack = (Frame*)inline.Bytes;
+            int capacity = InlineFrames;
+            Frame* heap = null;
+            for (int i = lo, pos = start; pos < end && i < nodeCount; i++)
+            {
+                WideTransformNode* node = nodes + i;
+                int from = pos - node->Start;
+                int to = Math.Min(node->Count, end - node->Start);
+                if (to > from)
+                {
+                    stack[0] = new Frame
+                    {
+                        Children = node->Children + from,
+                        Count = to - from,
+                        ParentLtw = node->ParentLtw,
+                        ParentChanged = node->ParentChanged,
+                    };
+                    int depth = 1;
+                    Walk(ref stack, ref depth, ref capacity, ref heap);
+                }
+                pos = node->Start + to;
+            }
+            if (heap != null) Mem.Free(World->Allocator, heap, (long)capacity * sizeof(Frame));
+        }
+
+        /// <summary>Appends a parent to the wide pass's list; false when the list is full (the caller walks it itself).</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private bool TryHandOver(Entity* children, int count, float4x4* parentLtw, bool parentChanged)
+        {
+            int i = System.Threading.Interlocked.Increment(ref *WideOutCount) - 1;
+            if (i >= WideCapacity) return false;
+            WideOut[i] = new WideTransformNode { Children = children, ParentLtw = parentLtw, Count = count, ParentChanged = parentChanged ? 1 : 0 };
+            return true;
+        }
+
         private void Walk(ref Frame* stack, ref int depth, ref int capacity, ref Frame* heap)
         {
             WorldData* w = World;
             byte* dirty = Dirty;
             uint since = Since, version = Version;
             bool full = Full != 0;
+            int split = SplitThreshold > 0 ? SplitThreshold : int.MaxValue;
             // per-archetype column layout, cached across siblings (they usually share an archetype and a chunk)
             ArchetypeData* cachedArch = null;
             int ltwOff = -1, ltOff = -1, ptmOff = -1, childOff = -1, childSize = 0;
-            int ltwCol = -1, ltCol = -1, ptmCol = -1, parentCol = -1;
+            int ltwCol = -1, ltCol = -1, ptmCol = -1, parentCol = -1, staticCol = -1;
             ChunkHeader* cachedChunk = null;
             bool cachedChanged = false;
             while (depth > 0)
@@ -206,13 +283,16 @@ namespace Frent.Native.Transforms
                     ltCol = TransformAccess.Column(a, LocalTransformIndex);
                     ptmCol = TransformAccess.Column(a, PostTransformIndex);
                     parentCol = TransformAccess.Column(a, ParentIndex);
+                    staticCol = TransformAccess.Column(a, StaticIndex);
                     int childCol = TransformAccess.Column(a, ChildIndex);
                     childOff = childCol >= 0 ? a->Offsets[childCol] : -1;
                     childSize = childCol >= 0 ? a->Sizes[childCol] : 0;
+                    cachedChunk = null;
                 }
                 if (ltwOff < 0) continue; // no LocalToWorld: the subtree has nothing to inherit from
 
-                bool changed = top->ParentChanged != 0 || full;
+                // recomputed when the parent was (unless static) or the entity's own chunk changed
+                bool changed = full || (top->ParentChanged != 0 && staticCol < 0);
                 if (!changed)
                 {
                     if (c != cachedChunk)
@@ -221,7 +301,8 @@ namespace Frent.Native.Transforms
                         uint* v = TransformAccess.Versions(c);
                         cachedChanged = (ltCol >= 0 && (int)(v[ltCol] - since) > 0)
                             || (parentCol >= 0 && (int)(v[parentCol] - since) > 0)
-                            || (ptmCol >= 0 && (int)(v[ptmCol] - since) > 0);
+                            || (ptmCol >= 0 && (int)(v[ptmCol] - since) > 0)
+                            || (staticCol >= 0 && (int)(v[staticCol] - since) > 0);
                     }
                     changed = cachedChanged;
                 }
@@ -255,12 +336,15 @@ namespace Frent.Native.Transforms
 
                 if (childOff < 0) continue;
                 var h = (BufferHeader*)((byte*)c + childOff + (nint)row * childSize);
-                if (h->Length == 0) continue;
+                int length = h->Length;
+                if (length == 0) continue;
+                Entity* kids = TransformAccess.Elements<Entity>(h);
+                if (length >= split && TryHandOver(kids, length, mine, changed)) continue;
                 if (depth == capacity) Grow(ref stack, ref capacity, ref heap, depth);
                 stack[depth++] = new Frame
                 {
-                    Children = TransformAccess.Elements<Entity>(h),
-                    Count = h->Length,
+                    Children = kids,
+                    Count = length,
                     ParentLtw = mine,
                     ParentChanged = changed ? 1 : 0,
                 };
@@ -280,12 +364,32 @@ namespace Frent.Native.Transforms
     }
 
     /// <summary>
+    /// The wide pass of <see cref="LocalToWorldSystem"/>: walks the children of the parents that the walk
+    /// (<see cref="ChildLocalToWorldJob"/>) handed over, as one flat index range split over the threads (an
+    /// <see cref="IParallelForJob"/>, run with <see cref="NativeJobs.ParallelFor{TJob}(ref TJob, int, in ScheduleOptions)"/>).
+    /// It may hand over parents again, for the next round. See <see cref="LocalToWorldSystem.NextWideBatch"/>.
+    /// Burst-compatible.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public unsafe struct WideChildLocalToWorldJob : IParallelForJob
+    {
+        internal ChildLocalToWorldJob Inner;
+        internal WideTransformNode* Nodes;
+        internal int NodeCount;
+
+        /// <inheritdoc/>
+        public void Execute(int start, int end, int threadIndex) => Inner.ExecuteWide(Nodes, NodeCount, start, end);
+    }
+
+    /// <summary>
     /// One update of <see cref="LocalToWorldSystem"/> split into its three chunk jobs, for callers that schedule the jobs
     /// themselves (for example as Unity <c>IJobParallelFor</c> over <see cref="NativeQuery.GetChunk"/>, after
     /// <see cref="NativeQuery.UpdateChunkCache"/>). Run the passes in order, each to completion: <see cref="MarkJob"/> over
     /// <see cref="ChildrenQuery"/> (skip when <see cref="RunMark"/> is false), <see cref="RootJob"/> over
-    /// <see cref="RootsQuery"/>, <see cref="ChildJob"/> over <see cref="RootsWithChildrenQuery"/>; then call
-    /// <see cref="LocalToWorldSystem.EndUpdate"/>. No structural change may happen in between.
+    /// <see cref="RootsQuery"/>, <see cref="ChildJob"/> over <see cref="RootsWithChildrenQuery"/>; when the pass was
+    /// begun with wide splitting, then, while <see cref="LocalToWorldSystem.NextWideBatch"/> returns true,
+    /// <see cref="WideJob"/> over [0, count); then call <see cref="LocalToWorldSystem.EndUpdate"/>. No structural change
+    /// may happen in between.
     /// </summary>
     public struct LocalToWorldPass
     {
@@ -301,6 +405,8 @@ namespace Frent.Native.Transforms
         public RootLocalToWorldJob RootJob;
         /// <summary>Pass 3.</summary>
         public ChildLocalToWorldJob ChildJob;
+        /// <summary>Pass 3, wide rounds (only with wide splitting; set up by <see cref="LocalToWorldSystem.NextWideBatch"/>).</summary>
+        public WideChildLocalToWorldJob WideJob;
         /// <summary>False on a full update (everything is recomputed, so pass 1 has nothing to do).</summary>
         public bool RunMark;
         /// <summary>True when this update recomputes every LocalToWorld (first update, or after <see cref="LocalToWorldSystem.RequestFullUpdate"/>).</summary>
@@ -339,6 +445,11 @@ namespace Frent.Native.Transforms
             public ComponentType Parent;
             public ComponentType LocalToWorld;
             public ComponentType Child;
+            public ComponentType Static;
+            public int SplitThreshold;     // Run's wide splitting threshold (0: off)
+            public WideTransformNode* Wide; // two lists of WideCapacity nodes, then two counts
+            public int WideCapacity;
+            public int WideCurrent;         // the list the last walk round wrote
         }
 
         private State* _state;
@@ -355,6 +466,8 @@ namespace Frent.Native.Transforms
             s->Parent = ComponentType<Parent>.Value;
             s->LocalToWorld = ComponentType<LocalToWorld>.Value;
             s->Child = ComponentType<Child>.Value;
+            s->Static = ComponentType<Static>.Value;
+            s->SplitThreshold = DefaultWideSplitThreshold;
             s->Children = world.Query().With<Parent>().Build();
             s->Roots = world.Query().With<LocalTransform>().With<LocalToWorld>().Without<Parent>().Build();
             s->RootsWithChildren = world.Query().With<Child>().With<LocalToWorld>().Without<Parent>().Build();
@@ -374,6 +487,21 @@ namespace Frent.Native.Transforms
         /// <summary>Makes the next update recompute every LocalToWorld.</summary>
         public readonly void RequestFullUpdate() => _state->HasRun = 0;
 
+        /// <summary>The default of <see cref="WideSplitThreshold"/>.</summary>
+        public const int DefaultWideSplitThreshold = 256;
+
+        /// <summary>
+        /// <see cref="Run(NativeWorld, in ScheduleOptions)"/> hands a parent with at least this many children to the wide
+        /// pass, which splits its children over the threads (a hierarchy whose fan-out is under one root or one node is
+        /// otherwise walked by one thread). 0 turns splitting off; it is also off when the options allow one thread.
+        /// Default <see cref="DefaultWideSplitThreshold"/>.
+        /// </summary>
+        public int WideSplitThreshold
+        {
+            readonly get => _state->SplitThreshold;
+            set => _state->SplitThreshold = value < 0 ? 0 : value;
+        }
+
         /// <inheritdoc/>
         public void Update(ref SystemContext context) => Run(context.World, context.Options);
 
@@ -386,7 +514,9 @@ namespace Frent.Native.Transforms
         /// </summary>
         public readonly void Run(NativeWorld world, in ScheduleOptions options)
         {
-            LocalToWorldPass pass = BeginUpdate(world);
+            // wide splitting only pays off with more than one thread
+            int threads = options.MaxThreads > 0 ? options.MaxThreads : Environment.ProcessorCount;
+            LocalToWorldPass pass = BeginUpdate(world, splitWide: threads > 1);
             State* s = _state;
             try
             {
@@ -413,6 +543,8 @@ namespace Frent.Native.Transforms
                 {
                     long work = roots + pass.ChildrenQuery.CalculateEntityCountWithoutFiltering();
                     pass.RootsWithChildrenQuery.ScheduleParallel(pass.ChildJob, Scaled(options, minPer, roots, work));
+                    // parents with many children were handed over: walk their children as one flat range, round by round
+                    while (NextWideBatch(ref pass, out int count)) NativeJobs.ParallelFor(ref pass.WideJob, count, options);
                 }
             }
             finally
@@ -451,9 +583,16 @@ namespace Frent.Native.Transforms
 
         /// <summary>
         /// Main thread: prepares one update (sizes the dirty table, captures versions) and returns its jobs and queries.
-        /// Schedule them as <see cref="LocalToWorldPass"/> describes, then call <see cref="EndUpdate"/>.
+        /// Schedule them as <see cref="LocalToWorldPass"/> describes, then call <see cref="EndUpdate"/>. No wide splitting.
         /// </summary>
-        public readonly LocalToWorldPass BeginUpdate(NativeWorld world)
+        public readonly LocalToWorldPass BeginUpdate(NativeWorld world) => BeginUpdate(world, false);
+
+        /// <summary>
+        /// Main thread: like <see cref="BeginUpdate(NativeWorld)"/>; with <paramref name="splitWide"/> the walk hands
+        /// parents with at least <see cref="WideSplitThreshold"/> children to the wide pass, and the caller must run the
+        /// wide rounds (<see cref="NextWideBatch"/>) after <see cref="LocalToWorldPass.ChildJob"/>.
+        /// </summary>
+        public readonly LocalToWorldPass BeginUpdate(NativeWorld world, bool splitWide)
         {
             State* s = _state;
             if (s == null) throw new ObjectDisposedException(nameof(LocalToWorldSystem));
@@ -476,6 +615,16 @@ namespace Frent.Native.Transforms
             uint since = s->LastVersion - 1;
             int* anyMarked = (int*)(s->Dirty + s->DirtyCapacity);
             *anyMarked = 0;
+            int split = splitWide ? s->SplitThreshold : 0;
+            if (split > 0)
+            {
+                // every handed-over parent has >= split children and every child has one parent, so a round hands over
+                // at most children / split parents (a full list only makes the walk keep the parent itself)
+                long bound = s->Children.CalculateEntityCountWithoutFiltering() / split + 16;
+                if (bound > s->WideCapacity) GrowWide(s, (int)Math.Min(bound, int.MaxValue / 64));
+                s->WideCurrent = 0;
+                *WideCount(s, 0) = 0;
+            }
             s->InUpdate = 1;
             return new LocalToWorldPass
             {
@@ -516,11 +665,60 @@ namespace Frent.Native.Transforms
                     ParentIndex = s->Parent.TypeIndex,
                     LocalToWorldIndex = s->LocalToWorld.TypeIndex,
                     ChildIndex = s->Child.TypeIndex,
+                    StaticIndex = s->Static.TypeIndex,
+                    SplitThreshold = split,
+                    WideCapacity = split > 0 ? s->WideCapacity : 0,
+                    WideOut = split > 0 ? s->Wide : null,
+                    WideOutCount = split > 0 ? WideCount(s, 0) : null,
                     Since = since,
                     Version = version,
                     Full = full ? 1 : 0,
                 },
             };
+        }
+
+        private static int* WideCount(State* s, int list) => (int*)(s->Wide + 2L * s->WideCapacity) + list;
+
+        private static void GrowWide(State* s, int capacity)
+        {
+            int cap = Math.Max(64, s->WideCapacity);
+            while (cap < capacity) cap *= 2;
+            if (s->Wide != null) Mem.Free(s->Allocator, s->Wide, 2L * s->WideCapacity * sizeof(WideTransformNode) + 64);
+            s->Wide = (WideTransformNode*)Mem.AllocZeroed(s->Allocator, 2L * cap * sizeof(WideTransformNode) + 64);
+            s->WideCapacity = cap;
+        }
+
+        /// <summary>
+        /// Main thread, wide splitting only: prepares the next wide round from the parents the previous round (first the
+        /// <see cref="LocalToWorldPass.ChildJob"/>) handed over. Returns false when there is none; otherwise
+        /// <paramref name="count"/> is the number of their children, and <see cref="LocalToWorldPass.WideJob"/> must be run
+        /// over [0, count) to completion (for example with <see cref="NativeJobs.ParallelFor{TJob}(ref TJob, int, in ScheduleOptions)"/>)
+        /// before the next call.
+        /// </summary>
+        public readonly bool NextWideBatch(ref LocalToWorldPass pass, out int count)
+        {
+            count = 0;
+            State* s = _state;
+            if (s == null || s->InUpdate == 0 || pass.ChildJob.SplitThreshold <= 0) return false;
+            int cur = s->WideCurrent;
+            int n = Math.Min(*WideCount(s, cur), s->WideCapacity);
+            if (n == 0) return false;
+            WideTransformNode* nodes = s->Wide + (long)cur * s->WideCapacity;
+            long total = 0;
+            for (int i = 0; i < n; i++)
+            {
+                nodes[i].Start = (int)total;
+                total += nodes[i].Count;
+            }
+            int next = 1 - cur;
+            *WideCount(s, next) = 0;
+            ChildLocalToWorldJob inner = pass.ChildJob;
+            inner.WideOut = s->Wide + (long)next * s->WideCapacity;
+            inner.WideOutCount = WideCount(s, next);
+            pass.WideJob = new WideChildLocalToWorldJob { Inner = inner, Nodes = nodes, NodeCount = n };
+            s->WideCurrent = next;
+            count = (int)total;
+            return true;
         }
 
         /// <summary>Main thread: finishes an update started with <see cref="BeginUpdate"/> (clears the dirty marks, records the version).</summary>
@@ -546,6 +744,7 @@ namespace Frent.Native.Transforms
             if (s == null) return;
             NativeAllocator alloc = s->Allocator;
             if (s->Dirty != null) Mem.Free(alloc, s->Dirty, s->DirtyCapacity + 64L);
+            if (s->Wide != null) Mem.Free(alloc, s->Wide, 2L * s->WideCapacity * sizeof(WideTransformNode) + 64);
             Mem.Free(alloc, s, sizeof(State));
             _state = null;
         }
