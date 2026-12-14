@@ -3,7 +3,8 @@
 Runs [Frent.Native](../../Frent.Native/README.md), the fully unmanaged archetype ECS core of Frent, on Unity's job
 system with Burst:
 
-- `ScheduleBurst` / `RunBurst`: your `IChunkJob` once per chunk of a `NativeQuery`, as an `IJobParallelFor`.
+- `ScheduleBurst` / `RunBurst`: your `IChunkJob` once per chunk of a `NativeQuery`, as an `IJobParallelFor` over batches
+  of chunks (`FrentJobBatching`), with no allocation per schedule for job structs up to 224 bytes.
 - `ScheduleBurstSingleThreaded` / `RunBurstSingleThreaded`: the same job over every chunk in order, as one `IJob`, with
   one copy of your job struct for all chunks.
 - `ScheduleForEach` / `ScheduleForEachWithEntity`: per-row `IForEach<...>` and `IForEachWithEntity<...>` jobs that mark
@@ -15,7 +16,8 @@ system with Burst:
 - `FrentWorldBehaviour`: owns one `NativeWorld` and its systems, with a sync point at the start of the next frame or, through
   `FrentPlayerLoop`, at the end of `PostLateUpdate`.
 - `FrentUnityAllocator`: Burst function pointers over `UnsafeUtility.Malloc/Free`, so the core never calls a .NET
-  allocator from a job.
+  allocator from a job; with `FrentHugePages.On` (the default on Linux) the 2 MiB chunk slabs are 2 MiB-aligned
+  transparent huge pages from `NativeAllocator.Default`.
 - Samples (Package Manager > Frent Native for Unity > Samples): Burst Movement and Job Systems.
 
 This package ships no `Frent.Native.dll`; build it with `Frent.Unity/build-plugins.sh native` (see

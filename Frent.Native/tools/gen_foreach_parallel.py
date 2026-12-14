@@ -1,5 +1,6 @@
 # Generates Frent.Native/ForEachParallel.g.cs: NativeQuery.ScheduleParallelForEach / ScheduleParallelForEachWithEntity
 # overloads and their range bodies. The query's chunks are flattened into one entity range that threads take in batches.
+MAXN = 6  # highest component count of a ForEach job
 import os
 out = []
 w = out.append
@@ -9,7 +10,7 @@ w("")
 w("namespace Frent.Native")
 w("{")
 for withEntity in (False, True):
-    for n in range(1, 5):
+    for n in range(1, MAXN + 1):
         tps = ", ".join(f"T{i}" for i in range(1, n+1))
         cons = " ".join(f"where T{i} : unmanaged" for i in range(1, n+1))
         iface = ("IForEachWithEntity" if withEntity else "IForEach") + f"<{tps}>"
@@ -109,7 +110,7 @@ for withEntity in (False, True):
 w("    public unsafe partial struct NativeQuery")
 w("    {")
 for withEntity in (False, True):
-    for n in range(1, 5):
+    for n in range(1, MAXN + 1):
         tps = ", ".join(f"T{i}" for i in range(1, n+1))
         cons = " ".join(f"where T{i} : unmanaged" for i in range(1, n+1))
         iface = ("IForEachWithEntity" if withEntity else "IForEach") + f"<{tps}>"
@@ -138,7 +139,7 @@ for withEntity in (False, True):
             w(f"            if ({' || '.join(dups)}) ThrowDuplicate();")
         for i in range(1, n+1):
             w(f"            if (t{i}.IsBuffer != ParamKind<T{i}>.IsBuffer) ForEachArg.Check<T{i}>(t{i});")
-        writes = ", ".join([f"t{i}.TypeIndex" for i in range(1, n+1)] + ["0"] * (4 - n))
+        writes = ", ".join([f"t{i}.TypeIndex" for i in range(1, n+1)] + ["0"] * ((4 if n <= 4 else 6) - n))
         w("#if FRENT_SAFETY")
         w(f"            SafetyRegistry.MainRun(_world, _query, {writes}, ref job);")
         w("#endif")

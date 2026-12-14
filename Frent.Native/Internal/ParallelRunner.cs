@@ -164,16 +164,6 @@ namespace Frent.Native
         }
     }
 
-    internal static class ParallelRunnerInfo
-    {
-#if NETCOREAPP3_0_OR_GREATER
-        /// <summary>True when scheduling does not allocate (IThreadPoolWorkItem). netstandard2.1 allocates one small thread-pool callback object per helper.</summary>
-        public const bool AllocationFree = true;
-#else
-        public const bool AllocationFree = false;
-#endif
-    }
-
     /// <summary>Work that <see cref="WorkerPool"/> threads join: one parallel run's helper entry point.</summary>
     internal interface IPoolWork
     {
@@ -391,6 +381,8 @@ namespace Frent.Native
     internal sealed class ParallelRunner<TBody> : IPoolWork
 #if NETCOREAPP3_0_OR_GREATER
         , IThreadPoolWorkItem
+#else
+        , IBackgroundWork
 #endif
         where TBody : struct, IRangeBody
     {
@@ -415,15 +407,9 @@ namespace Frent.Native
         private Exception? _error;
         private int[] _counters = new int[(FirstCursor + 4) * Stride];
         private readonly ManualResetEventSlim _done = new ManualResetEventSlim(false, spinCount: 1);
-#if !NETCOREAPP3_0_OR_GREATER
-        private readonly WaitCallback _callback;
-#endif
 
         private ParallelRunner()
         {
-#if !NETCOREAPP3_0_OR_GREATER
-            _callback = _ => Execute();
-#endif
             // The event allocates its lock object the first time a Wait has to block; do that once here (a 1 ms timed-out
             // wait) so a later Run never allocates, whether or not its helpers finish before the caller waits.
             _done.Wait(1);
@@ -478,7 +464,7 @@ namespace Frent.Native
 #if NETCOREAPP3_0_OR_GREATER
                 ThreadPool.UnsafeQueueUserWorkItem(r, preferLocal: false);
 #else
-                ThreadPool.UnsafeQueueUserWorkItem(r._callback, null);
+                BackgroundThreads.Post(r);
 #endif
             }
 
@@ -540,6 +526,9 @@ namespace Frent.Native
 
         /// <summary>Thread-pool entry point.</summary>
         public void Execute() => Join(-1);
+#if !NETCOREAPP3_0_OR_GREATER
+        void IBackgroundWork.RunBackground() => Join(-1);
+#endif
 
         /// <summary>Worker-pool entry point: worker i starts on partition i + 1.</summary>
         public void Execute(int worker) => Join(worker + 1);

@@ -136,6 +136,91 @@ namespace Frent.Native
             return ScheduleRange(item, ref item.Body.Space, access, dependsOn, options);
         }
 
+        /// <summary>Asynchronous <see cref="ScheduleParallelForEach{TJob, T1, T2, T3, T4, T5}(TJob, in ScheduleOptions)"/>: see <see cref="ScheduleForEach{TJob, T1, T2, T3, T4, T5}(TJob, in ComponentAccess, JobHandle, in ScheduleOptions)"/>.</summary>
+        public readonly JobHandle ScheduleForEach<TJob, T1, T2, T3, T4, T5>(TJob job, JobHandle dependsOn = default) where TJob : struct, IForEach<T1, T2, T3, T4, T5> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged
+            => ScheduleForEach<TJob, T1, T2, T3, T4, T5>(job, default(ComponentAccess), dependsOn, default(ScheduleOptions));
+
+        /// <summary>Asynchronous ForEach with explicit split options: see <see cref="ScheduleForEach{TJob, T1, T2, T3, T4, T5}(TJob, in ComponentAccess, JobHandle, in ScheduleOptions)"/>.</summary>
+        public readonly JobHandle ScheduleForEach<TJob, T1, T2, T3, T4, T5>(TJob job, JobHandle dependsOn, in ScheduleOptions options) where TJob : struct, IForEach<T1, T2, T3, T4, T5> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged
+            => ScheduleForEach<TJob, T1, T2, T3, T4, T5>(job, default(ComponentAccess), dependsOn, options);
+
+        /// <summary>
+        /// Schedules <paramref name="job"/> for every matching entity to run asynchronously (fanned out over thread-pool
+        /// threads, entity batches that may split chunks) and returns at once. The chunk list is copied now. Dependencies:
+        /// <paramref name="dependsOn"/> plus what the world's tracker derives from the access set, which is the query's
+        /// types (read), T1..T5 (written: ForEach passes them by ref and marks their columns changed) and
+        /// <paramref name="extraAccess"/> (for example types the job reads through a ComponentLookup). Marks the visited
+        /// columns with the global version captured now.
+        /// </summary>
+        public readonly JobHandle ScheduleForEach<TJob, T1, T2, T3, T4, T5>(TJob job, in ComponentAccess extraAccess, JobHandle dependsOn, in ScheduleOptions options) where TJob : struct, IForEach<T1, T2, T3, T4, T5> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged
+        {
+            ComponentType t1 = ComponentType<T1>.Value;
+            ComponentType t2 = ComponentType<T2>.Value;
+            ComponentType t3 = ComponentType<T3>.Value;
+            ComponentType t4 = ComponentType<T4>.Value;
+            ComponentType t5 = ComponentType<T5>.Value;
+            if (t1.Size == 0 || t2.Size == 0 || t3.Size == 0 || t4.Size == 0 || t5.Size == 0) ThrowTag();
+            if (t1.TypeIndex == t2.TypeIndex || t1.TypeIndex == t3.TypeIndex || t1.TypeIndex == t4.TypeIndex || t1.TypeIndex == t5.TypeIndex || t2.TypeIndex == t3.TypeIndex || t2.TypeIndex == t4.TypeIndex || t2.TypeIndex == t5.TypeIndex || t3.TypeIndex == t4.TypeIndex || t3.TypeIndex == t5.TypeIndex || t4.TypeIndex == t5.TypeIndex) ThrowDuplicate();
+            if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
+            if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
+            if (t3.IsBuffer != ParamKind<T3>.IsBuffer) ForEachArg.Check<T3>(t3);
+            if (t4.IsBuffer != ParamKind<T4>.IsBuffer) ForEachArg.Check<T4>(t4);
+            if (t5.IsBuffer != ParamKind<T5>.IsBuffer) ForEachArg.Check<T5>(t5);
+            ComponentAccess access = ComponentAccess.FromQuery(_query->Desc) | extraAccess;
+            access.AddWrite(t1);
+            access.AddWrite(t2);
+            access.AddWrite(t3);
+            access.AddWrite(t4);
+            access.AddWrite(t5);
+            var item = JobItem<ForEachBody<TJob, T1, T2, T3, T4, T5>>.Rent();
+            item.Body = new ForEachBody<TJob, T1, T2, T3, T4, T5> { Job = job, Query = _query, Version = _world->GlobalVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex, Type3 = t3.TypeIndex, Type4 = t4.TypeIndex, Type5 = t5.TypeIndex };
+            return ScheduleRange(item, ref item.Body.Space, access, dependsOn, options);
+        }
+
+        /// <summary>Asynchronous <see cref="ScheduleParallelForEach{TJob, T1, T2, T3, T4, T5, T6}(TJob, in ScheduleOptions)"/>: see <see cref="ScheduleForEach{TJob, T1, T2, T3, T4, T5, T6}(TJob, in ComponentAccess, JobHandle, in ScheduleOptions)"/>.</summary>
+        public readonly JobHandle ScheduleForEach<TJob, T1, T2, T3, T4, T5, T6>(TJob job, JobHandle dependsOn = default) where TJob : struct, IForEach<T1, T2, T3, T4, T5, T6> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged where T6 : unmanaged
+            => ScheduleForEach<TJob, T1, T2, T3, T4, T5, T6>(job, default(ComponentAccess), dependsOn, default(ScheduleOptions));
+
+        /// <summary>Asynchronous ForEach with explicit split options: see <see cref="ScheduleForEach{TJob, T1, T2, T3, T4, T5, T6}(TJob, in ComponentAccess, JobHandle, in ScheduleOptions)"/>.</summary>
+        public readonly JobHandle ScheduleForEach<TJob, T1, T2, T3, T4, T5, T6>(TJob job, JobHandle dependsOn, in ScheduleOptions options) where TJob : struct, IForEach<T1, T2, T3, T4, T5, T6> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged where T6 : unmanaged
+            => ScheduleForEach<TJob, T1, T2, T3, T4, T5, T6>(job, default(ComponentAccess), dependsOn, options);
+
+        /// <summary>
+        /// Schedules <paramref name="job"/> for every matching entity to run asynchronously (fanned out over thread-pool
+        /// threads, entity batches that may split chunks) and returns at once. The chunk list is copied now. Dependencies:
+        /// <paramref name="dependsOn"/> plus what the world's tracker derives from the access set, which is the query's
+        /// types (read), T1..T6 (written: ForEach passes them by ref and marks their columns changed) and
+        /// <paramref name="extraAccess"/> (for example types the job reads through a ComponentLookup). Marks the visited
+        /// columns with the global version captured now.
+        /// </summary>
+        public readonly JobHandle ScheduleForEach<TJob, T1, T2, T3, T4, T5, T6>(TJob job, in ComponentAccess extraAccess, JobHandle dependsOn, in ScheduleOptions options) where TJob : struct, IForEach<T1, T2, T3, T4, T5, T6> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged where T6 : unmanaged
+        {
+            ComponentType t1 = ComponentType<T1>.Value;
+            ComponentType t2 = ComponentType<T2>.Value;
+            ComponentType t3 = ComponentType<T3>.Value;
+            ComponentType t4 = ComponentType<T4>.Value;
+            ComponentType t5 = ComponentType<T5>.Value;
+            ComponentType t6 = ComponentType<T6>.Value;
+            if (t1.Size == 0 || t2.Size == 0 || t3.Size == 0 || t4.Size == 0 || t5.Size == 0 || t6.Size == 0) ThrowTag();
+            if (t1.TypeIndex == t2.TypeIndex || t1.TypeIndex == t3.TypeIndex || t1.TypeIndex == t4.TypeIndex || t1.TypeIndex == t5.TypeIndex || t1.TypeIndex == t6.TypeIndex || t2.TypeIndex == t3.TypeIndex || t2.TypeIndex == t4.TypeIndex || t2.TypeIndex == t5.TypeIndex || t2.TypeIndex == t6.TypeIndex || t3.TypeIndex == t4.TypeIndex || t3.TypeIndex == t5.TypeIndex || t3.TypeIndex == t6.TypeIndex || t4.TypeIndex == t5.TypeIndex || t4.TypeIndex == t6.TypeIndex || t5.TypeIndex == t6.TypeIndex) ThrowDuplicate();
+            if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
+            if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
+            if (t3.IsBuffer != ParamKind<T3>.IsBuffer) ForEachArg.Check<T3>(t3);
+            if (t4.IsBuffer != ParamKind<T4>.IsBuffer) ForEachArg.Check<T4>(t4);
+            if (t5.IsBuffer != ParamKind<T5>.IsBuffer) ForEachArg.Check<T5>(t5);
+            if (t6.IsBuffer != ParamKind<T6>.IsBuffer) ForEachArg.Check<T6>(t6);
+            ComponentAccess access = ComponentAccess.FromQuery(_query->Desc) | extraAccess;
+            access.AddWrite(t1);
+            access.AddWrite(t2);
+            access.AddWrite(t3);
+            access.AddWrite(t4);
+            access.AddWrite(t5);
+            access.AddWrite(t6);
+            var item = JobItem<ForEachBody<TJob, T1, T2, T3, T4, T5, T6>>.Rent();
+            item.Body = new ForEachBody<TJob, T1, T2, T3, T4, T5, T6> { Job = job, Query = _query, Version = _world->GlobalVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex, Type3 = t3.TypeIndex, Type4 = t4.TypeIndex, Type5 = t5.TypeIndex, Type6 = t6.TypeIndex };
+            return ScheduleRange(item, ref item.Body.Space, access, dependsOn, options);
+        }
+
         /// <summary>Asynchronous <see cref="ScheduleParallelForEachWithEntity{TJob, T1}(TJob, in ScheduleOptions)"/>: see <see cref="ScheduleForEachWithEntity{TJob, T1}(TJob, in ComponentAccess, JobHandle, in ScheduleOptions)"/>.</summary>
         public readonly JobHandle ScheduleForEachWithEntity<TJob, T1>(TJob job, JobHandle dependsOn = default) where TJob : struct, IForEachWithEntity<T1> where T1 : unmanaged
             => ScheduleForEachWithEntity<TJob, T1>(job, default(ComponentAccess), dependsOn, default(ScheduleOptions));
@@ -266,6 +351,91 @@ namespace Frent.Native
             access.AddWrite(t4);
             var item = JobItem<ForEachWithEntityBody<TJob, T1, T2, T3, T4>>.Rent();
             item.Body = new ForEachWithEntityBody<TJob, T1, T2, T3, T4> { Job = job, Query = _query, Version = _world->GlobalVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex, Type3 = t3.TypeIndex, Type4 = t4.TypeIndex };
+            return ScheduleRange(item, ref item.Body.Space, access, dependsOn, options);
+        }
+
+        /// <summary>Asynchronous <see cref="ScheduleParallelForEachWithEntity{TJob, T1, T2, T3, T4, T5}(TJob, in ScheduleOptions)"/>: see <see cref="ScheduleForEachWithEntity{TJob, T1, T2, T3, T4, T5}(TJob, in ComponentAccess, JobHandle, in ScheduleOptions)"/>.</summary>
+        public readonly JobHandle ScheduleForEachWithEntity<TJob, T1, T2, T3, T4, T5>(TJob job, JobHandle dependsOn = default) where TJob : struct, IForEachWithEntity<T1, T2, T3, T4, T5> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged
+            => ScheduleForEachWithEntity<TJob, T1, T2, T3, T4, T5>(job, default(ComponentAccess), dependsOn, default(ScheduleOptions));
+
+        /// <summary>Asynchronous ForEach with explicit split options: see <see cref="ScheduleForEachWithEntity{TJob, T1, T2, T3, T4, T5}(TJob, in ComponentAccess, JobHandle, in ScheduleOptions)"/>.</summary>
+        public readonly JobHandle ScheduleForEachWithEntity<TJob, T1, T2, T3, T4, T5>(TJob job, JobHandle dependsOn, in ScheduleOptions options) where TJob : struct, IForEachWithEntity<T1, T2, T3, T4, T5> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged
+            => ScheduleForEachWithEntity<TJob, T1, T2, T3, T4, T5>(job, default(ComponentAccess), dependsOn, options);
+
+        /// <summary>
+        /// Schedules <paramref name="job"/> for every matching entity to run asynchronously (fanned out over thread-pool
+        /// threads, entity batches that may split chunks) and returns at once. The chunk list is copied now. Dependencies:
+        /// <paramref name="dependsOn"/> plus what the world's tracker derives from the access set, which is the query's
+        /// types (read), T1..T5 (written: ForEach passes them by ref and marks their columns changed) and
+        /// <paramref name="extraAccess"/> (for example types the job reads through a ComponentLookup). Marks the visited
+        /// columns with the global version captured now.
+        /// </summary>
+        public readonly JobHandle ScheduleForEachWithEntity<TJob, T1, T2, T3, T4, T5>(TJob job, in ComponentAccess extraAccess, JobHandle dependsOn, in ScheduleOptions options) where TJob : struct, IForEachWithEntity<T1, T2, T3, T4, T5> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged
+        {
+            ComponentType t1 = ComponentType<T1>.Value;
+            ComponentType t2 = ComponentType<T2>.Value;
+            ComponentType t3 = ComponentType<T3>.Value;
+            ComponentType t4 = ComponentType<T4>.Value;
+            ComponentType t5 = ComponentType<T5>.Value;
+            if (t1.Size == 0 || t2.Size == 0 || t3.Size == 0 || t4.Size == 0 || t5.Size == 0) ThrowTag();
+            if (t1.TypeIndex == t2.TypeIndex || t1.TypeIndex == t3.TypeIndex || t1.TypeIndex == t4.TypeIndex || t1.TypeIndex == t5.TypeIndex || t2.TypeIndex == t3.TypeIndex || t2.TypeIndex == t4.TypeIndex || t2.TypeIndex == t5.TypeIndex || t3.TypeIndex == t4.TypeIndex || t3.TypeIndex == t5.TypeIndex || t4.TypeIndex == t5.TypeIndex) ThrowDuplicate();
+            if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
+            if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
+            if (t3.IsBuffer != ParamKind<T3>.IsBuffer) ForEachArg.Check<T3>(t3);
+            if (t4.IsBuffer != ParamKind<T4>.IsBuffer) ForEachArg.Check<T4>(t4);
+            if (t5.IsBuffer != ParamKind<T5>.IsBuffer) ForEachArg.Check<T5>(t5);
+            ComponentAccess access = ComponentAccess.FromQuery(_query->Desc) | extraAccess;
+            access.AddWrite(t1);
+            access.AddWrite(t2);
+            access.AddWrite(t3);
+            access.AddWrite(t4);
+            access.AddWrite(t5);
+            var item = JobItem<ForEachWithEntityBody<TJob, T1, T2, T3, T4, T5>>.Rent();
+            item.Body = new ForEachWithEntityBody<TJob, T1, T2, T3, T4, T5> { Job = job, Query = _query, Version = _world->GlobalVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex, Type3 = t3.TypeIndex, Type4 = t4.TypeIndex, Type5 = t5.TypeIndex };
+            return ScheduleRange(item, ref item.Body.Space, access, dependsOn, options);
+        }
+
+        /// <summary>Asynchronous <see cref="ScheduleParallelForEachWithEntity{TJob, T1, T2, T3, T4, T5, T6}(TJob, in ScheduleOptions)"/>: see <see cref="ScheduleForEachWithEntity{TJob, T1, T2, T3, T4, T5, T6}(TJob, in ComponentAccess, JobHandle, in ScheduleOptions)"/>.</summary>
+        public readonly JobHandle ScheduleForEachWithEntity<TJob, T1, T2, T3, T4, T5, T6>(TJob job, JobHandle dependsOn = default) where TJob : struct, IForEachWithEntity<T1, T2, T3, T4, T5, T6> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged where T6 : unmanaged
+            => ScheduleForEachWithEntity<TJob, T1, T2, T3, T4, T5, T6>(job, default(ComponentAccess), dependsOn, default(ScheduleOptions));
+
+        /// <summary>Asynchronous ForEach with explicit split options: see <see cref="ScheduleForEachWithEntity{TJob, T1, T2, T3, T4, T5, T6}(TJob, in ComponentAccess, JobHandle, in ScheduleOptions)"/>.</summary>
+        public readonly JobHandle ScheduleForEachWithEntity<TJob, T1, T2, T3, T4, T5, T6>(TJob job, JobHandle dependsOn, in ScheduleOptions options) where TJob : struct, IForEachWithEntity<T1, T2, T3, T4, T5, T6> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged where T6 : unmanaged
+            => ScheduleForEachWithEntity<TJob, T1, T2, T3, T4, T5, T6>(job, default(ComponentAccess), dependsOn, options);
+
+        /// <summary>
+        /// Schedules <paramref name="job"/> for every matching entity to run asynchronously (fanned out over thread-pool
+        /// threads, entity batches that may split chunks) and returns at once. The chunk list is copied now. Dependencies:
+        /// <paramref name="dependsOn"/> plus what the world's tracker derives from the access set, which is the query's
+        /// types (read), T1..T6 (written: ForEach passes them by ref and marks their columns changed) and
+        /// <paramref name="extraAccess"/> (for example types the job reads through a ComponentLookup). Marks the visited
+        /// columns with the global version captured now.
+        /// </summary>
+        public readonly JobHandle ScheduleForEachWithEntity<TJob, T1, T2, T3, T4, T5, T6>(TJob job, in ComponentAccess extraAccess, JobHandle dependsOn, in ScheduleOptions options) where TJob : struct, IForEachWithEntity<T1, T2, T3, T4, T5, T6> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged where T6 : unmanaged
+        {
+            ComponentType t1 = ComponentType<T1>.Value;
+            ComponentType t2 = ComponentType<T2>.Value;
+            ComponentType t3 = ComponentType<T3>.Value;
+            ComponentType t4 = ComponentType<T4>.Value;
+            ComponentType t5 = ComponentType<T5>.Value;
+            ComponentType t6 = ComponentType<T6>.Value;
+            if (t1.Size == 0 || t2.Size == 0 || t3.Size == 0 || t4.Size == 0 || t5.Size == 0 || t6.Size == 0) ThrowTag();
+            if (t1.TypeIndex == t2.TypeIndex || t1.TypeIndex == t3.TypeIndex || t1.TypeIndex == t4.TypeIndex || t1.TypeIndex == t5.TypeIndex || t1.TypeIndex == t6.TypeIndex || t2.TypeIndex == t3.TypeIndex || t2.TypeIndex == t4.TypeIndex || t2.TypeIndex == t5.TypeIndex || t2.TypeIndex == t6.TypeIndex || t3.TypeIndex == t4.TypeIndex || t3.TypeIndex == t5.TypeIndex || t3.TypeIndex == t6.TypeIndex || t4.TypeIndex == t5.TypeIndex || t4.TypeIndex == t6.TypeIndex || t5.TypeIndex == t6.TypeIndex) ThrowDuplicate();
+            if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
+            if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
+            if (t3.IsBuffer != ParamKind<T3>.IsBuffer) ForEachArg.Check<T3>(t3);
+            if (t4.IsBuffer != ParamKind<T4>.IsBuffer) ForEachArg.Check<T4>(t4);
+            if (t5.IsBuffer != ParamKind<T5>.IsBuffer) ForEachArg.Check<T5>(t5);
+            if (t6.IsBuffer != ParamKind<T6>.IsBuffer) ForEachArg.Check<T6>(t6);
+            ComponentAccess access = ComponentAccess.FromQuery(_query->Desc) | extraAccess;
+            access.AddWrite(t1);
+            access.AddWrite(t2);
+            access.AddWrite(t3);
+            access.AddWrite(t4);
+            access.AddWrite(t5);
+            access.AddWrite(t6);
+            var item = JobItem<ForEachWithEntityBody<TJob, T1, T2, T3, T4, T5, T6>>.Rent();
+            item.Body = new ForEachWithEntityBody<TJob, T1, T2, T3, T4, T5, T6> { Job = job, Query = _query, Version = _world->GlobalVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex, Type3 = t3.TypeIndex, Type4 = t4.TypeIndex, Type5 = t5.TypeIndex, Type6 = t6.TypeIndex };
             return ScheduleRange(item, ref item.Body.Space, access, dependsOn, options);
         }
     }

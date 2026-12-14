@@ -365,11 +365,11 @@ namespace Frent.Native
 
     /// <summary>
     /// The process-wide ready queue: a native ring of (record, generation) under a spin lock, drained by "pump" work items
-    /// on the .NET thread pool. At most max(2, <see cref="Environment.ProcessorCount"/>) pumps run at once; each loops until
+    /// on the .NET thread pool (netstandard2.1: on <see cref="BackgroundThreads"/>). At most max(2, <see cref="Environment.ProcessorCount"/>) pumps run at once; each loops until
     /// the queue is empty, so one queue entry per ready job costs no allocation and an entry whose job already ran inline
     /// (or on another pump) is skipped by its generation. On .NET Core 3+ the one pump object is an
-    /// <c>IThreadPoolWorkItem</c> queued as many times as pumps run (allocation-free); netstandard2.1 queues a
-    /// cached <see cref="WaitCallback"/>, which allocates one small object per pump wake-up.
+    /// <c>IThreadPoolWorkItem</c> queued as many times as pumps run; netstandard2.1 posts it to
+    /// <c>BackgroundThreads</c> instead, since that target's thread pool allocates a work item per queue. Neither allocates.
     /// </summary>
     internal static unsafe class JobQueue
     {
@@ -505,22 +505,23 @@ namespace Frent.Native
         private sealed class Pump
 #if NETCOREAPP3_0_OR_GREATER
             : IThreadPoolWorkItem
+#else
+            : IBackgroundWork
 #endif
         {
-#if !NETCOREAPP3_0_OR_GREATER
-            private readonly WaitCallback _callback = _ => Drain();
-#endif
             public void Queue()
             {
 #if NETCOREAPP3_0_OR_GREATER
                 ThreadPool.UnsafeQueueUserWorkItem(this, preferLocal: false);
 #else
-                ThreadPool.UnsafeQueueUserWorkItem(_callback, null);
+                BackgroundThreads.Post(this);
 #endif
             }
 
 #if NETCOREAPP3_0_OR_GREATER
             public void Execute() => Drain();
+#else
+            public void RunBackground() => Drain();
 #endif
         }
     }

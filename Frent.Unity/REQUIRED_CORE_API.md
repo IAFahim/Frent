@@ -41,7 +41,8 @@ public unsafe partial struct NativeQuery
 ```
 
 `ScheduleBurst`, `RunBurst` and every `ScheduleForEach*` call `UpdateChunkCache()` once when they schedule, copy the
-`NativeQuery` into a native block, and run an `IJobParallelFor` of that length whose `Execute(i)` calls `GetChunk(i)`.
+`NativeQuery` as bytes into the wrapper struct (or a native block for a large job struct), and run an `IJobParallelFor`
+over batches of consecutive chunks whose `Execute(batch)` calls `GetChunk(i)` for each chunk `i` of the batch.
 `ScheduleBurstSingleThreaded` and `RunBurstSingleThreaded` do the same with one `IJob` that loops `i` from 0 to that
 length. The glue depends on these properties:
 
@@ -56,7 +57,7 @@ length. The glue depends on these properties:
 ```csharp
 public unsafe struct NativeAllocator
 {
-    public delegate* unmanaged[Cdecl]<nuint, nuint, void*> Allocate;     // size, alignment (power of two up to 64)
+    public delegate* unmanaged[Cdecl]<nuint, nuint, void*> Allocate;     // size, alignment (power of two: up to 64, or 2 MiB for slabs and big tables)
     public delegate* unmanaged[Cdecl]<void*, nuint, nuint, void> Free;   // pointer, size, alignment
 }
 ```
@@ -65,6 +66,10 @@ public unsafe struct NativeAllocator
 `UnsafeUtility.Malloc/Free(..., Allocator.Persistent)`. Burst cannot compile `Marshal.AllocHGlobal` or `NativeMemory`, and
 a Linux CoreCLR Editor silently runs any job whose call graph reaches them as managed code. Command buffer growth
 happens inside jobs, so it must go through these pointers.
+
+With `FrentHugePages.On` the pair routes every request aligned to 2 MiB to `NativeAllocator.Default` (2 MiB-aligned,
+`madvise(MADV_HUGEPAGE)` on Linux) and everything else to `UnsafeUtility.Malloc`, deciding a free by its alignment
+alone. That relies on B7.
 
 ### A3. A world created with that allocator
 
@@ -150,6 +155,11 @@ The job-callable set: `ChunkView.*`, `NativeQuery.GetChunk`, `NativeQuery.Cached
   (same frame, other system) is still reading the flat chunk list through `GetChunk`. Met today: `WorldOps.UpdateChunkCache`
   returns early when `FlatStructureVersion == StructureVersion`, and `UpdateMatches` only appends archetypes created since
   the last call. Keep both.
+- B7. Every `Free` passes the size and alignment that the block's `Allocate` used (slabs keep theirs in `ChunkSlab`;
+  the entity table and the free stack recompute it from the same byte count; retired blocks keep theirs). Only the main
+  thread asks for 2 MiB alignment. Met today and tested by `MemoryTests.EveryFreeMatchesTheSizeAndAlignmentOfItsAllocation`
+  (a tracking allocator over 700,000 entities, trimmed and disposed). `NativeMemory.AlignedFree` and
+  `UnsafeUtility.Free` ignore both arguments, so nothing else would catch a mismatch.
 
 ## C. Recommended (the glue works without it)
 

@@ -478,9 +478,6 @@ public unsafe class PipelineTests : WorldTest
     [Test]
     public void UpdateDoesNotAllocateAfterWarmUp()
     {
-        var tfm = typeof(SystemPipeline).Assembly.GetCustomAttributes(typeof(System.Runtime.Versioning.TargetFrameworkAttribute), false);
-        Assume.That(tfm.Length == 1 && ((System.Runtime.Versioning.TargetFrameworkAttribute)tfm[0]).FrameworkName.StartsWith(".NETStandard"), Is.False,
-            "netstandard2.1 queues pool helpers with WaitCallback, which allocates (documented)");
         var arch = World.GetOrCreateArchetype(ComponentType<Position>.Value);
         var query = World.Query().With<Position>().Build();
         using var p = new SystemPipeline();

@@ -1,6 +1,7 @@
 # Generates Frent.Native/JobsForEach.g.cs: NativeQuery.ScheduleForEach / ScheduleForEachWithEntity, the asynchronous
 # (JobHandle-returning) versions of ScheduleParallelForEach that reuse its range bodies (ForEachParallel.g.cs), so they
 # apply the query's enabled-state filter (enable bits) exactly like the blocking calls. Rerunning it is idempotent.
+MAXN = 6  # highest component count of a ForEach job
 import os
 out = []
 w = out.append
@@ -10,7 +11,7 @@ w("{")
 w("    public unsafe partial struct NativeQuery")
 w("    {")
 for withEntity in (False, True):
-    for n in range(1, 5):
+    for n in range(1, MAXN + 1):
         tps = ", ".join(f"T{i}" for i in range(1, n+1))
         cons = " ".join(f"where T{i} : unmanaged" for i in range(1, n+1))
         iface = ("IForEachWithEntity" if withEntity else "IForEach") + f"<{tps}>"

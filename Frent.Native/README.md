@@ -90,6 +90,63 @@ ecb.Dispose();
 world.Dispose();   // frees every chunk, table and query
 ```
 
+## Typed queries
+
+`world.Query<T1, ...>()` (one to six types) builds a `NativeQuery<T1, ...>` that knows the types it hands out. Per-entity
+jobs then need no type arguments, and `Chunks` gives typed spans over runs of matching rows.
+
+```csharp
+NativeQuery<Position, Velocity> moving = world.Query<Position, Velocity>().Without<Frozen>().Build();
+
+moving.ForEach(new Move { Dt = 1 / 60f });            // same as moving.Query.ForEach<Move, Position, Velocity>(ref job)
+moving.ScheduleParallelForEach(new Move { Dt = 1 / 60f });
+JobHandle h = moving.ScheduleForEach(new Move { Dt = 1 / 60f });
+
+foreach (var (pos, vel) in moving.Chunks)             // Span<Position>, Span<Velocity> of equal length
+    for (int i = 0; i < pos.Length; i++) pos[i].X += vel[i].X;
+
+foreach (var run in moving.Chunks)                    // the run also gives entities and its chunk
+    for (int i = 0; i < run.Length; i++) Use(run.EntityAt(i), ref run.Span1[i]);
+```
+
+* A run is a stretch of consecutive rows in one chunk that pass the query's enabled-state constraints and change filter,
+  so the loop body needs no checks. Each visited chunk's columns of the query's types are marked changed, like `ForEach`.
+* The builder takes the same filters as `QueryBuilder` (`With`, `Without`, `WithAny`, `WithDisabled`, `WithPresent`,
+  `WithChangeFilter`, shared components, options). `With<T>()` on a typed builder adds a filter only.
+* `NativeQuery<...>` is one handle wide and converts to `NativeQuery` for every other API. `WithChangeVersion`,
+  `WithSharedComponentFilter` and `WithoutFilter` return typed copies. `new NativeQuery<T>(query)` wraps an untyped query
+  and checks that it requires each type.
+* `Chunks` runs on the main thread and only over plain data columns (no tags, buffers, shared or chunk components); use
+  `ForEach` for buffers. No structural change may happen while it enumerates.
+
+Typed chunk jobs do the same work on other threads. The query captures the component types, applies the enabled mask
+and marks the columns changed, so the job holds only its own data:
+
+```csharp
+struct MoveRuns : IChunkJob<Position, Velocity>
+{
+    public float Dt;
+    public void Execute(in ChunkRun<Position, Velocity> run, int chunkIndexInQuery)
+    {
+        var (pos, vel) = run;
+        for (int i = 0; i < pos.Length; i++) pos[i].X += vel[i].X * Dt;
+    }
+}
+
+var moving = world.Query<Position, Velocity>().ReadOnly<Velocity>().Build();
+moving.RunChunks(new MoveRuns { Dt = dt });                  // calling thread
+moving.ScheduleParallelChunks(new MoveRuns { Dt = dt });     // all cores, blocks
+JobHandle h = moving.ScheduleChunks(new MoveRuns { Dt = dt }); // async, tracked by the world
+```
+
+* `ScheduleChunks` declares the query's types as reads and the type arguments as writes, so the world orders it after
+  conflicting jobs. Pass an extra `ComponentAccess` for what the job reaches through lookups.
+* `ReadOnly<T>()` on the typed builder marks a type argument as only read: chunk runs and chunk jobs leave its columns'
+  change versions alone and `ScheduleChunks` declares a read, so other readers run at the same time. `ForEach` still
+  marks every column it passes by ref.
+* In a quick check over 1M entities, `RunChunks` and `ScheduleParallelChunks` ran as fast as the equivalent hand-written
+  `IChunkJob`, and `Chunks` as fast as `ForEach`.
+
 ## Enableable components and dynamic buffers
 
 ```csharp
@@ -134,7 +191,9 @@ struct Follow : IForEach<Position, DynamicBuffer<Waypoint>> // ForEach takes buf
 }
 
 // Command buffers: ecb.SetComponentEnabled<Alive>(e, false), ecb.AddBuffer<Waypoint>(e),
-// ecb.AppendToBuffer(e, new Waypoint()); the parallel writer has the same with a sort key and a ComponentType.
+// ecb.AppendToBuffer(e, new Waypoint()), ecb.ClearBuffer<Waypoint>(e), ecb.SetBuffer<Waypoint>(e, span);
+// the parallel writer has the same with a sort key and a ComponentType. SetBuffer stores the elements as one block
+// and playback sizes the buffer once.
 ```
 
 * Queries skip disabled rows in `ForEach`, `ScheduleParallelForEach`, entity counts and bulk operations by query. A
@@ -315,6 +374,13 @@ order inside one key. Use one sort key per chunk or per job index, so that one t
 the commands per entity, so an entity that gains three components moves to its final archetype once. A buffer that
 only sets values skips the grouping.
 
+A command buffer also takes a query in place of an entity: `AddComponent(query, value)`, `AddComponent<T>(query)`,
+`RemoveComponent<T>(query)`, `SetComponent(query, value)`, `SetComponentEnabled<T>(query, enabled)` and
+`DestroyEntity(query)`. These run on the main thread. They read the query when you call them, filters included, and
+record one command per matching entity, so the commands group with the rest and an entity still moves once. To walk
+the matches yourself, `foreach (Entity e in query.Entities)` allocates nothing, and `query.CopyEntitiesTo(span)` fills
+a span sized with `CalculateEntityCount()`.
+
 ## Async jobs and dependency tracking
 
 The `Schedule*` calls start a job on the thread pool and return a `JobHandle` at once. The blocking calls above stay as
@@ -339,7 +405,7 @@ world.CompleteAllJobs();                // end of frame: wait for the rest and r
   Each exception is thrown once.
 * `JobHandle.CombineDependencies(a, b)` (also three handles, a pointer and count, or a span) gives one handle for
   several jobs; `JobHandle.CompleteAll` completes several.
-* Entry points: `query.Schedule(chunkJob, access, dependsOn)`, `query.ScheduleForEach<TJob, T1..T4>` and
+* Entry points: `query.Schedule(chunkJob, access, dependsOn)`, `query.ScheduleForEach<TJob, T1..T6>` and
   `ScheduleForEachWithEntity`, `world.ScheduleParallelFor(job, count, access, dependsOn)`, and
   `NativeJobs.Schedule(job, count, dependsOn)` for work that no world tracks. Each has an overload that takes
   `ScheduleOptions`. The query's chunk list is copied when the job is scheduled. `ScheduleForEach` applies the query's
@@ -349,7 +415,7 @@ world.CompleteAllJobs();                // end of frame: wait for the rest and r
   `FromQuery(desc)`, `AndRead`, `AndWrite`, `|`. `FromQuery` reads the same types as `SystemDesc.ReadQuery`: All, Any,
   WithDisabled, WithPresent and the enableable Without types (their enable bits), unless the query ignores the enabled
   state. A job waits for the last writer of every type it reads and for the last
-  writer and the readers of every type it writes. ForEach jobs use the query's types as reads and their `T1..T4` as
+  writer and the readers of every type it writes. ForEach jobs use the query's types as reads and their `T1..T6` as
   writes, plus an optional extra set, for example types read through a `ComponentLookup`. An empty set means "touches
   everything": the job waits for every job in flight and every later job waits for it.
 * Structural changes (create, destroy, add, remove, bulk changes by query, command buffer playback) complete only the jobs
@@ -398,7 +464,7 @@ What throws:
 * A structural change (or a syncing write) on types that an uncompleted `NativeJobs.Schedule` job uses through a lookup:
   the world cannot wait for such a job. `world.Dispose()` throws while one is uncompleted.
 * A world job whose struct holds a writable lookup of a type its `ComponentAccess` does not write, or a read-only
-  lookup of a type it does not declare at all. ForEach jobs declare their `T1..T4` as writes and the extra access set.
+  lookup of a type it does not declare at all. ForEach jobs declare their `T1..T6` as writes and the extra access set.
 * Writes through a read-only lookup: `ComponentLookup.SetComponent`, `SetComponentEnabled`, `BufferLookup.SetBufferEnabled`,
   and every change to a `DynamicBuffer<T>` taken from a read-only `BufferLookup` (`Add`, `Clear`, `Resize`, ...).
   In Release builds a read-only lookup only skips the change-version bump.
@@ -416,9 +482,11 @@ What throws:
 
 Gaps: a write through a `ref` from `GetComponent<T>`, `GetChunkComponent<T>` or a column pointer from
 `ChunkView.GetComponents` counts as a read (the `ComponentLookup<T>` indexer counts as a write unless the lookup is
-read-only). The job-callable `ComponentType` overloads on `NativeWorld` are not checked, and a system's direct use of a
-lookup it was handed (rather than created in its `Update`, or put in a job it schedules) is not recorded.
-Shared-component changes and `WorldSerializer` do not take part. A job struct is scanned for lookups and command
+read-only). Use `GetComponentForWrite<T>`, which is checked as a write and marks the column changed, or `SetComponent`.
+The job-callable `ComponentType` overloads on `NativeWorld` are not checked, because nothing tells a call from a job
+thread apart from one on the main thread, and a system's direct use of a lookup it was handed (rather than created in
+its `Update`, or put in a job it schedules) is not recorded. Shared-component changes count as structural changes,
+and `WorldSerializer` checks the types it saves as reads; loading waits for jobs per archetype like other creates. A job struct is scanned for lookups and command
 buffers once per type by reflection (at most 16 lookups and 4 command buffers are checked). The bookkeeping is a
 process-wide registry under one lock, so Debug scheduling is slower than Release; it stays allocation-free after
 warm-up.
@@ -757,7 +825,7 @@ world.RemoveComponent<NativeHandle>(dead); // last cleanup component removed: th
 | `ArchetypeChunk` (16 KiB) | `ChunkView` (16 KiB chunk, SoA columns, no 128-entity cap) |
 | `EntityManager.AddComponent(query, type)` and friends | `world.AddComponent<T>(query)`, `RemoveComponent<T>(query)`, `DestroyEntities(query)` |
 | `EntityQuery`, `EntityQueryBuilder` | `NativeQuery`, `QueryBuilder` / `QueryDesc` (All, None, Any, Disabled, Present) |
-| `IJobEntity` / `SystemAPI.Query` foreach | `IJobEntity` with Frent.Native.Generator (any number of parameters), or `IForEach<T1..T4>`, `IForEachWithEntity<T1..T4>` with `query.ForEach` |
+| `IJobEntity` / `SystemAPI.Query` foreach | `IJobEntity` with Frent.Native.Generator (any number of parameters), or `IForEach<T1..T6>`, `IForEachWithEntity<T1..T6>` with `query.ForEach` |
 | `IJobChunk` | `IChunkJob` with `query.RunChunks` / `query.ScheduleParallel` |
 | Change filters (`WithChangeFilter`, `DidChange`, `LastSystemVersion`) | `QueryBuilder.WithChangeFilter<T>()` with `query.WithChangeVersion(v)`, `ChunkView.DidChange(type, v)`, `MarkChanged`, `SystemContext.LastSystemVersion` |
 | `ComponentLookup<T>` | `ComponentLookup<T>` |
@@ -803,7 +871,7 @@ Some behaviour differs from Unity:
 ## Generated per-entity jobs (`IJobEntity`)
 
 `Frent.Native.Generator` is a Roslyn source generator (in `../Frent.Native.Generator`, a separate DLL) that turns a
-`partial struct` with one `Execute` method into a chunk job, the way Unity's IJobEntity does. It is not limited to four
+`partial struct` with one `Execute` method into a chunk job, the way Unity's IJobEntity does. It is not limited to six
 component types like `IForEach`, and it knows from the signature which columns the job reads and which it writes.
 
 ```xml
@@ -969,15 +1037,18 @@ by reading `ComponentType<T>.Value` once on the main thread.
 
 * It has not been compiled or run under Unity or Burst. Burst compatibility follows the rules above but is unverified.
 * Job safety checks (Debug builds) have gaps, listed under [Job safety checks](#job-safety-checks-debug-builds): a
-  write through a `ref` from `GetComponent<T>` or a `ChunkView` column pointer counts as a read; the job-callable
-  `ComponentType` overloads are not checked; shared-component and serialization calls do not take part. They have not
-  run under Unity's Burst compiler.
+  write through a `ref` from `GetComponent<T>` or a `ChunkView` column pointer counts as a read (use
+  `GetComponentForWrite<T>` for a checked write); the job-callable `ComponentType` overloads are not checked.
 * Enableable components: at most 48 enabled-state constraints per query (16 per list). Bulk add, remove and destroy
-  on a query that filters rows move the passing entities one at a time; only queries whose chunks pass whole use the
-  chunk fast paths. Chunk jobs (`RunChunks`, `ScheduleParallel`, `GetChunk`) are not filtered for you.
+  on a query that filters rows move the passing rows in one pass per archetype and close the gaps behind them; adds of
+  chunk components, removes that end a destroyed entity's cleanup, and destroys of entities with cleanup components or
+  linked groups still go one entity at a time. Untyped chunk jobs (`RunChunks`, `ScheduleParallel`, `GetChunk`) are not filtered for you; typed
+  chunk jobs and `Chunks` are.
 * Dynamic buffers: a `DynamicBuffer<T>` handle and pointers from `AsPointer` become invalid when the entity changes
-  archetype (inline storage moves) or the buffer grows. Nothing detects a stale handle. A buffer column may take at most
-  half a chunk. The command buffer can add a buffer and append to it but cannot set or clear a whole buffer.
+  archetype (inline storage moves) or the buffer grows. Debug builds catch a stale handle taken by entity (`GetBuffer`,
+  `AddBuffer`, `BufferLookup`): using it after the entity moved rows or died throws. Handles from `ForEach` rows,
+  `BufferAccessor` and singleton calls are not checked, and nothing catches a stale `AsPointer` result. A buffer column may take at most
+  half a chunk.
 * Chunk components: a value belongs to its chunk, so swap-back and merges can hand an entity a different chunk value;
   only a chunk opened at row 0 by a move inherits the source chunk's values. A chunk value may take at most half a chunk.
 * Shared components: every value an entity holds costs at least one chunk. At most eight value filters per query. Only
@@ -985,14 +1056,14 @@ by reading `ComponentType<T>.Value` once on the main thread.
   `Archetype` handle is only meaningful while entities (or a pin) hold the value. Query variants for filtered values and
   empty archetypes are kept until the world is disposed. `ComponentLookup<T>` and `ForEach` do not read shared values;
   use the world or `ChunkView`.
-* There is no per-entity change filter, only per-chunk per-column versions (as in Unity). Queries have no order filter.
-  Bulk add, remove and destroy on a change-filtered query whose chunks do not all pass move the passing entities one at a
-  time.
+* There is no per-entity change filter, only per-chunk per-column versions. Queries have no order filter.
+  Bulk add, remove and destroy on a change-filtered query whose chunks do not all pass move or drop the passing rows in
+  one pass per archetype, with the same exceptions as the enabled-state case above.
 * Queries and archetypes are never freed before the world is disposed. Empty chunks are pooled until `TrimFreeChunks()`.
-* `ScheduleParallel` on the `netstandard2.1` build allocates one small object per helper thread, through the
-  `WaitCallback` overload. The `net8.0` and `net10.0` builds do not allocate.
-* `SystemScheduler` and `SystemPipeline` are .NET-side orchestration, not a Burst path. On the `netstandard2.1` build
-  the scheduler allocates a small work item each time it wakes a pool thread. A run costs about 17 ns per empty system on
+* On the `netstandard2.1` build, helper threads for `ScheduleParallel`, job pumps and the system scheduler come from
+  Frent.Native's own background threads (one per core, more only when every one is blocked) instead of the .NET thread
+  pool, whose queue call allocates on that target. Scheduling allocates nothing on any target once those threads exist.
+* `SystemScheduler` and `SystemPipeline` are .NET-side orchestration, not a Burst path. A run costs about 17 ns per empty system on
   one thread and about 130 ns per empty system with helpers on the test machine (`results-pipeline.md`).
 * The scheduler decides whether a system is worth a helper thread from its measured run time in earlier runs, so a
   system that is usually tiny and suddenly slow runs on the threads already working for that update.
@@ -1023,5 +1094,6 @@ by reading `ComponentType<T>.Value` once on the main thread.
   and so is a tree whose fan-out stays under `WideSplitThreshold` below a single root. `Static` entities are still
   visited (one lookup each) when an ancestor moves. There is no `TransformAspect`-style helper. The math library covers
   what the transforms need, not all of Unity.Mathematics.
-* Bulk add, remove and destroy by query run on the main thread. The command buffer has no query-level commands.
+* Bulk add, remove and destroy by query run on the main thread. A command buffer's query commands read the query when
+  they are recorded and store one command per matching entity.
 * The tag fast path needs both archetypes to have at most 16 component types. Above that a tag change copies rows.

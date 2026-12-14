@@ -191,6 +191,7 @@ public unsafe class JobSafetyTests : WorldTest
             Assert.DoesNotThrow(() => World.GetComponent<Position>(es[0])); // reading beside a reader is fine
             var e = Assert.Throws<InvalidOperationException>(() => World.SetComponent(es[0], new Position(1, 2, 3)));
             Assert.That(e!.Message, Does.Contain("cannot write Position"));
+            Assert.Throws<InvalidOperationException>(() => World.GetComponentForWrite<Position>(es[0]));
         }
         finally
         {
@@ -198,6 +199,7 @@ public unsafe class JobSafetyTests : WorldTest
             h.Complete();
         }
         Assert.DoesNotThrow(() => World.SetComponent(es[0], new Position(1, 2, 3)));
+        Assert.DoesNotThrow(() => World.GetComponentForWrite<Position>(es[0]).X = 4);
     }
 
     [Test]
@@ -323,6 +325,50 @@ public unsafe class JobSafetyTests : WorldTest
             f.Set();
             a.Complete();
         }
+    }
+
+    [Test]
+    public void UntrackedJobBlocksSharedComponentChanges()
+    {
+        RequireSafety();
+        var es = Make(10);
+        foreach (Entity e in es) World.AddSharedComponent(e, new Team(1));
+        using var f = new Flag();
+        JobHandle u = NativeJobs.Schedule(new LookupWriter { Lookup = World.GetComponentLookup<Position>(), Target = es[0], Release = f.P }, 1);
+        try
+        {
+            var e1 = Assert.Throws<InvalidOperationException>(() => World.SetSharedComponent(es[1], new Team(2)));
+            Assert.That(e1!.Message, Does.Contain("structural change").And.Contain("LookupWriter"));
+            var q = World.Query().With<Position>().Build();
+            var e2 = Assert.Throws<InvalidOperationException>(() => World.SetSharedComponent(q, new Team(3)));
+            Assert.That(e2!.Message, Does.Contain("structural change"));
+        }
+        finally
+        {
+            f.Set();
+            u.Complete();
+        }
+        Assert.DoesNotThrow(() => World.SetSharedComponent(es[1], new Team(2)));
+    }
+
+    [Test]
+    public void UntrackedJobBlocksSaving()
+    {
+        RequireSafety();
+        var es = Make(10);
+        using var f = new Flag();
+        JobHandle u = NativeJobs.Schedule(new LookupWriter { Lookup = World.GetComponentLookup<Position>(), Target = es[0], Release = f.P }, 1);
+        try
+        {
+            var e = Assert.Throws<InvalidOperationException>(() => WorldSerializer.WriteToArray(World));
+            Assert.That(e!.Message, Does.Contain("Position"));
+        }
+        finally
+        {
+            f.Set();
+            u.Complete();
+        }
+        Assert.That(WorldSerializer.WriteToArray(World).Length, Is.GreaterThan(0));
     }
 
     [Test]
