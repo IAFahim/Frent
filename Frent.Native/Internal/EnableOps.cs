@@ -61,6 +61,17 @@ namespace Frent.Native
         public fixed int AnySlot[QueryDesc.MaxTypes];
     }
 
+    /// <summary>
+    /// One <see cref="ArchFilter"/> plus one chunk mask, held as a plain struct local by the generated ForEach loops.
+    /// A struct local rather than stackalloc: a method with stackalloc cannot use on-stack replacement, so the JIT
+    /// compiles it straight to optimized code without profile data and the job's Execute was then not inlined.
+    /// </summary>
+    internal unsafe struct FilterScratch
+    {
+        public ArchFilter Filter;
+        public fixed ulong Mask[EnableOps.MaxMaskWords];
+    }
+
     /// <summary>Enable-bit bookkeeping for chunk rows and the per-chunk query filter. Pointer code only (job-callable parts).</summary>
     internal static unsafe class EnableOps
     {

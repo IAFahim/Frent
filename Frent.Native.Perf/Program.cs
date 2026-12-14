@@ -1,6 +1,7 @@
 // Frent.Native.Perf - Stopwatch harness for Frent.Native, mirroring Frent.Perf (same scenarios, warmup, output format)
 // so numbers are directly comparable with Frent.Perf/results-baseline.md.
-// Usage: dotnet run -c Release --project Frent.Native.Perf -- [label] [--quick]     (label defaults to "native")
+// Usage: dotnet run -c Release --project Frent.Native.Perf -- [label] [--quick] [--parity]     (label defaults to "native";
+//        --parity runs only b. iteration and i. enableable/buffer scenarios)
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime;
@@ -87,6 +88,7 @@ public static unsafe partial class Program
 
         string label = args.Length > 0 && !args[0].StartsWith("--") ? args[0] : "native";
         bool quick = args.Contains("--quick");
+        bool parityOnly = args.Contains("--parity");
         if (quick) { N = 100_000; AddRemoveN = 10_000; }
 
         var total = Stopwatch.StartNew();
@@ -94,6 +96,14 @@ public static unsafe partial class Program
         var memRows = new List<MemRow>();
 
         Console.Error.WriteLine($"Frent.Native.Perf '{label}' N={N:N0} GC={(GCSettings.IsServerGC ? "server" : "workstation")} {RuntimeInformationString()}");
+
+        if (parityOnly)
+        {
+            // Iteration (regression check) plus the enableable/buffer scenarios only.
+            rows.AddRange(Iteration());
+            rows.AddRange(Parity());
+            goto done;
+        }
 
         // Memory first, in fresh child processes, so it is not polluted by earlier scenarios.
         memRows.Add(RunMemChild("mem2", N));
@@ -122,6 +132,10 @@ public static unsafe partial class Program
         // g. command buffer
         rows.AddRange(CommandBuffer());
 
+        // i. enableable components and dynamic buffers
+        rows.AddRange(Parity());
+
+    done:
         total.Stop();
         string md = Render(label, rows, memRows, total.Elapsed);
         Console.WriteLine(md);

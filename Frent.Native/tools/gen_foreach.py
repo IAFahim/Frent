@@ -39,6 +39,7 @@ for withEntity in (False, True):
         w(f"        /// components. Marks the columns of every visited chunk as changed with the current global version. Tag")
         w(f"        /// (zero-size) types are not allowed; pass a dynamic buffer as <c>DynamicBuffer&lt;TElement&gt;</c>.")
         w(f"        /// </summary>")
+        w("        [SkipLocalsInit]")
         w(f"        public readonly void {name}<TJob, {tps}>(ref TJob job) where TJob : struct, {iface} {cons}")
         w("        {")
         for i in range(1, n+1):
@@ -58,13 +59,13 @@ for withEntity in (False, True):
             w("            EntityRecord* table = world->Entities;")
         for i in range(1, n+1):
             w(f"            T{i} tmp{i} = default;")
+        w("            FilterScratch scratch;")
         w("            ArchFilter* filter = null;")
         w("            ulong* mask = null;")
         w("            if ((q->FilterCount | q->HasEnableableAny) != 0)")
         w("            {")
-        w("                byte* scratch = stackalloc byte[EnableOps.ScratchBytes];")
-        w("                filter = (ArchFilter*)scratch;")
-        w("                mask = (ulong*)Mem.AlignUp8(scratch + sizeof(ArchFilter));")
+        w("                filter = &scratch.Filter;")
+        w("                mask = scratch.Mask;")
         w("            }")
         w("            for (int ai = 0; ai < q->MatchCount; ai++)")
         w("            {")
@@ -101,18 +102,29 @@ for withEntity in (False, True):
         if withEntity:
             w("                    int* pe = (int*)(chunk + offE);")
         refs = ", ".join(f"ref ForEachArg.Get<T{i}>(p{i}, i, s{i}, &tmp{i}, world)" for i in range(1, n+1))
-        w("                    int pos = 0, rs = 0, re = count;")
-        w("                    while (!masked || EnableOps.NextRun(mask, ref pos, count, out rs, out re))")
+        # Two loops: the unmasked one is the plain pre-enableable loop; the masked one walks runs of enabled rows.
+        # Run bounds are copied out of the `out` locals so the inner loop bound stays in a register.
+        def body(ind):
+            if withEntity:
+                w(ind + "{")
+                w(ind + "    int idx = pe[i];")
+                w(ind + f"    job.Execute(new Entity(idx, table[idx].Version), {refs});")
+                w(ind + "}")
+            else:
+                w(ind + f"job.Execute({refs});")
+        w("                    if (!masked)")
         w("                    {")
-        w("                        for (int i = rs; i < re; i++)")
-        if withEntity:
-            w("                        {")
-            w("                            int idx = pe[i];")
-            w(f"                            job.Execute(new Entity(idx, table[idx].Version), {refs});")
-            w("                        }")
-        else:
-            w(f"                            job.Execute({refs});")
-        w("                        if (!masked) break;")
+        w("                        for (int i = 0; i < count; i++)")
+        body("                            ")
+        w("                    }")
+        w("                    else")
+        w("                    {")
+        w("                        int pos = 0;")
+        w("                        while (EnableOps.NextRun(mask, ref pos, count, out int runStart, out int runEnd))")
+        w("                        {")
+        w("                            for (int i = runStart, e = runEnd; i < e; i++)")
+        body("                                ")
+        w("                        }")
         w("                    }")
         w("                    uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);")
         for i in range(1, n+1):

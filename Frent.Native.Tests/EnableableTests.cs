@@ -62,6 +62,22 @@ public unsafe class EnableableTests : WorldTest
     }
 
     [Test]
+    public void SystemDescReadsFilterTypes()
+    {
+        var desc = World.Query().With<Position>().WithDisabled<EnA>().WithPresent<EnB>().Without<EnTag>().Without<Health>().Desc;
+        var reads = SystemDesc.FromQuery(desc);
+        var set = new HashSet<int>();
+        for (int i = 0; i < reads.ReadCount; i++) set.Add(reads.GetRead(i));
+        Assert.That(set, Does.Contain(ComponentType<Position>.Value.TypeIndex));
+        Assert.That(set, Does.Contain(ComponentType<EnA>.Value.TypeIndex));
+        Assert.That(set, Does.Contain(ComponentType<EnB>.Value.TypeIndex));
+        Assert.That(set, Does.Contain(ComponentType<EnTag>.Value.TypeIndex), "enableable None type: its enable bits are read");
+        Assert.That(set, Does.Not.Contain(ComponentType<Health>.Value.TypeIndex), "plain None type reads nothing");
+        var ignoring = SystemDesc.FromQuery(desc.WithOptions(QueryOptions.IgnoreEnabledState));
+        for (int i = 0; i < ignoring.ReadCount; i++) Assert.That(ignoring.GetRead(i), Is.Not.EqualTo(ComponentType<EnTag>.Value.TypeIndex));
+    }
+
+    [Test]
     public void QueriesFilterByEnabledState()
     {
         var es = new List<Entity>();

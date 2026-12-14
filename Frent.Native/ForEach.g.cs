@@ -67,6 +67,7 @@ namespace Frent.Native
         /// components. Marks the columns of every visited chunk as changed with the current global version. Tag
         /// (zero-size) types are not allowed; pass a dynamic buffer as <c>DynamicBuffer&lt;TElement&gt;</c>.
         /// </summary>
+        [SkipLocalsInit]
         public readonly void ForEach<TJob, T1>(ref TJob job) where TJob : struct, IForEach<T1> where T1 : unmanaged
         {
             ComponentType t1 = ComponentType<T1>.Value;
@@ -77,13 +78,13 @@ namespace Frent.Native
             WorldData* world = _world;
             uint version = world->GlobalVersion;
             T1 tmp1 = default;
+            FilterScratch scratch;
             ArchFilter* filter = null;
             ulong* mask = null;
             if ((q->FilterCount | q->HasEnableableAny) != 0)
             {
-                byte* scratch = stackalloc byte[EnableOps.ScratchBytes];
-                filter = (ArchFilter*)scratch;
-                mask = (ulong*)Mem.AlignUp8(scratch + sizeof(ArchFilter));
+                filter = &scratch.Filter;
+                mask = scratch.Mask;
             }
             for (int ai = 0; ai < q->MatchCount; ai++)
             {
@@ -111,12 +112,19 @@ namespace Frent.Native
                         masked = r > 0;
                     }
                     byte* p1 = chunk + off1;
-                    int pos = 0, rs = 0, re = count;
-                    while (!masked || EnableOps.NextRun(mask, ref pos, count, out rs, out re))
+                    if (!masked)
                     {
-                        for (int i = rs; i < re; i++)
+                        for (int i = 0; i < count; i++)
                             job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world));
-                        if (!masked) break;
+                    }
+                    else
+                    {
+                        int pos = 0;
+                        while (EnableOps.NextRun(mask, ref pos, count, out int runStart, out int runEnd))
+                        {
+                            for (int i = runStart, e = runEnd; i < e; i++)
+                                job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world));
+                        }
                     }
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
@@ -130,6 +138,7 @@ namespace Frent.Native
         /// components. Marks the columns of every visited chunk as changed with the current global version. Tag
         /// (zero-size) types are not allowed; pass a dynamic buffer as <c>DynamicBuffer&lt;TElement&gt;</c>.
         /// </summary>
+        [SkipLocalsInit]
         public readonly void ForEach<TJob, T1, T2>(ref TJob job) where TJob : struct, IForEach<T1, T2> where T1 : unmanaged where T2 : unmanaged
         {
             ComponentType t1 = ComponentType<T1>.Value;
@@ -144,13 +153,13 @@ namespace Frent.Native
             uint version = world->GlobalVersion;
             T1 tmp1 = default;
             T2 tmp2 = default;
+            FilterScratch scratch;
             ArchFilter* filter = null;
             ulong* mask = null;
             if ((q->FilterCount | q->HasEnableableAny) != 0)
             {
-                byte* scratch = stackalloc byte[EnableOps.ScratchBytes];
-                filter = (ArchFilter*)scratch;
-                mask = (ulong*)Mem.AlignUp8(scratch + sizeof(ArchFilter));
+                filter = &scratch.Filter;
+                mask = scratch.Mask;
             }
             for (int ai = 0; ai < q->MatchCount; ai++)
             {
@@ -182,12 +191,19 @@ namespace Frent.Native
                     }
                     byte* p1 = chunk + off1;
                     byte* p2 = chunk + off2;
-                    int pos = 0, rs = 0, re = count;
-                    while (!masked || EnableOps.NextRun(mask, ref pos, count, out rs, out re))
+                    if (!masked)
                     {
-                        for (int i = rs; i < re; i++)
+                        for (int i = 0; i < count; i++)
                             job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world));
-                        if (!masked) break;
+                    }
+                    else
+                    {
+                        int pos = 0;
+                        while (EnableOps.NextRun(mask, ref pos, count, out int runStart, out int runEnd))
+                        {
+                            for (int i = runStart, e = runEnd; i < e; i++)
+                                job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world));
+                        }
                     }
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
@@ -202,6 +218,7 @@ namespace Frent.Native
         /// components. Marks the columns of every visited chunk as changed with the current global version. Tag
         /// (zero-size) types are not allowed; pass a dynamic buffer as <c>DynamicBuffer&lt;TElement&gt;</c>.
         /// </summary>
+        [SkipLocalsInit]
         public readonly void ForEach<TJob, T1, T2, T3>(ref TJob job) where TJob : struct, IForEach<T1, T2, T3> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged
         {
             ComponentType t1 = ComponentType<T1>.Value;
@@ -219,13 +236,13 @@ namespace Frent.Native
             T1 tmp1 = default;
             T2 tmp2 = default;
             T3 tmp3 = default;
+            FilterScratch scratch;
             ArchFilter* filter = null;
             ulong* mask = null;
             if ((q->FilterCount | q->HasEnableableAny) != 0)
             {
-                byte* scratch = stackalloc byte[EnableOps.ScratchBytes];
-                filter = (ArchFilter*)scratch;
-                mask = (ulong*)Mem.AlignUp8(scratch + sizeof(ArchFilter));
+                filter = &scratch.Filter;
+                mask = scratch.Mask;
             }
             for (int ai = 0; ai < q->MatchCount; ai++)
             {
@@ -261,12 +278,19 @@ namespace Frent.Native
                     byte* p1 = chunk + off1;
                     byte* p2 = chunk + off2;
                     byte* p3 = chunk + off3;
-                    int pos = 0, rs = 0, re = count;
-                    while (!masked || EnableOps.NextRun(mask, ref pos, count, out rs, out re))
+                    if (!masked)
                     {
-                        for (int i = rs; i < re; i++)
+                        for (int i = 0; i < count; i++)
                             job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world));
-                        if (!masked) break;
+                    }
+                    else
+                    {
+                        int pos = 0;
+                        while (EnableOps.NextRun(mask, ref pos, count, out int runStart, out int runEnd))
+                        {
+                            for (int i = runStart, e = runEnd; i < e; i++)
+                                job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world));
+                        }
                     }
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
@@ -282,6 +306,7 @@ namespace Frent.Native
         /// components. Marks the columns of every visited chunk as changed with the current global version. Tag
         /// (zero-size) types are not allowed; pass a dynamic buffer as <c>DynamicBuffer&lt;TElement&gt;</c>.
         /// </summary>
+        [SkipLocalsInit]
         public readonly void ForEach<TJob, T1, T2, T3, T4>(ref TJob job) where TJob : struct, IForEach<T1, T2, T3, T4> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged
         {
             ComponentType t1 = ComponentType<T1>.Value;
@@ -302,13 +327,13 @@ namespace Frent.Native
             T2 tmp2 = default;
             T3 tmp3 = default;
             T4 tmp4 = default;
+            FilterScratch scratch;
             ArchFilter* filter = null;
             ulong* mask = null;
             if ((q->FilterCount | q->HasEnableableAny) != 0)
             {
-                byte* scratch = stackalloc byte[EnableOps.ScratchBytes];
-                filter = (ArchFilter*)scratch;
-                mask = (ulong*)Mem.AlignUp8(scratch + sizeof(ArchFilter));
+                filter = &scratch.Filter;
+                mask = scratch.Mask;
             }
             for (int ai = 0; ai < q->MatchCount; ai++)
             {
@@ -348,12 +373,19 @@ namespace Frent.Native
                     byte* p2 = chunk + off2;
                     byte* p3 = chunk + off3;
                     byte* p4 = chunk + off4;
-                    int pos = 0, rs = 0, re = count;
-                    while (!masked || EnableOps.NextRun(mask, ref pos, count, out rs, out re))
+                    if (!masked)
                     {
-                        for (int i = rs; i < re; i++)
+                        for (int i = 0; i < count; i++)
                             job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world), ref ForEachArg.Get<T4>(p4, i, s4, &tmp4, world));
-                        if (!masked) break;
+                    }
+                    else
+                    {
+                        int pos = 0;
+                        while (EnableOps.NextRun(mask, ref pos, count, out int runStart, out int runEnd))
+                        {
+                            for (int i = runStart, e = runEnd; i < e; i++)
+                                job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world), ref ForEachArg.Get<T4>(p4, i, s4, &tmp4, world));
+                        }
                     }
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
@@ -370,6 +402,7 @@ namespace Frent.Native
         /// components. Marks the columns of every visited chunk as changed with the current global version. Tag
         /// (zero-size) types are not allowed; pass a dynamic buffer as <c>DynamicBuffer&lt;TElement&gt;</c>.
         /// </summary>
+        [SkipLocalsInit]
         public readonly void ForEachWithEntity<TJob, T1>(ref TJob job) where TJob : struct, IForEachWithEntity<T1> where T1 : unmanaged
         {
             ComponentType t1 = ComponentType<T1>.Value;
@@ -381,13 +414,13 @@ namespace Frent.Native
             uint version = world->GlobalVersion;
             EntityRecord* table = world->Entities;
             T1 tmp1 = default;
+            FilterScratch scratch;
             ArchFilter* filter = null;
             ulong* mask = null;
             if ((q->FilterCount | q->HasEnableableAny) != 0)
             {
-                byte* scratch = stackalloc byte[EnableOps.ScratchBytes];
-                filter = (ArchFilter*)scratch;
-                mask = (ulong*)Mem.AlignUp8(scratch + sizeof(ArchFilter));
+                filter = &scratch.Filter;
+                mask = scratch.Mask;
             }
             for (int ai = 0; ai < q->MatchCount; ai++)
             {
@@ -417,15 +450,25 @@ namespace Frent.Native
                     }
                     byte* p1 = chunk + off1;
                     int* pe = (int*)(chunk + offE);
-                    int pos = 0, rs = 0, re = count;
-                    while (!masked || EnableOps.NextRun(mask, ref pos, count, out rs, out re))
+                    if (!masked)
                     {
-                        for (int i = rs; i < re; i++)
+                        for (int i = 0; i < count; i++)
+                            {
+                                int idx = pe[i];
+                                job.Execute(new Entity(idx, table[idx].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world));
+                            }
+                    }
+                    else
+                    {
+                        int pos = 0;
+                        while (EnableOps.NextRun(mask, ref pos, count, out int runStart, out int runEnd))
                         {
-                            int idx = pe[i];
-                            job.Execute(new Entity(idx, table[idx].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world));
+                            for (int i = runStart, e = runEnd; i < e; i++)
+                                {
+                                    int idx = pe[i];
+                                    job.Execute(new Entity(idx, table[idx].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world));
+                                }
                         }
-                        if (!masked) break;
                     }
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
@@ -439,6 +482,7 @@ namespace Frent.Native
         /// components. Marks the columns of every visited chunk as changed with the current global version. Tag
         /// (zero-size) types are not allowed; pass a dynamic buffer as <c>DynamicBuffer&lt;TElement&gt;</c>.
         /// </summary>
+        [SkipLocalsInit]
         public readonly void ForEachWithEntity<TJob, T1, T2>(ref TJob job) where TJob : struct, IForEachWithEntity<T1, T2> where T1 : unmanaged where T2 : unmanaged
         {
             ComponentType t1 = ComponentType<T1>.Value;
@@ -454,13 +498,13 @@ namespace Frent.Native
             EntityRecord* table = world->Entities;
             T1 tmp1 = default;
             T2 tmp2 = default;
+            FilterScratch scratch;
             ArchFilter* filter = null;
             ulong* mask = null;
             if ((q->FilterCount | q->HasEnableableAny) != 0)
             {
-                byte* scratch = stackalloc byte[EnableOps.ScratchBytes];
-                filter = (ArchFilter*)scratch;
-                mask = (ulong*)Mem.AlignUp8(scratch + sizeof(ArchFilter));
+                filter = &scratch.Filter;
+                mask = scratch.Mask;
             }
             for (int ai = 0; ai < q->MatchCount; ai++)
             {
@@ -494,15 +538,25 @@ namespace Frent.Native
                     byte* p1 = chunk + off1;
                     byte* p2 = chunk + off2;
                     int* pe = (int*)(chunk + offE);
-                    int pos = 0, rs = 0, re = count;
-                    while (!masked || EnableOps.NextRun(mask, ref pos, count, out rs, out re))
+                    if (!masked)
                     {
-                        for (int i = rs; i < re; i++)
+                        for (int i = 0; i < count; i++)
+                            {
+                                int idx = pe[i];
+                                job.Execute(new Entity(idx, table[idx].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world));
+                            }
+                    }
+                    else
+                    {
+                        int pos = 0;
+                        while (EnableOps.NextRun(mask, ref pos, count, out int runStart, out int runEnd))
                         {
-                            int idx = pe[i];
-                            job.Execute(new Entity(idx, table[idx].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world));
+                            for (int i = runStart, e = runEnd; i < e; i++)
+                                {
+                                    int idx = pe[i];
+                                    job.Execute(new Entity(idx, table[idx].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world));
+                                }
                         }
-                        if (!masked) break;
                     }
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
@@ -517,6 +571,7 @@ namespace Frent.Native
         /// components. Marks the columns of every visited chunk as changed with the current global version. Tag
         /// (zero-size) types are not allowed; pass a dynamic buffer as <c>DynamicBuffer&lt;TElement&gt;</c>.
         /// </summary>
+        [SkipLocalsInit]
         public readonly void ForEachWithEntity<TJob, T1, T2, T3>(ref TJob job) where TJob : struct, IForEachWithEntity<T1, T2, T3> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged
         {
             ComponentType t1 = ComponentType<T1>.Value;
@@ -535,13 +590,13 @@ namespace Frent.Native
             T1 tmp1 = default;
             T2 tmp2 = default;
             T3 tmp3 = default;
+            FilterScratch scratch;
             ArchFilter* filter = null;
             ulong* mask = null;
             if ((q->FilterCount | q->HasEnableableAny) != 0)
             {
-                byte* scratch = stackalloc byte[EnableOps.ScratchBytes];
-                filter = (ArchFilter*)scratch;
-                mask = (ulong*)Mem.AlignUp8(scratch + sizeof(ArchFilter));
+                filter = &scratch.Filter;
+                mask = scratch.Mask;
             }
             for (int ai = 0; ai < q->MatchCount; ai++)
             {
@@ -579,15 +634,25 @@ namespace Frent.Native
                     byte* p2 = chunk + off2;
                     byte* p3 = chunk + off3;
                     int* pe = (int*)(chunk + offE);
-                    int pos = 0, rs = 0, re = count;
-                    while (!masked || EnableOps.NextRun(mask, ref pos, count, out rs, out re))
+                    if (!masked)
                     {
-                        for (int i = rs; i < re; i++)
+                        for (int i = 0; i < count; i++)
+                            {
+                                int idx = pe[i];
+                                job.Execute(new Entity(idx, table[idx].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world));
+                            }
+                    }
+                    else
+                    {
+                        int pos = 0;
+                        while (EnableOps.NextRun(mask, ref pos, count, out int runStart, out int runEnd))
                         {
-                            int idx = pe[i];
-                            job.Execute(new Entity(idx, table[idx].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world));
+                            for (int i = runStart, e = runEnd; i < e; i++)
+                                {
+                                    int idx = pe[i];
+                                    job.Execute(new Entity(idx, table[idx].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world));
+                                }
                         }
-                        if (!masked) break;
                     }
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
@@ -603,6 +668,7 @@ namespace Frent.Native
         /// components. Marks the columns of every visited chunk as changed with the current global version. Tag
         /// (zero-size) types are not allowed; pass a dynamic buffer as <c>DynamicBuffer&lt;TElement&gt;</c>.
         /// </summary>
+        [SkipLocalsInit]
         public readonly void ForEachWithEntity<TJob, T1, T2, T3, T4>(ref TJob job) where TJob : struct, IForEachWithEntity<T1, T2, T3, T4> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged
         {
             ComponentType t1 = ComponentType<T1>.Value;
@@ -624,13 +690,13 @@ namespace Frent.Native
             T2 tmp2 = default;
             T3 tmp3 = default;
             T4 tmp4 = default;
+            FilterScratch scratch;
             ArchFilter* filter = null;
             ulong* mask = null;
             if ((q->FilterCount | q->HasEnableableAny) != 0)
             {
-                byte* scratch = stackalloc byte[EnableOps.ScratchBytes];
-                filter = (ArchFilter*)scratch;
-                mask = (ulong*)Mem.AlignUp8(scratch + sizeof(ArchFilter));
+                filter = &scratch.Filter;
+                mask = scratch.Mask;
             }
             for (int ai = 0; ai < q->MatchCount; ai++)
             {
@@ -672,15 +738,25 @@ namespace Frent.Native
                     byte* p3 = chunk + off3;
                     byte* p4 = chunk + off4;
                     int* pe = (int*)(chunk + offE);
-                    int pos = 0, rs = 0, re = count;
-                    while (!masked || EnableOps.NextRun(mask, ref pos, count, out rs, out re))
+                    if (!masked)
                     {
-                        for (int i = rs; i < re; i++)
+                        for (int i = 0; i < count; i++)
+                            {
+                                int idx = pe[i];
+                                job.Execute(new Entity(idx, table[idx].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world), ref ForEachArg.Get<T4>(p4, i, s4, &tmp4, world));
+                            }
+                    }
+                    else
+                    {
+                        int pos = 0;
+                        while (EnableOps.NextRun(mask, ref pos, count, out int runStart, out int runEnd))
                         {
-                            int idx = pe[i];
-                            job.Execute(new Entity(idx, table[idx].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world), ref ForEachArg.Get<T4>(p4, i, s4, &tmp4, world));
+                            for (int i = runStart, e = runEnd; i < e; i++)
+                                {
+                                    int idx = pe[i];
+                                    job.Execute(new Entity(idx, table[idx].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world), ref ForEachArg.Get<T4>(p4, i, s4, &tmp4, world));
+                                }
                         }
-                        if (!masked) break;
                     }
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
