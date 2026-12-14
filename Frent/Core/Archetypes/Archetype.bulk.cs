@@ -17,7 +17,10 @@ unsafe partial class Archetype
     /// </summary>
     internal bool CanSwapStorageWith(Archetype destination)
     {
-        if (destination.NextComponentIndex != 0 || destination._deferredSpillStart != 0 || ReferenceEquals(destination, this))
+#if DEBUG
+        Debug.Assert(!destination._isTempCreationArchetype);
+#endif
+        if (destination.NextComponentIndex != 0 || ReferenceEquals(destination, this))
             return false;
         var mine = Components;
         var theirs = destination.Components;

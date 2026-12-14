@@ -43,7 +43,29 @@ unsafe partial class Archetype(ArchetypeID archetypeID, ComponentStorageRecord[]
     // The next component index or deferred entity count lives in Header->Count.
     // You can think of it as a discrimminated union. Next component index is the non-deferred count of a normal archetype.
     // Deferred entity count is the total number of deferred entities, some of which may be stored directly on the normal archetype.
-    private int _deferredSpillStart;
+    private int _deferredSpillStartOrNextEnabled;
+
+    private ref int DeferredSpillStart
+    {
+        get
+        {
+#if DEBUG
+            Debug.Assert(_isTempCreationArchetype);
+#endif
+            return ref _deferredSpillStartOrNextEnabled;
+        }
+    }
+
+    internal ref int NextEnabledArchetype
+    {
+        get
+        {
+#if DEBUG
+            Debug.Assert(!_isTempCreationArchetype);
+#endif
+            return ref _deferredSpillStartOrNextEnabled;
+        }
+    }
 
 #if DEBUG
     private ref int NextComponentIndex

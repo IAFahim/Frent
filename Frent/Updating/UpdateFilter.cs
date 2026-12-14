@@ -44,8 +44,8 @@ internal partial class UpdateFilter : IComponentUpdateFilter
         _world = world;
         _mode = mode;
 
-        foreach (var archetype in world.EnabledArchetypes.AsSpan())
-            ArchetypeAdded(archetype.Archetype(world)!);
+        foreach (var archetype in world.EnabledArchetypes)
+            ArchetypeAdded(archetype);
 
         if (typeof(MultithreadUpdateTypeAttribute).IsAssignableFrom(attributeType))
         {

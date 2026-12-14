@@ -165,7 +165,7 @@ internal sealed unsafe partial class Archetype
 
         int futureSlot = NextComponentIndex + pending;
 
-        int spillStart = deferredCreationArchetype._deferredSpillStart;
+        int spillStart = deferredCreationArchetype.DeferredSpillStart;
         if (spillStart == 0 && futureSlot < Header->Capacity)
         {//hot path: we have space and can directly place into existing array
             writeStorage = Components;
@@ -177,7 +177,7 @@ internal sealed unsafe partial class Archetype
         }
 
         if (spillStart == 0)
-            deferredCreationArchetype._deferredSpillStart = spillStart = futureSlot;
+            deferredCreationArchetype.DeferredSpillStart = spillStart = futureSlot;
 
         inserted = deferredCreationArchetype;
         return ref CreateDeferredEntityLocationTempBuffers(deferredCreationArchetype, futureSlot - spillStart, ref entityLocation, out writeStorage);
@@ -222,7 +222,7 @@ internal sealed unsafe partial class Archetype
         Debug.Assert(deferredCreationArchetype._worldLinkIDs.Length == 0);
         int previousComponentCount = NextComponentIndex;
         int totalCount = previousComponentCount + deferredCreationArchetype.DeferredEntityCount;
-        int spillStart = deferredCreationArchetype._deferredSpillStart;
+        int spillStart = deferredCreationArchetype.DeferredSpillStart;
         int spillCount = spillStart == 0 ? 0 : totalCount - spillStart;
         if (this == world.DefaultArchetype)
         {
@@ -274,7 +274,7 @@ internal sealed unsafe partial class Archetype
                 component.BufferManager.ClearCopiedReferences(in component, spillCount);
         }
 
-        deferredCreationArchetype._deferredSpillStart = 0;
+        deferredCreationArchetype.DeferredSpillStart = 0;
         deferredCreationArchetype.DeferredEntityCount = 0;
     }
 
