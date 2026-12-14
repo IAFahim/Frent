@@ -107,6 +107,7 @@ namespace Frent.Native
             return a;
         }
 
+        [AOT.MonoPInvokeCallback(typeof(AllocFn))]
         private static void* Alloc(nuint size, nuint alignment)
         {
             if (alignment < 16) alignment = 16;
@@ -121,6 +122,7 @@ namespace Frent.Native
             return (void*)addr;
         }
 
+        [AOT.MonoPInvokeCallback(typeof(FreeFn))]
         private static void FreeImpl(void* ptr, nuint size, nuint alignment)
         {
             if (ptr == null) return;
@@ -131,3 +133,14 @@ namespace Frent.Native
 #endif
     }
 }
+
+#if !NET5_0_OR_GREATER
+namespace AOT
+{
+    [System.AttributeUsage(System.AttributeTargets.Method)]
+    internal sealed class MonoPInvokeCallbackAttribute : System.Attribute
+    {
+        public MonoPInvokeCallbackAttribute(System.Type delegateType) { }
+    }
+}
+#endif

@@ -233,6 +233,10 @@ SystemId despawn  = frentWorld.Systems.Add(new DespawnSystem(), DespawnSystem.Ac
 while at least one behaviour uses it, and removes it when the last one unregisters (disable or destroy). Exceptions in it
 are logged with `Debug.LogException`, one behaviour at a time.
 
+Unity runs a player loop that is set during a frame from the next frame on (verified on Unity 7000.0.0a23). So when a
+behaviour switches to `EndOfFrame`, or is enabled with it, during a frame, that frame still syncs at the next frame's
+`Update`, and the end-of-frame entry runs from the next frame. Nothing is lost; the sync is one frame later than asked.
+
 ## Single-threaded chunk jobs
 
 `ScheduleBurstSingleThreaded(job, world[, access][, dependsOn])` schedules one `ChunkJob<TJob>`, an `IJob` that calls
