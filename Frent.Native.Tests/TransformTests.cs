@@ -1,0 +1,729 @@
+using System.Runtime.InteropServices;
+using Frent.Native.Mathematics;
+using Frent.Native.Transforms;
+
+namespace Frent.Native.Tests;
+
+public unsafe class TransformMathTests
+{
+    static void Near(float4x4 a, float4x4 b, float tol = 1e-4f)
+    {
+        float* pa = (float*)&a, pb = (float*)&b;
+        for (int i = 0; i < 16; i++)
+            Assert.That(pa[i], Is.EqualTo(pb[i]).Within(tol), $"element {i}: {a} vs {b}");
+    }
+
+    static void Near(float3 a, float3 b, float tol = 1e-4f)
+    {
+        Assert.That(a.x, Is.EqualTo(b.x).Within(tol));
+        Assert.That(a.y, Is.EqualTo(b.y).Within(tol));
+        Assert.That(a.z, Is.EqualTo(b.z).Within(tol));
+    }
+
+    [Test]
+    public void LayoutMatchesUnityMathematics()
+    {
+        Assert.That(sizeof(float3), Is.EqualTo(12));
+        Assert.That(sizeof(float4), Is.EqualTo(16));
+        Assert.That(sizeof(quaternion), Is.EqualTo(16));
+        Assert.That(sizeof(float3x3), Is.EqualTo(36));
+        Assert.That(sizeof(float4x4), Is.EqualTo(64));
+        Assert.That(sizeof(LocalTransform), Is.EqualTo(32));
+        Assert.That(sizeof(LocalToWorld), Is.EqualTo(64));
+        Assert.That(sizeof(PostTransformMatrix), Is.EqualTo(64));
+        Assert.That(sizeof(Parent), Is.EqualTo(8));
+        Assert.That(sizeof(Child), Is.EqualTo(8));
+        Assert.That(Marshal.OffsetOf<float4x4>("c3").ToInt32(), Is.EqualTo(48));
+        Assert.That(Marshal.OffsetOf<quaternion>("value").ToInt32(), Is.EqualTo(0));
+        Assert.That(Marshal.OffsetOf<LocalTransform>("Scale").ToInt32(), Is.EqualTo(12));
+        Assert.That(Marshal.OffsetOf<LocalTransform>("Rotation").ToInt32(), Is.EqualTo(16));
+        // column-major: the row-wise constructor puts m03 (row 0, column 3) into c3.x
+        var m = new float4x4(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16);
+        Assert.That(m.c3.x, Is.EqualTo(4f));
+        Assert.That(m.c0.y, Is.EqualTo(5f));
+    }
+
+    [Test]
+    public void QuaternionRotationMatchesMatrix()
+    {
+        var rng = new Random(3);
+        for (int i = 0; i < 200; i++)
+        {
+            quaternion q = RandomRotation(rng);
+            var v = new float3(rng.NextSingle() * 4 - 2, rng.NextSingle() * 4 - 2, rng.NextSingle() * 4 - 2);
+            Near(math.rotate(q, v), math.mul(new float3x3(q), v));
+            Near(math.rotate(q, v), math.rotate(new float4x4(q, default), v));
+            // composition: mul(a, b) applies b first
+            quaternion r = RandomRotation(rng);
+            Near(math.rotate(math.mul(q, r), v), math.rotate(q, math.rotate(r, v)));
+            // matrix -> quaternion round trip (q and -q are the same rotation)
+            quaternion back = new quaternion(new float3x3(q));
+            Near(math.rotate(back, v), math.rotate(q, v));
+        }
+        Near(math.rotate(quaternion.RotateZ(MathF.PI / 2), new float3(1, 0, 0)), new float3(0, 1, 0));
+        Near(math.rotate(quaternion.EulerXYZ(new float3(MathF.PI / 2, 0, MathF.PI / 2)), new float3(0, 1, 0)), new float3(0, 0, 1));
+    }
+
+    [Test]
+    public void TrsComposeAndInverse()
+    {
+        var rng = new Random(5);
+        for (int i = 0; i < 200; i++)
+        {
+            LocalTransform a = RandomTransform(rng), b = RandomTransform(rng);
+            float4x4 ma = a.ToMatrix(), mb = b.ToMatrix();
+            // TRS equals T * R * S
+            Near(ma, math.mul(float4x4.Translate(a.Position), math.mul(new float4x4(a.Rotation, default), float4x4.Scale(a.Scale))));
+            Near(math.mul(ma, mb), a.TransformTransform(b).ToMatrix(), 1e-3f);
+            Near(math.mul(ma, math.inverseuniformscale(ma)), float4x4.identity);
+            Near(math.mul(ma, math.inverse(ma)), float4x4.identity, 1e-3f);
+            Near(a.Inverse().ToMatrix(), math.inverseuniformscale(ma), 1e-3f);
+            Near(math.mulaffine(ma, mb), math.mul(ma, mb), 1e-3f);
+            var rigid = new float4x4(a.Rotation, a.Position);
+            Near(math.mul(math.fastinverse(rigid), rigid), float4x4.identity);
+            var p = new float3(1, 2, 3);
+            Near(a.TransformPoint(p), math.transform(ma, p), 1e-3f);
+            Near(a.InverseTransformPoint(a.TransformPoint(p)), p, 1e-3f);
+            LocalTransform back = LocalTransform.FromMatrix(ma);
+            Near(back.ToMatrix(), ma, 1e-3f);
+            var nonUniform = float4x4.TRS(a.Position, a.Rotation, new float3(1, 2, 3));
+            Near(math.mul(nonUniform, math.inverse(nonUniform)), float4x4.identity, 1e-3f);
+        }
+    }
+
+    internal static quaternion RandomRotation(Random rng)
+        => math.normalize(new quaternion(rng.NextSingle() * 2 - 1, rng.NextSingle() * 2 - 1, rng.NextSingle() * 2 - 1, rng.NextSingle() * 2 - 1 + 0.01f));
+
+    internal static LocalTransform RandomTransform(Random rng)
+        => LocalTransform.FromPositionRotationScale(
+            new float3(rng.NextSingle() * 10 - 5, rng.NextSingle() * 10 - 5, rng.NextSingle() * 10 - 5),
+            RandomRotation(rng), 0.6f + rng.NextSingle() * 0.8f);
+}
+
+public unsafe class TransformSystemTests : WorldTest
+{
+    ParentSystem _parents;
+    LocalToWorldSystem _ltw;
+
+    [OneTimeSetUp]
+    public void RegisterTypes()
+    {
+        _ = ComponentType<LocalTransform>.Value;
+        _ = ComponentType<LocalToWorld>.Value;
+        _ = ComponentType<PostTransformMatrix>.Value;
+        _ = ComponentType<Parent>.Value;
+        _ = ComponentType<PreviousParent>.Value;
+        _ = ComponentType<Child>.Value;
+    }
+
+    [SetUp]
+    public void CreateSystems()
+    {
+        _parents = ParentSystem.Create(World);
+        _ltw = LocalToWorldSystem.Create(World);
+    }
+
+    [TearDown]
+    public void DisposeSystems()
+    {
+        _parents.Dispose();
+        _ltw.Dispose();
+    }
+
+    void Update(ScheduleOptions options = default)
+    {
+        World.IncrementVersion();
+        _parents.Run(World);
+        _ltw.Run(World, options);
+    }
+
+    Entity Node(Random rng, Entity parent, bool ptm = false)
+    {
+        Entity e = World.CreateEntity(TransformMathTests.RandomTransform(rng), new LocalToWorld());
+        if (!parent.IsNull) World.AddComponent(e, new Parent { Value = parent });
+        if (ptm) World.AddComponent(e, PostTransformMatrix.Scale(new float3(0.5f + rng.NextSingle(), 1.5f, 0.75f + rng.NextSingle())));
+        return e;
+    }
+
+    // ---- reference: naive recursion over Parent components
+    float4x4 Reference(Entity e, int depth = 0)
+    {
+        Assert.That(depth, Is.LessThan(10_000), "cycle in reference");
+        float4x4 local = float4x4.identity;
+        bool hasLt = World.HasComponent<LocalTransform>(e);
+        if (hasLt) local = World.GetComponent<LocalTransform>(e).ToMatrix();
+        if (World.HasComponent<PostTransformMatrix>(e)) local = math.mul(local, World.GetComponent<PostTransformMatrix>(e).Value);
+        if (World.HasComponent<Parent>(e)) return math.mul(Reference(World.GetComponent<Parent>(e).Value, depth + 1), local);
+        return hasLt ? local : World.GetComponent<LocalToWorld>(e).Value;
+    }
+
+    List<Entity> AllWithLocalToWorld()
+    {
+        var list = new List<Entity>();
+        foreach (ChunkView chunk in World.Query().With<LocalToWorld>().Build().GetChunkIterator())
+            for (int i = 0; i < chunk.Count; i++) list.Add(chunk.Entities[i]);
+        return list;
+    }
+
+    void CheckAgainstReference()
+    {
+        foreach (Entity e in AllWithLocalToWorld())
+        {
+            float4x4 expected = Reference(e);
+            float4x4 actual = World.GetComponent<LocalToWorld>(e).Value;
+            float* pa = (float*)&actual, pe = (float*)&expected;
+            for (int k = 0; k < 16; k++)
+                Assert.That(pa[k], Is.EqualTo(pe[k]).Within(1e-3f * (1 + MathF.Abs(pe[k]))), $"entity {e.Index} element {k}");
+        }
+    }
+
+    /// <summary>Child buffers and Parent components agree exactly (each child once, in its live parent's buffer).</summary>
+    void CheckInvariants()
+    {
+        var expected = new Dictionary<Entity, List<Entity>>();
+        foreach (ChunkView chunk in World.Query().With<Parent>().Build().GetChunkIterator())
+            for (int i = 0; i < chunk.Count; i++)
+            {
+                Entity e = chunk.Entities[i];
+                Entity p = World.GetComponent<Parent>(e).Value;
+                Assert.That(World.Exists(p), Is.True, "a child points at a dead parent after the sync");
+                Assert.That(World.GetComponent<PreviousParent>(e).Value, Is.EqualTo(p));
+                if (!expected.TryGetValue(p, out var l)) expected[p] = l = new List<Entity>();
+                l.Add(e);
+            }
+        Assert.That(World.Query().With<PreviousParent>().Without<Parent>().Build().CalculateEntityCount(), Is.Zero);
+        int holders = 0;
+        foreach (ChunkView chunk in World.Query().With<Child>().Build().GetChunkIterator())
+            for (int i = 0; i < chunk.Count; i++)
+            {
+                holders++;
+                Entity h = chunk.Entities[i];
+                DynamicBuffer<Child> buf = World.GetBuffer<Child>(h);
+                Assert.That(expected.ContainsKey(h), Is.True, "an entity without children keeps a Child buffer");
+                var got = new List<Entity>();
+                for (int j = 0; j < buf.Length; j++) got.Add(buf[j].Value);
+                Assert.That(got, Is.EquivalentTo(expected[h]));
+            }
+        Assert.That(holders, Is.EqualTo(expected.Count));
+    }
+
+    List<Entity> Children(Entity e)
+    {
+        var list = new List<Entity>();
+        if (!World.HasBuffer<Child>(e)) return list;
+        var b = World.GetBuffer<Child>(e);
+        for (int i = 0; i < b.Length; i++) list.Add(b[i].Value);
+        return list;
+    }
+
+    [Test]
+    public void RootsOnly()
+    {
+        var rng = new Random(1);
+        for (int i = 0; i < 1000; i++) Node(rng, default, ptm: i % 3 == 0);
+        Update();
+        CheckAgainstReference();
+        Assert.That(World.Query().With<Child>().Build().CalculateEntityCount(), Is.Zero);
+    }
+
+    [TestCase(1)] [TestCase(2)] [TestCase(3)] [TestCase(4)] [TestCase(5)] [TestCase(6)] [TestCase(7)] [TestCase(8)]
+    public void HierarchyOfDepth(int depth)
+    {
+        var rng = new Random(depth);
+        // 20 roots, each a random tree of the given depth with 1..3 children per node, some with non-uniform scale
+        var level = new List<Entity>();
+        for (int r = 0; r < 20; r++) level.Add(Node(rng, default, ptm: r % 4 == 0));
+        for (int d = 1; d <= depth; d++)
+        {
+            var next = new List<Entity>();
+            foreach (Entity p in level)
+                for (int k = rng.Next(1, 4); k > 0; k--) next.Add(Node(rng, p, ptm: rng.Next(5) == 0));
+            level = next;
+        }
+        Update();
+        CheckInvariants();
+        CheckAgainstReference();
+
+        // move every leaf's parent chain a bit; only changed parts are recomputed, results stay exact
+        for (int f = 0; f < 3; f++)
+        {
+            foreach (Entity e in AllWithLocalToWorld())
+                if (rng.Next(10) == 0) World.SetComponent(e, TransformMathTests.RandomTransform(rng));
+            Update();
+            CheckAgainstReference();
+        }
+    }
+
+    [Test]
+    public void ChildBuffersFollowParentInOrder()
+    {
+        var rng = new Random(2);
+        Entity root = Node(rng, default);
+        var kids = new List<Entity>();
+        for (int i = 0; i < 20; i++) kids.Add(Node(rng, root)); // more than the inline capacity (8)
+        Update();
+        Assert.That(Children(root), Is.EqualTo(kids));
+        Assert.That(World.GetComponent<PreviousParent>(kids[3]).Value, Is.EqualTo(root));
+        CheckAgainstReference();
+    }
+
+    [Test]
+    public void Reparenting()
+    {
+        var rng = new Random(4);
+        Entity a = Node(rng, default), b = Node(rng, default);
+        Entity c = Node(rng, a), d = Node(rng, c), e = Node(rng, a);
+        Update();
+        Assert.That(Children(a), Is.EqualTo(new[] { c, e }));
+        Assert.That(Children(c), Is.EqualTo(new[] { d }));
+
+        World.SetComponent(c, new Parent { Value = b });   // move a subtree
+        Update();
+        CheckInvariants();
+        Assert.That(Children(a), Is.EqualTo(new[] { e }));
+        Assert.That(Children(b), Is.EqualTo(new[] { c }));
+        CheckAgainstReference();
+
+        World.SetComponent(e, new Parent { Value = d });   // under a grandchild of the other root
+        World.SetComponent(c, new Parent { Value = a });   // and back
+        Update();
+        CheckInvariants();
+        Assert.That(Children(a), Is.EqualTo(new[] { c }));
+        Assert.That(World.HasBuffer<Child>(b), Is.False, "the last child left b");
+        Assert.That(Children(d), Is.EqualTo(new[] { e }));
+        CheckAgainstReference();
+    }
+
+    [Test]
+    public void ManyChildrenLeaveOneParent()
+    {
+        var rng = new Random(6);
+        Entity a = Node(rng, default), b = Node(rng, default);
+        var kids = new List<Entity>();
+        for (int i = 0; i < 100; i++) kids.Add(Node(rng, a));
+        Update();
+        for (int i = 0; i < 100; i += 2) World.SetComponent(kids[i], new Parent { Value = b });
+        Update();
+        CheckInvariants();
+        Assert.That(Children(a), Is.EqualTo(kids.Where((_, i) => i % 2 == 1).ToList()), "survivors keep their order");
+        Assert.That(Children(b), Is.EqualTo(kids.Where((_, i) => i % 2 == 0).ToList()));
+        CheckAgainstReference();
+    }
+
+    [Test]
+    public void RemovingParentMakesARoot()
+    {
+        var rng = new Random(7);
+        Entity a = Node(rng, default), b = Node(rng, a), c = Node(rng, b);
+        Update();
+        World.RemoveComponent<Parent>(b);
+        Update();
+        CheckInvariants();
+        Assert.That(World.HasComponent<PreviousParent>(b), Is.False);
+        Assert.That(World.HasBuffer<Child>(a), Is.False);
+        Assert.That(Children(b), Is.EqualTo(new[] { c }));
+        // b's LocalTransform is now its world transform
+        Assert.That(World.GetComponent<LocalToWorld>(b).Value.c3.xyz.x, Is.EqualTo(World.GetComponent<LocalTransform>(b).Position.x).Within(1e-5f));
+        CheckAgainstReference();
+    }
+
+    [Test]
+    public void AddAndRemoveParentInOneFrame()
+    {
+        var rng = new Random(8);
+        Entity a = Node(rng, default), b = Node(rng, default);
+        Update();
+        World.AddComponent(b, new Parent { Value = a });
+        World.RemoveComponent<Parent>(b);
+        Update();
+        CheckInvariants();
+        Assert.That(World.HasBuffer<Child>(a), Is.False);
+        CheckAgainstReference();
+    }
+
+    [Test]
+    public void DestroyingAParentOrphansItsChildren([Values] bool keepWorld)
+    {
+        var rng = new Random(9);
+        _parents.KeepWorldTransformOfOrphans = keepWorld;
+        Entity a = Node(rng, default), b = Node(rng, a, ptm: true), c = Node(rng, b), d = Node(rng, a);
+        Update();
+        float4x4 bWorld = World.GetComponent<LocalToWorld>(b).Value;
+        float4x4 cWorld = World.GetComponent<LocalToWorld>(c).Value;
+        World.DestroyEntity(a);
+        Update();
+        CheckInvariants();
+        Assert.That(World.HasComponent<Parent>(b), Is.False);
+        Assert.That(World.HasComponent<Parent>(d), Is.False);
+        Assert.That(World.GetComponent<Parent>(c).Value, Is.EqualTo(b), "grandchildren stay attached");
+        CheckAgainstReference();
+        if (keepWorld)
+        {
+            float4x4 bNow = World.GetComponent<LocalToWorld>(b).Value, cNow = World.GetComponent<LocalToWorld>(c).Value;
+            float* p0 = (float*)&bWorld, p1 = (float*)&bNow, q0 = (float*)&cWorld, q1 = (float*)&cNow;
+            for (int k = 0; k < 16; k++)
+            {
+                Assert.That(p1[k], Is.EqualTo(p0[k]).Within(1e-3f), "orphan keeps its world matrix");
+                Assert.That(q1[k], Is.EqualTo(q0[k]).Within(1e-3f), "and so does its subtree");
+            }
+        }
+    }
+
+    [Test]
+    public void DestroyingChildrenShrinksBuffers()
+    {
+        var rng = new Random(10);
+        Entity a = Node(rng, default);
+        var kids = new List<Entity>();
+        for (int i = 0; i < 10; i++) kids.Add(Node(rng, a));
+        Update();
+        World.DestroyEntity(kids[9]); // last row: only the count changes
+        World.DestroyEntity(kids[2]);
+        Update();
+        CheckInvariants();
+        Assert.That(Children(a), Is.EqualTo(kids.Where((_, i) => i != 9 && i != 2).ToList()));
+        foreach (Entity k in kids) if (World.Exists(k)) World.DestroyEntity(k);
+        Update();
+        CheckInvariants();
+        Assert.That(World.HasBuffer<Child>(a), Is.False);
+        CheckAgainstReference();
+    }
+
+    [Test]
+    public void DestroyAndCopyInOneFrameIsDetected()
+    {
+        var rng = new Random(11);
+        Entity a = Node(rng, default), b = Node(rng, a), c = Node(rng, a);
+        Update();
+        // "instantiate" b: a new entity with copies of all its components, PreviousParent included
+        Entity copy = World.CreateEntity(World.GetComponent<LocalTransform>(b), new LocalToWorld(), World.GetComponent<Parent>(b),
+            World.GetComponent<PreviousParent>(b));
+        World.DestroyEntity(c); // the holder count stays the same
+        Update();
+        CheckInvariants();
+        Assert.That(Children(a), Is.EqualTo(new[] { b, copy }));
+        CheckAgainstReference();
+    }
+
+    [Test]
+    public void CopiedParentDropsForeignChildren()
+    {
+        var rng = new Random(12);
+        Entity a = Node(rng, default), b = Node(rng, a);
+        Update();
+        // copy a, Child buffer included (an instantiate that does not remap entity references)
+        Entity copy = World.CreateEntity(World.GetComponent<LocalTransform>(a), new LocalToWorld());
+        World.AddBuffer<Child>(copy).Add(new Child { Value = b });
+        Update();
+        CheckInvariants();
+        Assert.That(World.HasBuffer<Child>(copy), Is.False);
+        Assert.That(Children(a), Is.EqualTo(new[] { b }));
+    }
+
+    [Test]
+    public void InvalidParentsAreDropped()
+    {
+        var rng = new Random(13);
+        Entity a = Node(rng, default);
+        Entity dead = World.CreateEntity();
+        World.DestroyEntity(dead);
+        Entity x = Node(rng, dead), y = Node(rng, a), z = World.CreateEntity(LocalTransform.Identity, new LocalToWorld());
+        World.AddComponent(z, new Parent { Value = z });
+        Update();
+        Assert.That(World.HasComponent<Parent>(x), Is.False);
+        Assert.That(World.HasComponent<Parent>(z), Is.False);
+        Assert.That(Children(a), Is.EqualTo(new[] { y }));
+        World.SetComponent(y, new Parent { Value = Entity.Null });
+        Update();
+        CheckInvariants();
+        Assert.That(World.HasComponent<Parent>(y), Is.False);
+        CheckAgainstReference();
+    }
+
+    [Test]
+    public void NonUniformScale()
+    {
+        var rng = new Random(14);
+        Entity a = World.CreateEntity(LocalTransform.FromPosition(1, 2, 3), new LocalToWorld(), PostTransformMatrix.Scale(new float3(2, 1, 0.5f)));
+        Entity b = World.CreateEntity(LocalTransform.FromPositionRotation(new float3(1, 1, 1), quaternion.RotateY(0.7f)), new LocalToWorld(),
+            new Parent { Value = a });
+        Entity c = Node(rng, b, ptm: true);
+        Update();
+        CheckAgainstReference();
+        // child's world position: the parent's non-uniform scale applies to the child's local position
+        float3 bPos = World.GetComponent<LocalToWorld>(b).Position;
+        Assert.That(bPos.x, Is.EqualTo(3f).Within(1e-5f));
+        Assert.That(bPos.y, Is.EqualTo(3f).Within(1e-5f));
+        Assert.That(bPos.z, Is.EqualTo(3.5f).Within(1e-5f));
+        // removing the post-transform matrix is a structural change: picked up
+        World.RemoveComponent<PostTransformMatrix>(a);
+        Update();
+        CheckAgainstReference();
+        World.AddComponent(c, PostTransformMatrix.Scale(new float3(3, 3, 1)));
+        Update();
+        CheckAgainstReference();
+    }
+
+    [Test]
+    public void RootWithoutLocalTransformKeepsItsMatrix()
+    {
+        var rng = new Random(15);
+        Entity a = World.CreateEntity(new LocalToWorld { Value = float4x4.TRS(new float3(5, 0, 0), quaternion.identity, new float3(2, 2, 2)) });
+        Entity b = Node(rng, a), c = World.CreateEntity(new LocalToWorld(), new Parent { Value = b }); // c: no LocalTransform
+        Update();
+        CheckAgainstReference();
+        World.SetComponent(a, new LocalToWorld { Value = float4x4.Translate(new float3(0, 7, 0)) }); // bumps the version
+        Update();
+        CheckAgainstReference();
+        Assert.That(World.GetComponent<LocalToWorld>(c).Value.Equals(World.GetComponent<LocalToWorld>(b).Value), Is.True);
+    }
+
+    [Test]
+    public void UnchangedSubtreesAreSkipped()
+    {
+        var rng = new Random(16);
+        Entity r1 = Node(rng, default), r2 = Node(rng, default);
+        Entity a = Node(rng, r1), b = Node(rng, a), c = Node(rng, b);
+        Entity d = Node(rng, r2), e = Node(rng, d);
+        Entity f = Node(rng, r1);
+        World.AddComponent<Frent.Native.Tests.TagA>(b); // b alone in its chunk (change detection is per chunk)
+        Update();
+        Update(); // settles: changes made at the previous update's version are seen once more
+
+        // poison values that only a recompute would overwrite (raw writes do not bump versions)
+        var poison = new LocalToWorld { Value = float4x4.Scale(-1f) };
+        World.GetComponent<LocalToWorld>(e) = poison;
+        World.GetComponent<LocalToWorld>(f) = poison;
+        World.GetComponent<LocalToWorld>(a) = poison;
+        // change b (deep in r1's tree): b and c are recomputed, a and f are not, r2's tree is not even entered
+        World.SetComponent(b, TransformMathTests.RandomTransform(rng));
+        Update();
+        Assert.That(World.GetComponent<LocalToWorld>(e).Value.Equals(poison.Value), Is.True, "r2's subtree was skipped");
+        Assert.That(World.GetComponent<LocalToWorld>(f).Value.Equals(poison.Value), Is.True, "sibling subtree was skipped");
+        Assert.That(World.GetComponent<LocalToWorld>(a).Value.Equals(poison.Value), Is.True, "unchanged ancestor was not rewritten");
+
+        _ltw.RequestFullUpdate();
+        Update();
+        CheckAgainstReference();
+    }
+
+    [Test]
+    public void DeepChain()
+    {
+        var rng = new Random(17);
+        Entity p = World.CreateEntity(LocalTransform.FromPosition(0, 0, 0), new LocalToWorld());
+        Entity first = p;
+        var chain = new List<Entity> { p };
+        for (int i = 0; i < 1000; i++)
+        {
+            p = World.CreateEntity(LocalTransform.FromPositionRotation(new float3(0.01f, 0, 0), quaternion.RotateZ(0.001f)), new LocalToWorld(),
+                new Parent { Value = p });
+            chain.Add(p);
+        }
+        Update();
+        // iterative reference along the chain
+        float4x4 m = float4x4.identity;
+        foreach (Entity e in chain)
+        {
+            m = math.mul(m, World.GetComponent<LocalTransform>(e).ToMatrix());
+            Assert.That(World.GetComponent<LocalToWorld>(e).Value.Equals(m), Is.True);
+        }
+        // a change at the top reaches the bottom
+        World.SetComponent(first, LocalTransform.FromPosition(0, 100, 0));
+        Update();
+        Assert.That(World.GetComponent<LocalToWorld>(chain[^1]).Position.y, Is.GreaterThan(99f));
+    }
+
+    [Test]
+    public void CycleDoesNotHang()
+    {
+        var rng = new Random(18);
+        Entity a = Node(rng, default), b = Node(rng, a), c = Node(rng, b);
+        Update();
+        World.AddComponent(a, new Parent { Value = c }); // cycle a -> c -> b -> a
+        Update();
+        World.SetComponent(b, TransformMathTests.RandomTransform(rng));
+        Update(); // the mark pass climbs the cycle once and stops
+        World.RemoveComponent<Parent>(a);
+        Update();
+        CheckInvariants();
+        CheckAgainstReference();
+    }
+
+    [Test]
+    public void ParallelEqualsSerial()
+    {
+        // two identical worlds; one updated on one thread, the other split as finely as possible over all cores
+        var other = NativeWorld.Create();
+        var parents2 = ParentSystem.Create(other);
+        var ltw2 = LocalToWorldSystem.Create(other);
+        try
+        {
+            var rngA = new Random(19);
+            var rngB = new Random(19);
+            var listA = BuildForest(World, rngA, 300, 4);
+            var listB = BuildForest(other, rngB, 300, 4);
+            var serial = ScheduleOptions.Threads(1);
+            var parallel = new ScheduleOptions { MinItemsPerThread = 1, BatchesPerThread = 64 };
+            for (int frame = 0; frame < 6; frame++)
+            {
+                // same random edits on both
+                for (int i = 0; frame > 0 && i < listA.Count; i += 7 + frame)
+                {
+                    var t = TransformMathTests.RandomTransform(rngA);
+                    World.SetComponent(listA[i], t);
+                    other.SetComponent(listB[i], t);
+                }
+                World.IncrementVersion();
+                other.IncrementVersion();
+                _parents.Run(World);
+                _ltw.Run(World, serial);
+                parents2.Run(other);
+                ltw2.Run(other, parallel);
+                for (int i = 0; i < listA.Count; i++)
+                {
+                    float4x4 x = World.GetComponent<LocalToWorld>(listA[i]).Value;
+                    float4x4 y = other.GetComponent<LocalToWorld>(listB[i]).Value;
+                    Assert.That(x.Equals(y), Is.True, $"entity {i} frame {frame}");
+                }
+            }
+            CheckAgainstReference();
+        }
+        finally
+        {
+            parents2.Dispose();
+            ltw2.Dispose();
+            other.Dispose();
+        }
+    }
+
+    static List<Entity> BuildForest(NativeWorld w, Random rng, int roots, int depth)
+    {
+        var all = new List<Entity>();
+        var level = new List<Entity>();
+        for (int i = 0; i < roots; i++)
+        {
+            Entity e = w.CreateEntity(TransformMathTests.RandomTransform(rng), new LocalToWorld());
+            level.Add(e);
+            all.Add(e);
+        }
+        for (int d = 0; d < depth; d++)
+        {
+            var next = new List<Entity>();
+            foreach (Entity p in level)
+                for (int k = rng.Next(0, 4); k > 0; k--)
+                {
+                    Entity e = w.CreateEntity(TransformMathTests.RandomTransform(rng), new LocalToWorld(), new Parent { Value = p });
+                    if (rng.Next(6) == 0) w.AddComponent(e, PostTransformMatrix.Scale(new float3(1, 2, 0.5f)));
+                    next.Add(e);
+                    all.Add(e);
+                }
+            level = next;
+        }
+        return all;
+    }
+
+    [Test]
+    public void RandomEditsMatchReference([Values(1, 2)] int seed)
+    {
+        var rng = new Random(100 + seed);
+        var live = BuildForest(World, rng, 40, 4);
+        Update();
+        for (int frame = 0; frame < 40; frame++)
+        {
+            for (int op = 0; op < 12; op++)
+            {
+                live.RemoveAll(e => !World.Exists(e));
+                if (live.Count < 10) live.AddRange(BuildForest(World, rng, 5, 2));
+                Entity e = live[rng.Next(live.Count)];
+                switch (rng.Next(9))
+                {
+                    case 0: World.SetComponent(e, TransformMathTests.RandomTransform(rng)); break;
+                    case 1: // reparent, avoiding cycles
+                    {
+                        Entity p = live[rng.Next(live.Count)];
+                        if (!IsDescendantOrSelf(p, e)) World.AddComponent(e, new Parent { Value = p });
+                        break;
+                    }
+                    case 2: World.RemoveComponent<Parent>(e); break;
+                    case 3: World.DestroyEntity(e); break;
+                    case 4: World.AddComponent(e, PostTransformMatrix.Scale(new float3(1 + rng.NextSingle(), 1, 2))); break;
+                    case 5: World.RemoveComponent<PostTransformMatrix>(e); break;
+                    case 6: // instantiate-like copy of a registered child
+                        if (World.HasComponent<PreviousParent>(e) && World.HasComponent<Parent>(e))
+                            live.Add(World.CreateEntity(World.GetComponent<LocalTransform>(e), new LocalToWorld(),
+                                World.GetComponent<Parent>(e), World.GetComponent<PreviousParent>(e)));
+                        break;
+                    case 7: World.AddComponent<Frent.Native.Tests.TagA>(e); break; // unrelated structural change
+                    default: live.Add(Node(rng, e)); break;
+                }
+            }
+            Update(frame % 2 == 0 ? default : new ScheduleOptions { MinItemsPerThread = 1 });
+            CheckInvariants();
+            CheckAgainstReference();
+        }
+    }
+
+    bool IsDescendantOrSelf(Entity candidate, Entity root)
+    {
+        for (Entity x = candidate; ; )
+        {
+            if (x == root) return true;
+            if (!World.Exists(x) || !World.HasComponent<Parent>(x)) return false;
+            x = World.GetComponent<Parent>(x).Value;
+        }
+    }
+
+    struct Mover : ISystem
+    {
+        public NativeQuery Query;
+        public void Update(ref SystemContext ctx)
+        {
+            foreach (ChunkView chunk in Query.GetChunkIterator())
+            {
+                var lt = chunk.GetComponents<LocalTransform>(ComponentType<LocalTransform>.Value);
+                for (int i = 0; i < chunk.Count; i++) lt[i].Position.x += 1f;
+                chunk.MarkChanged(ComponentType<LocalTransform>.Value, ctx.World.GlobalVersion);
+            }
+        }
+    }
+
+    [Test]
+    public void RunsInTheScheduler()
+    {
+        var rng = new Random(20);
+        Entity root = World.CreateEntity(LocalTransform.Identity, new LocalToWorld());
+        Entity kid = World.CreateEntity(LocalTransform.FromPosition(0, 1, 0), new LocalToWorld(), new Parent { Value = root });
+        using var scheduler = new SystemScheduler();
+        var roots = World.Query().With<LocalTransform>().Without<Parent>().Build();
+        scheduler.Add(new Mover { Query = roots }, SystemDesc.FromQuery(roots.Desc).Write<LocalTransform>());
+        TransformSystemIds ids = TransformSystems.Add(scheduler, World);
+        Assert.That(scheduler.GetDependencies(ids.LocalToWorld), Does.Contain(ids.Parent));
+        for (int f = 1; f <= 3; f++)
+        {
+            World.IncrementVersion();
+            scheduler.Run(World);
+            Assert.That(World.GetComponent<LocalToWorld>(kid).Position.x, Is.EqualTo((float)f));
+            Assert.That(World.GetComponent<LocalToWorld>(kid).Position.y, Is.EqualTo(1f));
+        }
+        TransformSystems.Dispose(scheduler, ids);
+    }
+
+    [Test]
+    public void BeginEndUpdateByChunkIndex()
+    {
+        // the path a Unity IJobParallelFor would take: chunk caches plus GetChunk(i)
+        var rng = new Random(21);
+        BuildForest(World, rng, 50, 3);
+        World.IncrementVersion();
+        _parents.Run(World);
+        LocalToWorldPass pass = _ltw.BeginUpdate(World);
+        Assert.That(pass.Full, Is.True);
+        int n = pass.RootsQuery.UpdateChunkCache();
+        for (int i = 0; i < n; i++) pass.RootJob.Execute(pass.RootsQuery.GetChunk(i), i);
+        n = pass.RootsWithChildrenQuery.UpdateChunkCache();
+        for (int i = 0; i < n; i++) pass.ChildJob.Execute(pass.RootsWithChildrenQuery.GetChunk(i), i);
+        _ltw.EndUpdate(pass);
+        CheckAgainstReference();
+    }
+}

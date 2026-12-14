@@ -1,7 +1,7 @@
 // Frent.Native.Perf - Stopwatch harness for Frent.Native, mirroring Frent.Perf (same scenarios, warmup, output format)
 // so numbers are directly comparable with Frent.Perf/results-baseline.md.
 // Usage: dotnet run -c Release --project Frent.Native.Perf -- [label] [--quick] [--parity]     (label defaults to "native";
-//        --parity runs only b. iteration and i. enableable/buffer scenarios)
+//        --parity runs only b. iteration and i. enableable/buffer scenarios; --transforms [label] runs TransformBench.cs)
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime;
@@ -85,6 +85,8 @@ public static unsafe partial class Program
             return MemChild(args[1], int.Parse(args[2], CultureInfo.InvariantCulture));
         if (args.Length >= 1 && args[0] == "--mt")
             return MtMain(args.Skip(1).ToArray());
+        if (args.Length >= 1 && args[0] == "--transforms")
+            return TransformsMain(args.Skip(1).ToArray());
 
         string label = args.Length > 0 && !args[0].StartsWith("--") ? args[0] : "native";
         bool quick = args.Contains("--quick");
