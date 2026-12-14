@@ -7,7 +7,8 @@ internal struct NativeLinkKinds : IDisposable
 {
     private LinkID _first, _second;
     private NativeArray<LinkID> _overflow;
-    internal int Count { get; private set; }
+    private int _countOrNext;
+    internal readonly int Count => Math.Max(_countOrNext, 0);
 
     internal readonly LinkID this[int index] => (uint)index >= (uint)Count
         ? throw new ArgumentOutOfRangeException(nameof(index))
@@ -22,10 +23,17 @@ internal struct NativeLinkKinds : IDisposable
         if (Count == 0) _first = kind;
         else if (Count == 1) _second = kind;
         else _overflow.GetOrGrow(Count - 2) = kind;
-        ++Count;
+        ++_countOrNext;
     }
 
-    internal void Clear() => Count = 0;
+    internal void Recycle(int next) => _countOrNext = ~next;
+
+    internal int Reuse()
+    {
+        int next = ~_countOrNext;
+        _countOrNext = 0;
+        return next;
+    }
 
     public void Dispose() => _overflow.Dispose();
 }
