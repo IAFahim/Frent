@@ -14,6 +14,11 @@ namespace Frent.Native
         /// exclude when present (enabled or not), WithDisabled behaves like WithPresent.
         /// </summary>
         IgnoreEnabledState = 1,
+        /// <summary>
+        /// Match entities that carry the <see cref="Prefab"/> tag too. Without it a query leaves prefabs out, unless one of its
+        /// type lists names <see cref="Prefab"/>.
+        /// </summary>
+        IncludePrefab = 2,
     }
 
     /// <summary>
@@ -135,6 +140,17 @@ namespace Frent.Native
             for (int i = 0; i < _noneCount; i++) if (_none[i] != other._none[i]) return false;
             for (int i = 0; i < _anyCount; i++) if (_any[i] != other._any[i]) return false;
             return true;
+        }
+
+        /// <summary>True when any type list holds <paramref name="typeIndex"/>.</summary>
+        internal readonly bool Mentions(int typeIndex)
+        {
+            for (int i = 0; i < _allCount; i++) if (_all[i] == typeIndex) return true;
+            for (int i = 0; i < _noneCount; i++) if (_none[i] == typeIndex) return true;
+            for (int i = 0; i < _anyCount; i++) if (_any[i] == typeIndex) return true;
+            for (int i = 0; i < _disabledCount; i++) if (_disabled[i] == typeIndex) return true;
+            for (int i = 0; i < _presentCount; i++) if (_present[i] == typeIndex) return true;
+            return false;
         }
 
         internal readonly int MaxTypeIndex()

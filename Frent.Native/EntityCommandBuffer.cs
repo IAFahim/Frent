@@ -51,6 +51,13 @@ namespace Frent.Native
         /// <summary>Records destroying an entity (a no-op at playback when it no longer exists).</summary>
         public readonly void DestroyEntity(Entity e) => EcbOps.WriteDestroy(_data, 0, 0, e);
 
+        /// <summary>
+        /// Records instantiating <paramref name="prefab"/> (see <see cref="NativeWorld.Instantiate(Entity)"/>); returns a
+        /// deferred entity for the copy (the root of the copied group) usable in later commands of this buffer. The source
+        /// must be a real entity that is alive at playback; it is copied as it is when the copy's commands play.
+        /// </summary>
+        public readonly Entity Instantiate(Entity prefab) => EcbOps.WriteInstantiate(_data, 0, 0, prefab);
+
         /// <summary>Records adding a component (main thread: reads <see cref="ComponentType{T}"/>).</summary>
         public readonly void AddComponent<T>(Entity e, in T value) where T : unmanaged
         {
@@ -188,6 +195,11 @@ namespace Frent.Native
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public void DestroyEntity(int sortKey, Entity e)
                 => EcbOps.WriteDestroy(_data, Slot(sortKey), sortKey, e);
+
+            /// <summary>Records instantiating <paramref name="prefab"/>; returns a deferred entity (Burst-safe).</summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public Entity Instantiate(int sortKey, Entity prefab)
+                => EcbOps.WriteInstantiate(_data, Slot(sortKey), sortKey, prefab);
 
             /// <summary>Records adding a component with an explicit type (Burst-safe).</summary>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -335,6 +347,7 @@ namespace Frent.Native
     /// <item>Key: <c>[op][int sortKey]</c>, 5 bytes; starts a run in a parallel slot</item>
     /// <item>Create: <c>[op][Entity deferred][ArchetypeData*]</c>, 17 bytes</item>
     /// <item>Destroy: <c>[op][Entity]</c>, 9 bytes</item>
+    /// <item>Instantiate: <c>[op][Entity deferred][Entity source]</c>, 17 bytes</item>
     /// <item>Add, Set: <c>[op | log2(align) &lt;&lt; 4][Entity][ushort type][ushort size][payload]</c>, 13 + size bytes</item>
     /// <item>AddZero, Remove: the same header without payload, 13 bytes</item>
     /// </list>
@@ -351,6 +364,8 @@ namespace Frent.Native
 
         public const byte OpKey = 1, OpCreate = 2, OpDestroy = 3, OpAdd = 4, OpAddZero = 5, OpRemove = 6, OpSet = 7,
             OpSetEnabled = 8, OpAppend = 9;
+        /// <summary>Instantiate (op 14: kept away from the low op numbers other command kinds take).</summary>
+        public const byte OpInstantiate = 14;
         private const int PendingWrite = 1, PendingEnable = 2, PendingEnabledOn = 4;
         /// <summary>Ops that never change an entity's archetype: a buffer made of only these plays in place, with no grouping.</summary>
         private const int InPlaceOps = (1 << OpSet) | (1 << OpSetEnabled) | (1 << OpAppend);
@@ -519,6 +534,30 @@ namespace Frent.Native
             return e;
         }
 
+        public static Entity WriteInstantiate(EcbData* d, int slot, int sortKey, Entity source)
+        {
+            if (source.Index < 0) ThrowDeferredSource();
+            byte* p = Begin(d, slot, sortKey, 17, out EcbSlot* s);
+            int n = s->Deferred;
+            if (n >= 1 << DeferredBits)
+            {
+                s->Used -= 17;
+                if (IsLane(slot)) Interlocked.Exchange(ref s->Lock, 0);
+                ThrowTooManyDeferred();
+            }
+            s->Deferred = n + 1;
+            var e = new Entity(-(((slot << DeferredBits) | n) + 1), 1);
+            *p = OpInstantiate;
+            *(Entity*)(p + 1) = e;
+            *(Entity*)(p + 9) = source;
+            End(s, slot, OpInstantiate);
+            return e;
+        }
+
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        private static void ThrowDeferredSource()
+            => throw new ArgumentException("EntityCommandBuffer.Instantiate: the source must be a real entity, not a deferred one.");
+
         public static void WriteDestroy(EcbData* d, int slot, int sortKey, Entity e)
         {
             byte* p = Begin(d, slot, sortKey, 9, out EcbSlot* s);
@@ -605,7 +644,8 @@ namespace Frent.Native
             switch (*p & 15)
             {
                 case OpKey: return 5;
-                case OpCreate: return 17;
+                case OpCreate:
+                case OpInstantiate: return 17;
                 case OpDestroy: return 9;
                 case OpAdd:
                 case OpSet:
@@ -717,7 +757,7 @@ namespace Frent.Native
                 // 4a. one command per entity (common for "tag these", "destroy these"): a bitmap over entity indices, no
                 // bigger than the map it replaces, proves every entity distinct; then each command is its own group, in
                 // the same order the map path would give. Any doubt (creates, duplicates, invalid indices) takes 4b.
-                if ((mask & (1 << OpCreate)) == 0)
+                if ((mask & ((1 << OpCreate) | (1 << OpInstantiate))) == 0)
                 {
                     int high = w->EntityHighWater;
                     long words = ((long)high + 63) >> 6;
@@ -871,7 +911,18 @@ namespace Frent.Native
             bool deferred = e.Index < 0;
             EntityRecord* rec = null;
             ArchetypeData* src = null, cur;
-            if (deferred)
+            if (deferred && Op(p0) == OpInstantiate)
+            {
+                // the copy exists from here on: the rest of the group treats it as a live entity
+                e = PrefabOps.Instantiate(w, *(Entity*)(p0 + 9));
+                d->LastCreates++;
+                first = next[first];
+                deferred = false;
+                rec = WorldOps.GetRecordChecked(w, e);
+                src = w->ChunkTable[rec->ChunkId].Archetype;
+                cur = src;
+            }
+            else if (deferred)
             {
                 if (Op(p0) != OpCreate) ThrowDeferredBeforeCreate();
                 cur = *(ArchetypeData**)(p0 + 9);
@@ -901,7 +952,7 @@ namespace Frent.Native
                     destroyed = true;
                     continue;
                 }
-                if (op == OpCreate) ThrowCorrupt();
+                if (op == OpCreate || op == OpInstantiate) ThrowCorrupt();
                 if (!alive || destroyed) WorldOps.ThrowDead(e);
                 ComponentType type = TypeOf(p);
                 bool has = WorldOps.OffsetOf(cur, type.TypeIndex) >= 0;
