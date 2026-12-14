@@ -1,0 +1,6 @@
+BenchmarkDotNet.Artifacts/
+bin/
+obj/
+**/bin/
+**/obj/
+results/quick/

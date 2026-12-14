@@ -42,7 +42,8 @@ public unsafe partial struct NativeQuery
 
 `ScheduleBurst`, `RunBurst` and every `ScheduleForEach*` call `UpdateChunkCache()` once when they schedule, copy the
 `NativeQuery` into a native block, and run an `IJobParallelFor` of that length whose `Execute(i)` calls `GetChunk(i)`.
-The glue depends on these properties:
+`ScheduleBurstSingleThreaded` and `RunBurstSingleThreaded` do the same with one `IJob` that loops `i` from 0 to that
+length. The glue depends on these properties:
 
 - `GetChunk` only reads: it never refreshes a cache or writes anything another thread could read.
 - The order is deterministic (archetype order, then chunk order), so `i` is a stable `sortKey` for command buffers.

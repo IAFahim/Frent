@@ -4,6 +4,9 @@
   "version": "0.1.0-preview.1",
   "unity": "2022.3",
   "description": "Runs Frent.Native, a fully unmanaged archetype ECS core, on Unity's job system with Burst: chunk and ForEach job wrappers checked by Unity's job safety system, systems chained with JobHandle dependencies from Frent.Native's dependency graph, parallel command buffers sorted by chunk index, and a MonoBehaviour that owns a world and its frame sync point. Needs the precompiled Frent.Native.dll (netstandard2.1) in Runtime/Plugins.",
+  "documentationUrl": "https://github.com/IAFahim/Frent/blob/unmanaged-core/Frent.Unity/README.md",
+  "changelogUrl": "https://github.com/IAFahim/Frent/blob/unmanaged-core/Frent.Unity/com.frent.native/CHANGELOG.md",
+  "licensesUrl": "https://github.com/IAFahim/Frent/blob/unmanaged-core/Frent.Unity/com.frent.native/LICENSE.md",
   "keywords": [
     "ecs",
     "burst",
@@ -11,6 +14,10 @@
     "frent"
   ],
   "license": "MIT",
+  "author": {
+    "name": "Frent contributors",
+    "url": "https://github.com/IAFahim/Frent"
+  },
   "dependencies": {
     "com.unity.burst": "1.8.12",
     "com.unity.collections": "2.1.4"

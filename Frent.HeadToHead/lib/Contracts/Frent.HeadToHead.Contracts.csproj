@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Components and the scenario contract shared by every library adapter. No dependencies. -->
+  <PropertyGroup>
+    <RootNamespace>Frent.HeadToHead</RootNamespace>
+  </PropertyGroup>
+</Project>
