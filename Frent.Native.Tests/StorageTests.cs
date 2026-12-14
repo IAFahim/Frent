@@ -6,11 +6,11 @@ public unsafe class StorageTests : WorldTest
     public void ChunkCapacityFitsIn16K()
     {
         var a = World.GetOrCreateArchetype(ComponentType<Position>.Value, ComponentType<Velocity>.Value);
-        // 24 B payload + 4 B entity index per row; 64 B header + 64 B change versions
+        // 24 B payload + 4 B entity index per row; 40 B header + 64 B change versions, rounded up to 112
         Assert.That(a.ChunkCapacity, Is.InRange(560, 581));
         var tags = World.GetOrCreateArchetype(ComponentType<TagA>.Value);
         Assert.That(ComponentType<TagA>.Value.Size, Is.EqualTo(0));
-        Assert.That(tags.ChunkCapacity, Is.InRange(4000, 4064));
+        Assert.That(tags.ChunkCapacity, Is.InRange(4000, 4095)); // rows must stay below 4096 (12-bit row in a location)
         var big = World.GetOrCreateArchetype(ComponentType<Mat4>.Value, ComponentType<Odd100>.Value);
         Assert.That(big.ChunkCapacity, Is.GreaterThan(80));
     }

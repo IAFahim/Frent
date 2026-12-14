@@ -9,7 +9,7 @@ namespace Frent.Native
         public const int ChunkSize = 16 * 1024;
         public const int MaxComponentsPerArchetype = 128;
 
-        /// <summary>Low bits of an entity location: row in chunk. A chunk holds at most (16 KiB - 128) / 4 &lt; 4096 rows.</summary>
+        /// <summary>Low bits of an entity location: row in chunk. A chunk holds at most (16 KiB - 112) / 4 = 4068 A chunk holds at most (16 KiB - 128) / 4 &lt; 4096 rows.lt; 4096 rows.</summary>
         public const int RowBits = 12;
         public const uint RowMask = (1u << RowBits) - 1;
         /// <summary>High bits of an entity location: chunk id. At most 2^20 chunks (16 GiB of chunk memory) per world.</summary>
@@ -358,7 +358,8 @@ namespace Frent.Native
             }
 
             // chunk component values: one per chunk, between the change-version slots and the entity column
-            int chunkData = ChunkHeader.VersionsOffset + VersionSlots(count) * sizeof(uint);
+            // (16-byte aligned: the version region starts at 40, inside the header's cache line)
+            int chunkData = Mem.AlignUp(ChunkHeader.VersionsOffset + VersionSlots(count) * sizeof(uint), 16);
             a->ChunkDataOffset = chunkData;
             if (a->ChunkColumnCount > 0)
             {

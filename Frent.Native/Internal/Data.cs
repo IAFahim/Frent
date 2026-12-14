@@ -36,11 +36,13 @@ namespace Frent.Native
     }
 
     /// <summary>
-    /// The first 64 bytes of every 16 KiB chunk. Followed by uint change versions (one per archetype column, the region
-    /// rounded up to 16 slots so adding or removing a tag keeps the layout), then the entity index column (4 bytes per
-    /// row; the version lives in the world's entity table), then one struct-of-arrays column per non-tag component.
+    /// The first 40 bytes of every 16 KiB chunk (chunks are 64-byte aligned). Followed by uint change versions (one per
+    /// archetype column, the region rounded up to 16 slots so adding or removing a tag keeps the layout), then the chunk
+    /// component values, the entity index column (4 bytes per row; the version lives in the world's entity table), then
+    /// one struct-of-arrays column per non-tag component. The first six version slots share the header's cache line, so
+    /// relabelling a chunk (a tag added or removed by query) or iterating it touches one line of metadata, not two.
     /// </summary>
-    [StructLayout(LayoutKind.Explicit, Size = 64)]
+    [StructLayout(LayoutKind.Explicit, Size = 40)]
     internal unsafe struct ChunkHeader
     {
         [FieldOffset(0)] public ArchetypeData* Archetype;
@@ -51,8 +53,8 @@ namespace Frent.Native
         [FieldOffset(28)] public int IndexInArchetype;
         [FieldOffset(32)] public int SlabIndex;
 
-        public const int Size = 64;
-        public const int VersionsOffset = 64;
+        public const int Size = 40;
+        public const int VersionsOffset = 40; // = Size: versions start in the header's cache line
     }
 
     /// <summary>
