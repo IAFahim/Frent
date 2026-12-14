@@ -100,6 +100,52 @@ Frent library, so that a project that uses only Frent.Native never needs `Frent.
    https://github.com/<your-fork>/Frent.git?path=/Frent.Unity/com.frent.native#unmanaged-core
    ```
 
+### Optional: the IJobEntity source generator
+
+`Frent.Native.Generator` (see "Generated per-entity jobs" in `../Frent.Native/README.md`) writes the chunk loop for
+`partial struct X : IJobEntity`. Unity runs Roslyn source generators from DLLs that carry the `RoslynAnalyzer` asset
+label. To ship it with the package:
+
+1. Build it (netstandard2.0, no dependencies besides the compiler's own Roslyn) and copy the one DLL:
+
+   ```sh
+   dotnet build Frent.Native.Generator/Frent.Native.Generator.csproj -c Release
+   mkdir -p Frent.Unity/com.frent.native/Runtime/Analyzers
+   cp Frent.Native.Generator/bin/Release/netstandard2.0/Frent.Native.Generator.dll Frent.Unity/com.frent.native/Runtime/Analyzers/
+   ```
+
+   Keep it out of `Runtime/Plugins/`, which holds only the runtime DLL.
+2. Select the DLL in the Editor. In its import settings clear every platform (Any Platform, Editor and the players) and
+   Auto Reference, so that it is never loaded as a runtime or editor assembly. Add the asset label `RoslynAnalyzer`
+   (exactly that) and apply. The label and the settings live in the DLL's `.meta`; commit it with the DLL, as in step 3.
+3. Scope: an analyzer inside a folder with an assembly definition applies to that assembly and to every assembly that
+   references it. Under `Runtime/` the generator therefore runs for `Frent.Native.Unity` and for each assembly that
+   references it, including `Assembly-CSharp` (the asmdef is auto-referenced). A project that does not use the glue can
+   put the DLL in `Assets/` outside any asmdef folder instead, where it applies to the scripts without an asmdef.
+4. Assemblies that declare jobs need Allow unsafe code (`"allowUnsafeCode": true`); otherwise the generator reports
+   FNJE015 instead of generating.
+5. The DLL references Microsoft.CodeAnalysis 4.3.0, the same version as `Frent.Generator`. An editor whose compiler ships
+   an older Roslyn cannot load it.
+
+Schedule a generated job through the glue with its chunk job (Prepare captures the component types and the world
+version on the main thread) and register the concrete wrapper for Burst:
+
+```csharp
+[assembly: RegisterGenericJobType(typeof(ChunkJobParallel<MoveJob.ChunkJob>))]
+
+JobHandle h = query.ScheduleBurst(new MoveJob { Dt = dt }.Prepare(query), world, MoveJob.GetSystemDesc(), dependsOn);
+query.RunBurst(new MoveJob { Dt = dt }.Prepare(query), world);
+
+// a job with an [EntityIndexInQuery] parameter takes room for one int per chunk plus one, alive until the job completes
+int* bases = (int*)UnsafeUtility.Malloc((query.UpdateChunkCache() + 1) * sizeof(int), 4, Allocator.TempJob);
+query.ScheduleBurst(new IndexJob().Prepare(query, bases), world).Complete();
+UnsafeUtility.Free(bases, Allocator.TempJob);
+```
+
+Status: the generated chunk job was run through `ScheduleBurst` and `RunBurst` against the Smoke fakes on .NET
+(C# 9, with and without collections checks), not in a Unity editor; the import steps above and Burst compilation of the
+generated code are unverified until someone does them in Unity.
+
 ## Usage
 
 The complete example is `com.frent.native/Samples~/BurstMovement/BurstMovementSample.cs`. The compile check builds it,

@@ -219,6 +219,10 @@ namespace Frent.Native
 
         // shared component values: type index -> SharedTypeStore* (see SharedOps)
         public IntMap SharedStores;
+        // prefabs (Internal/PrefabOps.cs): type indices captured at world creation, lazily built instantiate plans
+        public int PrefabTypeIndex;      // Prefab tag: excluded by queries unless asked for
+        public int LinkedGroupTypeIndex; // LinkedEntityGroup buffer: instantiated and destroyed with its root
+        public WorldExtras* Extras;      // instantiate plans and singleton queries; null until first used
 
         // direct-mapped cache for CreateEntity<T1..T4>: packed type indices -> archetype
         public const int CreateCacheSize = 64;

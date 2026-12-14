@@ -16,6 +16,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Frent.Native\Frent.Native.csproj" />
+    <!-- IJobEntity source generator (JobEntityBench.cs, the jobentity switch). -->
+    <ProjectReference Include="..\Frent.Native.Generator\Frent.Native.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
 </Project>

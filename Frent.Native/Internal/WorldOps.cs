@@ -41,6 +41,8 @@ namespace Frent.Native
             w->QueryCapacity = 8;
             w->Queries = (QueryData**)Mem.Alloc(alloc, (long)w->QueryCapacity * sizeof(void*));
             w->GlobalVersion = 1;
+            w->PrefabTypeIndex = ComponentType<Prefab>.Value.TypeIndex;
+            w->LinkedGroupTypeIndex = ComponentType<LinkedEntityGroup>.Value.TypeIndex;
 
             // archetype 0: no components
             GetOrCreateArchetypeSorted(w, null, 0);
@@ -52,6 +54,7 @@ namespace Frent.Native
             NativeAllocator a = w->Allocator;
 
             SharedOps.DestroyWorld(w); // shared value stores and variant edges
+            PrefabOps.FreeCache(w);
             for (int i = 0; i < w->ArchetypeCount; i++)
                 BufferOps.FreeArchetype(w, w->Archetypes[i]);
             for (int i = 0; i < w->QueryCount; i++)
@@ -913,6 +916,10 @@ namespace Frent.Native
         }
 
         public static void CreateEntities(WorldData* w, ArchetypeData* a, Entity* output, int count)
+            => CreateEntities(w, a, output, count, clear: true);
+
+        /// <summary>Bulk create; with <paramref name="clear"/> false the data columns of the new rows are left uninitialized (the caller fills them).</summary>
+        public static void CreateEntities(WorldData* w, ArchetypeData* a, Entity* output, int count, bool clear)
         {
             if (count <= 0) return;
             int fromHighWater = count - w->FreeCount;
@@ -932,7 +939,7 @@ namespace Frent.Native
                 if (take > count - done) take = count - done;
                 byte* cb = (byte*)c;
 
-                for (int i = 0; i < a->DataColumnCount; i++)
+                for (int i = 0; clear && i < a->DataColumnCount; i++)
                 {
                     int col = a->DataColumns[i];
                     int size = a->Sizes[col];
@@ -985,7 +992,21 @@ namespace Frent.Native
             }
         }
 
+        /// <summary>Destroys an entity; a root with a <see cref="LinkedEntityGroup"/> takes its group with it.</summary>
         public static void DestroyEntity(WorldData* w, Entity e)
+        {
+            EntityRecord* r = GetRecordChecked(w, e);
+            ArchetypeData* a = w->ChunkTable[r->Location >> RowBits].Archetype;
+            if (a->BufferCount != 0 && ColumnOf(a, w->LinkedGroupTypeIndex) >= 0)
+            {
+                PrefabOps.DestroyGroup(w, e);
+                return;
+            }
+            DestroySingle(w, e);
+        }
+
+        /// <summary>Destroys one entity (its <see cref="LinkedEntityGroup"/>, if any, is not followed).</summary>
+        public static void DestroySingle(WorldData* w, Entity e)
         {
             EntityRecord* r = GetRecordChecked(w, e);
             uint loc = r->Location;
@@ -1367,7 +1388,7 @@ namespace Frent.Native
                 {
                     if (op == 1) AddComponent(w, list[i], type, value);
                     else if (op == 2) RemoveComponent(w, list[i], type);
-                    else DestroyEntity(w, list[i]);
+                    else if (TryGetRecord(w, list[i]) != null) DestroyEntity(w, list[i]); // may have gone with a linked group
                 }
             }
             finally
@@ -1396,7 +1417,10 @@ namespace Frent.Native
                         continue;
                     }
                 }
-                DestroyAllInArchetype(w, a);
+                if (a->BufferCount != 0 && ColumnOf(a, w->LinkedGroupTypeIndex) >= 0)
+                    PrefabOps.DestroyAllWithGroups(w, a);
+                else
+                    DestroyAllInArchetype(w, a);
             }
         }
 
@@ -1429,6 +1453,9 @@ namespace Frent.Native
         public static QueryData* NewQuery(WorldData* w, in QueryDesc desc)
         {
             int maxType = desc.MaxTypeIndex();
+            // Prefab entities are left out unless the query names Prefab or asks for them (QueryOptions.IncludePrefab)
+            bool excludePrefab = (desc.Options & QueryOptions.IncludePrefab) == 0 && !desc.Mentions(w->PrefabTypeIndex);
+            if (excludePrefab && w->PrefabTypeIndex > maxType) maxType = w->PrefabTypeIndex;
             int words = (maxType >> 6) + 1;
             long bytes = Mem.AlignUp(sizeof(QueryData), 16) + 3L * words * sizeof(ulong);
             var q = (QueryData*)Mem.AllocZeroed(w->Allocator, bytes, 64);
@@ -1468,6 +1495,7 @@ namespace Frent.Native
                 q->Any[t >> 6] |= 1UL << (t & 63);
                 if (!ignore && IsEnableable(t)) q->HasEnableableAny = 1;
             }
+            if (excludePrefab) q->None[w->PrefabTypeIndex >> 6] |= 1UL << (w->PrefabTypeIndex & 63);
             q->HasAny = desc.AnyCount > 0 ? 1 : 0;
             q->FlatStructureVersion = -1;
             return q;
