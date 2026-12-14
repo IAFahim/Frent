@@ -10,6 +10,8 @@ namespace Frent.Native
         public delegate* unmanaged[Cdecl]<void*, nuint, nuint, void> Free;
         public bool IsValid => throw new NotImplementedException();
         public static NativeAllocator Default => throw new NotImplementedException();
+        public static long DefaultLiveBlocks => throw new NotImplementedException();
+        public static long DefaultLiveBytes => throw new NotImplementedException();
     }
 
     public unsafe partial struct NativeWorld

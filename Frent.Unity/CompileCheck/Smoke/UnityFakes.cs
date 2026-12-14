@@ -190,6 +190,16 @@ namespace Unity.Jobs
     public sealed class RegisterGenericJobTypeAttribute : Attribute { public RegisterGenericJobTypeAttribute(Type type) { } }
 }
 
+namespace Unity.Jobs.LowLevel.Unsafe
+{
+    public static class JobsUtility
+    {
+        // The fakes run every job inline on the calling thread; 3 workers make the default batching cut queries into
+        // 16 batches, so the smoke run exercises batches of several chunks.
+        public static int JobWorkerCount { get; set; } = 3;
+    }
+}
+
 namespace Unity.Burst
 {
     [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Method | AttributeTargets.Assembly)]
@@ -197,6 +207,40 @@ namespace Unity.Burst
 
     [AttributeUsage(AttributeTargets.Method | AttributeTargets.Property)]
     public sealed class BurstDiscardAttribute : Attribute { }
+
+    [AttributeUsage(AttributeTargets.Parameter | AttributeTargets.Field | AttributeTargets.ReturnValue | AttributeTargets.Struct | AttributeTargets.Method)]
+    public sealed class NoAliasAttribute : Attribute { }
+
+    /// <summary>One zeroed native block per (T, context, sub-context), never freed, like Burst's shared statics.</summary>
+    public readonly unsafe struct SharedStatic<T> where T : struct
+    {
+        readonly void* buffer;
+        SharedStatic(void* buffer) { this.buffer = buffer; }
+
+        public ref T Data => ref System.Runtime.CompilerServices.Unsafe.AsRef<T>(buffer);
+        public void* UnsafeDataPointer => buffer;
+
+        static readonly System.Collections.Generic.Dictionary<(Type, Type, Type), IntPtr> blocks = new System.Collections.Generic.Dictionary<(Type, Type, Type), IntPtr>();
+
+        public static SharedStatic<T> GetOrCreate<TContext>(uint alignment = 0) => Get(typeof(TContext), null);
+        public static SharedStatic<T> GetOrCreate<TContext, TSubContext>(uint alignment = 0) => Get(typeof(TContext), typeof(TSubContext));
+
+        static SharedStatic<T> Get(Type context, Type subContext)
+        {
+            lock (blocks)
+            {
+                var key = (typeof(T), context, subContext);
+                if (!blocks.TryGetValue(key, out IntPtr block))
+                {
+                    int size = System.Runtime.CompilerServices.Unsafe.SizeOf<T>();
+                    block = (IntPtr)NativeMemory.AlignedAlloc((nuint)Math.Max(size, 1), 16);
+                    NativeMemory.Clear((void*)block, (nuint)Math.Max(size, 1));
+                    blocks.Add(key, block);
+                }
+                return new SharedStatic<T>((void*)block);
+            }
+        }
+    }
 
     public struct FunctionPointer<T>
     {

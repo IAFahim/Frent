@@ -22,8 +22,8 @@ namespace Frent.Native.UnityBridge
 #endif
         where TJob : unmanaged, IChunkJob
     {
-        [NativeDisableUnsafePtrRestriction] public TJob* JobData;
-        [NativeDisableUnsafePtrRestriction] public NativeQuery* Query;
+        /// <summary>The query and your job struct (see <see cref="JobPayload"/>); the job is updated in place.</summary>
+        public JobPayload Payload;
         public int ChunkCount;
         [NativeSetThreadIndex] public int WorkerThreadIndex;
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
@@ -34,11 +34,18 @@ namespace Frent.Native.UnityBridge
 
         public void Execute()
         {
-            for (int chunkIndexInQuery = 0; chunkIndexInQuery < ChunkCount; chunkIndexInQuery++)
+            fixed (ulong* inline = Payload.Inline)
             {
-                ChunkView chunk = Query->GetChunk(chunkIndexInQuery);
-                chunk.ThreadIndex = WorkerThreadIndex;
-                JobData->Execute(in chunk, chunkIndexInQuery);
+                byte* data = Payload.External != null ? Payload.External : (byte*)inline;
+                NativeQuery* query = (NativeQuery*)data;
+                TJob* job = (TJob*)(data + JobPayload.JobOffset);
+                int threadIndex = WorkerThreadIndex;
+                for (int chunkIndexInQuery = 0; chunkIndexInQuery < ChunkCount; chunkIndexInQuery++)
+                {
+                    ChunkView chunk = query->GetChunk(chunkIndexInQuery);
+                    chunk.ThreadIndex = threadIndex;
+                    job->Execute(in chunk, chunkIndexInQuery);
+                }
             }
         }
     }

@@ -27,10 +27,10 @@ namespace Frent.Native.UnityBridge
         public static JobHandle ScheduleBurst<TJob>(this NativeQuery query, TJob job, in NativeWorld world, JobHandle dependsOn = default)
             where TJob : unmanaged, IChunkJob
         {
-            if (!JobBlock<TJob>.TryCreate(query, in job, Allocator.TempJob, out JobBlock<TJob> block))
+            if (!JobPayload.TryCreate(query, in job, Allocator.TempJob, false, out JobPayload payload, out int chunkCount))
                 return dependsOn;
             BeginQueryAccess(in query, queryTypesAreWrites: true);
-            return ScheduleWrapper(new ChunkJobParallel<TJob> { JobData = block.JobData, Query = block.Query }, ref block, in world, dependsOn);
+            return ScheduleChunkWrapper(Parallel<TJob>(in payload, chunkCount), ref payload, in world, chunkCount, dependsOn);
         }
 
         /// <summary>
@@ -41,30 +41,30 @@ namespace Frent.Native.UnityBridge
         public static JobHandle ScheduleBurst<TJob>(this NativeQuery query, TJob job, in NativeWorld world, in SystemDesc access, JobHandle dependsOn = default)
             where TJob : unmanaged, IChunkJob
         {
-            if (!JobBlock<TJob>.TryCreate(query, in job, Allocator.TempJob, out JobBlock<TJob> block))
+            if (!JobPayload.TryCreate(query, in job, Allocator.TempJob, false, out JobPayload payload, out int chunkCount))
                 return dependsOn;
             BeginDeclaredAccess(in access);
-            return ScheduleWrapper(new ChunkJobParallel<TJob> { JobData = block.JobData, Query = block.Query }, ref block, in world, dependsOn);
+            return ScheduleChunkWrapper(Parallel<TJob>(in payload, chunkCount), ref payload, in world, chunkCount, dependsOn);
         }
 
         /// <summary>Runs <paramref name="job"/> once per chunk at once on the calling thread, as Burst code.</summary>
         public static void RunBurst<TJob>(this NativeQuery query, TJob job, in NativeWorld world)
             where TJob : unmanaged, IChunkJob
         {
-            if (!JobBlock<TJob>.TryCreate(query, in job, Allocator.TempJob, out JobBlock<TJob> block))
+            if (!JobPayload.TryCreate(query, in job, Allocator.TempJob, false, out JobPayload payload, out int chunkCount))
                 return;
             BeginQueryAccess(in query, queryTypesAreWrites: true);
-            RunWrapper(new ChunkJobParallel<TJob> { JobData = block.JobData, Query = block.Query }, ref block, in world);
+            RunWrapper(Parallel<TJob>(in payload, chunkCount), ref payload, in world, chunkCount);
         }
 
         /// <summary>Runs <paramref name="job"/> once per chunk at once on the calling thread, with declared access.</summary>
         public static void RunBurst<TJob>(this NativeQuery query, TJob job, in NativeWorld world, in SystemDesc access)
             where TJob : unmanaged, IChunkJob
         {
-            if (!JobBlock<TJob>.TryCreate(query, in job, Allocator.TempJob, out JobBlock<TJob> block))
+            if (!JobPayload.TryCreate(query, in job, Allocator.TempJob, false, out JobPayload payload, out int chunkCount))
                 return;
             BeginDeclaredAccess(in access);
-            RunWrapper(new ChunkJobParallel<TJob> { JobData = block.JobData, Query = block.Query }, ref block, in world);
+            RunWrapper(Parallel<TJob>(in payload, chunkCount), ref payload, in world, chunkCount);
         }
 
         // ---- single-threaded chunk jobs (IJob) ----
@@ -78,10 +78,10 @@ namespace Frent.Native.UnityBridge
         public static JobHandle ScheduleBurstSingleThreaded<TJob>(this NativeQuery query, TJob job, in NativeWorld world, JobHandle dependsOn = default)
             where TJob : unmanaged, IChunkJob
         {
-            if (!JobBlock<TJob>.TryCreate(query, in job, Allocator.TempJob, out JobBlock<TJob> block))
+            if (!JobPayload.TryCreate(query, in job, Allocator.TempJob, false, out JobPayload payload, out int chunkCount))
                 return dependsOn;
             BeginQueryAccess(in query, queryTypesAreWrites: true);
-            return ScheduleSingleThreadedWrapper(SingleThreaded(ref block), ref block, in world, dependsOn);
+            return ScheduleSingleThreadedWrapper(SingleThreaded<TJob>(in payload, chunkCount), ref payload, in world, dependsOn);
         }
 
         /// <summary>
@@ -91,10 +91,10 @@ namespace Frent.Native.UnityBridge
         public static JobHandle ScheduleBurstSingleThreaded<TJob>(this NativeQuery query, TJob job, in NativeWorld world, in SystemDesc access, JobHandle dependsOn = default)
             where TJob : unmanaged, IChunkJob
         {
-            if (!JobBlock<TJob>.TryCreate(query, in job, Allocator.TempJob, out JobBlock<TJob> block))
+            if (!JobPayload.TryCreate(query, in job, Allocator.TempJob, false, out JobPayload payload, out int chunkCount))
                 return dependsOn;
             BeginDeclaredAccess(in access);
-            return ScheduleSingleThreadedWrapper(SingleThreaded(ref block), ref block, in world, dependsOn);
+            return ScheduleSingleThreadedWrapper(SingleThreaded<TJob>(in payload, chunkCount), ref payload, in world, dependsOn);
         }
 
         /// <summary>
@@ -104,20 +104,22 @@ namespace Frent.Native.UnityBridge
         public static void RunBurstSingleThreaded<TJob>(this NativeQuery query, ref TJob job, in NativeWorld world)
             where TJob : unmanaged, IChunkJob
         {
-            if (!JobBlock<TJob>.TryCreate(query, in job, Allocator.TempJob, out JobBlock<TJob> block))
+            // forceExternal: Run works on a copy of the wrapper, so the job struct lives in a block it can be read back from.
+            if (!JobPayload.TryCreate(query, in job, Allocator.TempJob, true, out JobPayload payload, out int chunkCount))
                 return;
             BeginQueryAccess(in query, queryTypesAreWrites: true);
-            RunSingleThreadedWrapper(SingleThreaded(ref block), ref block, in world, ref job);
+            RunSingleThreadedWrapper(SingleThreaded<TJob>(in payload, chunkCount), ref payload, in world, ref job);
         }
 
         /// <summary>Runs <paramref name="job"/> as one <see cref="ChunkJob{TJob}"/> at once, with declared access, and copies it back.</summary>
         public static void RunBurstSingleThreaded<TJob>(this NativeQuery query, ref TJob job, in NativeWorld world, in SystemDesc access)
             where TJob : unmanaged, IChunkJob
         {
-            if (!JobBlock<TJob>.TryCreate(query, in job, Allocator.TempJob, out JobBlock<TJob> block))
+            // forceExternal: Run works on a copy of the wrapper, so the job struct lives in a block it can be read back from.
+            if (!JobPayload.TryCreate(query, in job, Allocator.TempJob, true, out JobPayload payload, out int chunkCount))
                 return;
             BeginDeclaredAccess(in access);
-            RunSingleThreadedWrapper(SingleThreaded(ref block), ref block, in world, ref job);
+            RunSingleThreadedWrapper(SingleThreaded<TJob>(in payload, chunkCount), ref payload, in world, ref job);
         }
 
         // ---- ForEach ----
@@ -131,17 +133,20 @@ namespace Frent.Native.UnityBridge
             where TJob : unmanaged, IForEach<T1>
             where T1 : unmanaged
         {
-            if (!JobBlock<TJob>.TryCreate(query, in job, Allocator.TempJob, out JobBlock<TJob> block))
+            ComponentType column1 = ComponentType<T1>.Value;
+            if (!JobPayload.TryCreate(query, in job, Allocator.TempJob, false, out JobPayload payload, out int chunkCount))
                 return dependsOn;
+            int chunksPerBatch = FrentJobBatching.GetChunksPerBatch(chunkCount);
             ForEachJob<TJob, T1> wrapper = new ForEachJob<TJob, T1>
             {
-                JobData = block.JobData,
-                Query = block.Query,
-                Column1 = ComponentType<T1>.Value,
+                Payload = payload,
+                ChunkCount = chunkCount,
+                ChunksPerBatch = chunksPerBatch,
+                Column1 = column1,
                 ChangeVersion = world.GlobalVersion,
             };
             BeginForEachAccess(in query, in additionalAccess, wrapper.Column1, default, default);
-            return ScheduleWrapper(wrapper, ref block, in world, dependsOn);
+            return ScheduleWrapper(wrapper, ref payload, in world, FrentJobBatching.BatchCount(chunkCount, chunksPerBatch), dependsOn);
         }
 
         public static JobHandle ScheduleForEach<TJob, T1, T2>(this NativeQuery query, TJob job, in NativeWorld world, JobHandle dependsOn = default)
@@ -155,18 +160,23 @@ namespace Frent.Native.UnityBridge
             where T1 : unmanaged
             where T2 : unmanaged
         {
-            if (!JobBlock<TJob>.TryCreate(query, in job, Allocator.TempJob, out JobBlock<TJob> block))
+            ComponentType column1 = ComponentType<T1>.Value;
+            ComponentType column2 = ComponentType<T2>.Value;
+            CheckDistinct(column1, column2, default);
+            if (!JobPayload.TryCreate(query, in job, Allocator.TempJob, false, out JobPayload payload, out int chunkCount))
                 return dependsOn;
+            int chunksPerBatch = FrentJobBatching.GetChunksPerBatch(chunkCount);
             ForEachJob<TJob, T1, T2> wrapper = new ForEachJob<TJob, T1, T2>
             {
-                JobData = block.JobData,
-                Query = block.Query,
-                Column1 = ComponentType<T1>.Value,
-                Column2 = ComponentType<T2>.Value,
+                Payload = payload,
+                ChunkCount = chunkCount,
+                ChunksPerBatch = chunksPerBatch,
+                Column1 = column1,
+                Column2 = column2,
                 ChangeVersion = world.GlobalVersion,
             };
             BeginForEachAccess(in query, in additionalAccess, wrapper.Column1, wrapper.Column2, default);
-            return ScheduleWrapper(wrapper, ref block, in world, dependsOn);
+            return ScheduleWrapper(wrapper, ref payload, in world, FrentJobBatching.BatchCount(chunkCount, chunksPerBatch), dependsOn);
         }
 
         public static JobHandle ScheduleForEach<TJob, T1, T2, T3>(this NativeQuery query, TJob job, in NativeWorld world, JobHandle dependsOn = default)
@@ -182,19 +192,25 @@ namespace Frent.Native.UnityBridge
             where T2 : unmanaged
             where T3 : unmanaged
         {
-            if (!JobBlock<TJob>.TryCreate(query, in job, Allocator.TempJob, out JobBlock<TJob> block))
+            ComponentType column1 = ComponentType<T1>.Value;
+            ComponentType column2 = ComponentType<T2>.Value;
+            ComponentType column3 = ComponentType<T3>.Value;
+            CheckDistinct(column1, column2, column3);
+            if (!JobPayload.TryCreate(query, in job, Allocator.TempJob, false, out JobPayload payload, out int chunkCount))
                 return dependsOn;
+            int chunksPerBatch = FrentJobBatching.GetChunksPerBatch(chunkCount);
             ForEachJob<TJob, T1, T2, T3> wrapper = new ForEachJob<TJob, T1, T2, T3>
             {
-                JobData = block.JobData,
-                Query = block.Query,
-                Column1 = ComponentType<T1>.Value,
-                Column2 = ComponentType<T2>.Value,
-                Column3 = ComponentType<T3>.Value,
+                Payload = payload,
+                ChunkCount = chunkCount,
+                ChunksPerBatch = chunksPerBatch,
+                Column1 = column1,
+                Column2 = column2,
+                Column3 = column3,
                 ChangeVersion = world.GlobalVersion,
             };
             BeginForEachAccess(in query, in additionalAccess, wrapper.Column1, wrapper.Column2, wrapper.Column3);
-            return ScheduleWrapper(wrapper, ref block, in world, dependsOn);
+            return ScheduleWrapper(wrapper, ref payload, in world, FrentJobBatching.BatchCount(chunkCount, chunksPerBatch), dependsOn);
         }
 
         public static JobHandle ScheduleForEachWithEntity<TJob, T1>(this NativeQuery query, TJob job, in NativeWorld world, JobHandle dependsOn = default)
@@ -206,17 +222,20 @@ namespace Frent.Native.UnityBridge
             where TJob : unmanaged, IForEachWithEntity<T1>
             where T1 : unmanaged
         {
-            if (!JobBlock<TJob>.TryCreate(query, in job, Allocator.TempJob, out JobBlock<TJob> block))
+            ComponentType column1 = ComponentType<T1>.Value;
+            if (!JobPayload.TryCreate(query, in job, Allocator.TempJob, false, out JobPayload payload, out int chunkCount))
                 return dependsOn;
+            int chunksPerBatch = FrentJobBatching.GetChunksPerBatch(chunkCount);
             ForEachWithEntityJob<TJob, T1> wrapper = new ForEachWithEntityJob<TJob, T1>
             {
-                JobData = block.JobData,
-                Query = block.Query,
-                Column1 = ComponentType<T1>.Value,
+                Payload = payload,
+                ChunkCount = chunkCount,
+                ChunksPerBatch = chunksPerBatch,
+                Column1 = column1,
                 ChangeVersion = world.GlobalVersion,
             };
             BeginForEachAccess(in query, in additionalAccess, wrapper.Column1, default, default);
-            return ScheduleWrapper(wrapper, ref block, in world, dependsOn);
+            return ScheduleWrapper(wrapper, ref payload, in world, FrentJobBatching.BatchCount(chunkCount, chunksPerBatch), dependsOn);
         }
 
         public static JobHandle ScheduleForEachWithEntity<TJob, T1, T2>(this NativeQuery query, TJob job, in NativeWorld world, JobHandle dependsOn = default)
@@ -230,18 +249,23 @@ namespace Frent.Native.UnityBridge
             where T1 : unmanaged
             where T2 : unmanaged
         {
-            if (!JobBlock<TJob>.TryCreate(query, in job, Allocator.TempJob, out JobBlock<TJob> block))
+            ComponentType column1 = ComponentType<T1>.Value;
+            ComponentType column2 = ComponentType<T2>.Value;
+            CheckDistinct(column1, column2, default);
+            if (!JobPayload.TryCreate(query, in job, Allocator.TempJob, false, out JobPayload payload, out int chunkCount))
                 return dependsOn;
+            int chunksPerBatch = FrentJobBatching.GetChunksPerBatch(chunkCount);
             ForEachWithEntityJob<TJob, T1, T2> wrapper = new ForEachWithEntityJob<TJob, T1, T2>
             {
-                JobData = block.JobData,
-                Query = block.Query,
-                Column1 = ComponentType<T1>.Value,
-                Column2 = ComponentType<T2>.Value,
+                Payload = payload,
+                ChunkCount = chunkCount,
+                ChunksPerBatch = chunksPerBatch,
+                Column1 = column1,
+                Column2 = column2,
                 ChangeVersion = world.GlobalVersion,
             };
             BeginForEachAccess(in query, in additionalAccess, wrapper.Column1, wrapper.Column2, default);
-            return ScheduleWrapper(wrapper, ref block, in world, dependsOn);
+            return ScheduleWrapper(wrapper, ref payload, in world, FrentJobBatching.BatchCount(chunkCount, chunksPerBatch), dependsOn);
         }
 
         // ---- shared ----
@@ -274,75 +298,92 @@ namespace Frent.Native.UnityBridge
 #endif
         }
 
-        static JobHandle ScheduleWrapper<TWrapper, TJob>(TWrapper wrapper, ref JobBlock<TJob> block, in NativeWorld world, JobHandle dependsOn)
+        static void CheckDistinct(ComponentType column1, ComponentType column2, ComponentType column3)
+        {
+            // The wrappers hand the columns to the row loop as [NoAlias] pointers, so a repeated type would be a lie to Burst.
+            if (column1.TypeIndex == column2.TypeIndex || (column3.TypeIndex != 0 && (column3.TypeIndex == column1.TypeIndex || column3.TypeIndex == column2.TypeIndex)))
+                throw new System.InvalidOperationException("ScheduleForEach type parameters must be distinct.");
+        }
+
+        static ChunkJobParallel<TJob> Parallel<TJob>(in JobPayload payload, int chunkCount)
+            where TJob : unmanaged, IChunkJob
+        {
+            return new ChunkJobParallel<TJob>
+            {
+                Payload = payload,
+                ChunkCount = chunkCount,
+                ChunksPerBatch = FrentJobBatching.GetChunksPerBatch(chunkCount),
+            };
+        }
+
+        static JobHandle ScheduleWrapper<TWrapper>(TWrapper wrapper, ref JobPayload payload, in NativeWorld world, int batchCount, JobHandle dependsOn)
             where TWrapper : struct, IJobParallelFor
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
             , IFrentSafetyJob
 #endif
-            where TJob : unmanaged
         {
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
-            FrentJobSafety.PendingJob pending = EndAccessIntoWrapper(ref wrapper, ref block, in world);
+            FrentJobSafety.PendingJob pending = EndAccessIntoWrapper(ref wrapper, ref payload, in world);
 #endif
             JobHandle work;
             try
             {
-                work = wrapper.Schedule(block.ChunkCount, 1, dependsOn);
+                // One parallel-for index per batch of chunks (FrentJobBatching), so innerloopBatchCount stays 1.
+                work = wrapper.Schedule(batchCount, 1, dependsOn);
             }
             catch
             {
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
                 FrentJobSafety.Abandon(ref pending);
 #endif
-                block.FreeNow();
+                payload.FreeNow();
                 throw;
             }
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
             FrentJobSafety.Scheduled(ref pending, in world, work);
 #endif
-            return block.FreeAfter(work);
+            return payload.FreeAfter(work);
         }
 
-        static void RunWrapper<TWrapper, TJob>(TWrapper wrapper, ref JobBlock<TJob> block, in NativeWorld world)
-            where TWrapper : struct, IJobParallelFor
-#if ENABLE_UNITY_COLLECTIONS_CHECKS
-            , IFrentSafetyJob
-#endif
-            where TJob : unmanaged
+        static JobHandle ScheduleChunkWrapper<TJob>(ChunkJobParallel<TJob> wrapper, ref JobPayload payload, in NativeWorld world, int chunkCount, JobHandle dependsOn)
+            where TJob : unmanaged, IChunkJob
+            => ScheduleWrapper(wrapper, ref payload, in world, FrentJobBatching.BatchCount(chunkCount, wrapper.ChunksPerBatch), dependsOn);
+
+        static void RunWrapper<TJob>(ChunkJobParallel<TJob> wrapper, ref JobPayload payload, in NativeWorld world, int chunkCount)
+            where TJob : unmanaged, IChunkJob
         {
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
-            FrentJobSafety.PendingJob pending = EndAccessIntoWrapper(ref wrapper, ref block, in world);
+            FrentJobSafety.PendingJob pending = EndAccessIntoWrapper(ref wrapper, ref payload, in world);
 #endif
             try
             {
-                wrapper.Run(block.ChunkCount);
+                wrapper.Run(FrentJobBatching.BatchCount(chunkCount, wrapper.ChunksPerBatch));
             }
             finally
             {
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
                 FrentJobSafety.Abandon(ref pending);
 #endif
-                block.FreeNow();
+                payload.FreeNow();
             }
         }
 
-        static ChunkJob<TJob> SingleThreaded<TJob>(ref JobBlock<TJob> block)
+        static ChunkJob<TJob> SingleThreaded<TJob>(in JobPayload payload, int chunkCount)
             where TJob : unmanaged, IChunkJob
         {
-            return new ChunkJob<TJob> { JobData = block.JobData, Query = block.Query, ChunkCount = block.ChunkCount };
+            return new ChunkJob<TJob> { Payload = payload, ChunkCount = chunkCount };
         }
 
         // The IJob twin of ScheduleWrapper: the same safety steps (EndAccessIntoWrapper, then Scheduled or Abandon), only
         // the Unity schedule call differs.
-        static JobHandle ScheduleSingleThreadedWrapper<TWrapper, TJob>(TWrapper wrapper, ref JobBlock<TJob> block, in NativeWorld world, JobHandle dependsOn)
+        static JobHandle ScheduleSingleThreadedWrapper<TWrapper>(TWrapper wrapper, ref JobPayload payload, in NativeWorld world, JobHandle dependsOn)
             where TWrapper : struct, IJob
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
             , IFrentSafetyJob
 #endif
-            where TJob : unmanaged
         {
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
-            FrentJobSafety.PendingJob pending = EndAccessIntoWrapper(ref wrapper, ref block, in world);
+            FrentJobSafety.PendingJob pending = EndAccessIntoWrapper(ref wrapper, ref payload, in world);
 #endif
             JobHandle work;
             try
@@ -354,17 +395,18 @@ namespace Frent.Native.UnityBridge
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
                 FrentJobSafety.Abandon(ref pending);
 #endif
-                block.FreeNow();
+                payload.FreeNow();
                 throw;
             }
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
             FrentJobSafety.Scheduled(ref pending, in world, work);
 #endif
-            return block.FreeAfter(work);
+            return payload.FreeAfter(work);
         }
 
-        // The IJob twin of RunWrapper; also copies the job struct's final state back to the caller.
-        static void RunSingleThreadedWrapper<TWrapper, TJob>(TWrapper wrapper, ref JobBlock<TJob> block, in NativeWorld world, ref TJob job)
+        // The IJob twin of RunWrapper; also copies the job struct's final state back to the caller from the payload block
+        // (the Run callers force one: Run executes a copy of the wrapper, so an inline job could not be read back).
+        static void RunSingleThreadedWrapper<TWrapper, TJob>(TWrapper wrapper, ref JobPayload payload, in NativeWorld world, ref TJob job)
             where TWrapper : struct, IJob
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
             , IFrentSafetyJob
@@ -372,28 +414,27 @@ namespace Frent.Native.UnityBridge
             where TJob : unmanaged
         {
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
-            FrentJobSafety.PendingJob pending = EndAccessIntoWrapper(ref wrapper, ref block, in world);
+            FrentJobSafety.PendingJob pending = EndAccessIntoWrapper(ref wrapper, ref payload, in world);
 #endif
             try
             {
                 wrapper.Run();
-                job = *block.JobData;
+                job = *payload.ExternalJob<TJob>();
             }
             finally
             {
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
                 FrentJobSafety.Abandon(ref pending);
 #endif
-                block.FreeNow();
+                payload.FreeNow();
             }
         }
 
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
         // Ends the access set begun by a Begin*Access helper and hands the wrapper its tokens. If the world refuses the
-        // access (a structure change while jobs ran), the job block is freed before the exception leaves.
-        static FrentJobSafety.PendingJob EndAccessIntoWrapper<TWrapper, TJob>(ref TWrapper wrapper, ref JobBlock<TJob> block, in NativeWorld world)
+        // access (a structure change while jobs ran), a payload block is freed before the exception leaves.
+        static FrentJobSafety.PendingJob EndAccessIntoWrapper<TWrapper>(ref TWrapper wrapper, ref JobPayload payload, in NativeWorld world)
             where TWrapper : struct, IFrentSafetyJob
-            where TJob : unmanaged
         {
             FrentJobSafety.PendingJob pending;
             try
@@ -402,7 +443,7 @@ namespace Frent.Native.UnityBridge
             }
             catch
             {
-                block.FreeNow();
+                payload.FreeNow();
                 throw;
             }
             wrapper.SetSafety(in pending.Slots);

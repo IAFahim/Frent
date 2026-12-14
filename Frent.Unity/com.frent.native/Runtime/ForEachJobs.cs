@@ -4,6 +4,15 @@ using Unity.Jobs;
 
 namespace Frent.Native.UnityBridge
 {
+    // The ForEach wrappers. Each parallel-for index is one batch of ChunksPerBatch consecutive chunks of the query
+    // (FrentJobBatching). Per chunk: a fresh copy of your job struct, one call per row, then the written columns are marked
+    // changed with the world version read at schedule time. Chunks without rows are skipped (no copy, no version bump).
+    //
+    // The row loops take the columns as [NoAlias] pointers: distinct columns of one chunk never overlap (the schedule
+    // extensions refuse a ForEach whose type arguments repeat), so Burst can vectorize without runtime overlap checks.
+    // Your Execute must therefore not reach the columns it gets by ref through another pointer as well, for example a
+    // ComponentLookup of one of those types (Unity's safety checks cannot see that: the job holds the write right once).
+
     [BurstCompile]
     public unsafe struct ForEachJob<TJob, T1> : IJobParallelFor
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
@@ -12,8 +21,10 @@ namespace Frent.Native.UnityBridge
         where TJob : unmanaged, IForEach<T1>
         where T1 : unmanaged
     {
-        [NativeDisableUnsafePtrRestriction] public TJob* JobData;
-        [NativeDisableUnsafePtrRestriction] public NativeQuery* Query;
+        /// <summary>The query and your job struct (see <see cref="JobPayload"/>).</summary>
+        public JobPayload Payload;
+        public int ChunkCount;
+        public int ChunksPerBatch;
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
         public FrentJobSafetySlots Safety;
 
@@ -22,15 +33,36 @@ namespace Frent.Native.UnityBridge
         public ComponentType Column1;
         public uint ChangeVersion;
 
-        public void Execute(int chunkIndexInQuery)
+        public void Execute(int batchIndex)
         {
-            ChunkView chunk = Query->GetChunk(chunkIndexInQuery);
-            T1* rows1 = chunk.GetComponents<T1>(Column1);
-            TJob jobForThisChunk = *JobData;
-            int rowCount = chunk.Count;
+            int begin = batchIndex * ChunksPerBatch;
+            int end = begin + ChunksPerBatch;
+            if (end > ChunkCount)
+                end = ChunkCount;
+            ComponentType column1 = Column1;
+            uint version = ChangeVersion;
+            fixed (ulong* inline = Payload.Inline)
+            {
+                byte* data = Payload.External != null ? Payload.External : (byte*)inline;
+                NativeQuery* query = (NativeQuery*)data;
+                TJob* job = (TJob*)(data + JobPayload.JobOffset);
+                for (int chunkIndexInQuery = begin; chunkIndexInQuery < end; chunkIndexInQuery++)
+                {
+                    ChunkView chunk = query->GetChunk(chunkIndexInQuery);
+                    int rowCount = chunk.Count;
+                    if (rowCount <= 0)
+                        continue;
+                    TJob jobForThisChunk = *job;
+                    Rows(ref jobForThisChunk, chunk.GetComponents<T1>(column1), rowCount);
+                    chunk.MarkChanged(column1, version);
+                }
+            }
+        }
+
+        static void Rows([NoAlias] ref TJob job, [NoAlias] T1* rows1, int rowCount)
+        {
             for (int row = 0; row < rowCount; row++)
-                jobForThisChunk.Execute(ref rows1[row]);
-            chunk.MarkChanged(Column1, ChangeVersion);
+                job.Execute(ref rows1[row]);
         }
     }
 
@@ -43,8 +75,10 @@ namespace Frent.Native.UnityBridge
         where T1 : unmanaged
         where T2 : unmanaged
     {
-        [NativeDisableUnsafePtrRestriction] public TJob* JobData;
-        [NativeDisableUnsafePtrRestriction] public NativeQuery* Query;
+        /// <summary>The query and your job struct (see <see cref="JobPayload"/>).</summary>
+        public JobPayload Payload;
+        public int ChunkCount;
+        public int ChunksPerBatch;
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
         public FrentJobSafetySlots Safety;
 
@@ -54,17 +88,38 @@ namespace Frent.Native.UnityBridge
         public ComponentType Column2;
         public uint ChangeVersion;
 
-        public void Execute(int chunkIndexInQuery)
+        public void Execute(int batchIndex)
         {
-            ChunkView chunk = Query->GetChunk(chunkIndexInQuery);
-            T1* rows1 = chunk.GetComponents<T1>(Column1);
-            T2* rows2 = chunk.GetComponents<T2>(Column2);
-            TJob jobForThisChunk = *JobData;
-            int rowCount = chunk.Count;
+            int begin = batchIndex * ChunksPerBatch;
+            int end = begin + ChunksPerBatch;
+            if (end > ChunkCount)
+                end = ChunkCount;
+            ComponentType column1 = Column1;
+            ComponentType column2 = Column2;
+            uint version = ChangeVersion;
+            fixed (ulong* inline = Payload.Inline)
+            {
+                byte* data = Payload.External != null ? Payload.External : (byte*)inline;
+                NativeQuery* query = (NativeQuery*)data;
+                TJob* job = (TJob*)(data + JobPayload.JobOffset);
+                for (int chunkIndexInQuery = begin; chunkIndexInQuery < end; chunkIndexInQuery++)
+                {
+                    ChunkView chunk = query->GetChunk(chunkIndexInQuery);
+                    int rowCount = chunk.Count;
+                    if (rowCount <= 0)
+                        continue;
+                    TJob jobForThisChunk = *job;
+                    Rows(ref jobForThisChunk, chunk.GetComponents<T1>(column1), chunk.GetComponents<T2>(column2), rowCount);
+                    chunk.MarkChanged(column1, version);
+                    chunk.MarkChanged(column2, version);
+                }
+            }
+        }
+
+        static void Rows([NoAlias] ref TJob job, [NoAlias] T1* rows1, [NoAlias] T2* rows2, int rowCount)
+        {
             for (int row = 0; row < rowCount; row++)
-                jobForThisChunk.Execute(ref rows1[row], ref rows2[row]);
-            chunk.MarkChanged(Column1, ChangeVersion);
-            chunk.MarkChanged(Column2, ChangeVersion);
+                job.Execute(ref rows1[row], ref rows2[row]);
         }
     }
 
@@ -78,8 +133,10 @@ namespace Frent.Native.UnityBridge
         where T2 : unmanaged
         where T3 : unmanaged
     {
-        [NativeDisableUnsafePtrRestriction] public TJob* JobData;
-        [NativeDisableUnsafePtrRestriction] public NativeQuery* Query;
+        /// <summary>The query and your job struct (see <see cref="JobPayload"/>).</summary>
+        public JobPayload Payload;
+        public int ChunkCount;
+        public int ChunksPerBatch;
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
         public FrentJobSafetySlots Safety;
 
@@ -90,19 +147,40 @@ namespace Frent.Native.UnityBridge
         public ComponentType Column3;
         public uint ChangeVersion;
 
-        public void Execute(int chunkIndexInQuery)
+        public void Execute(int batchIndex)
         {
-            ChunkView chunk = Query->GetChunk(chunkIndexInQuery);
-            T1* rows1 = chunk.GetComponents<T1>(Column1);
-            T2* rows2 = chunk.GetComponents<T2>(Column2);
-            T3* rows3 = chunk.GetComponents<T3>(Column3);
-            TJob jobForThisChunk = *JobData;
-            int rowCount = chunk.Count;
+            int begin = batchIndex * ChunksPerBatch;
+            int end = begin + ChunksPerBatch;
+            if (end > ChunkCount)
+                end = ChunkCount;
+            ComponentType column1 = Column1;
+            ComponentType column2 = Column2;
+            ComponentType column3 = Column3;
+            uint version = ChangeVersion;
+            fixed (ulong* inline = Payload.Inline)
+            {
+                byte* data = Payload.External != null ? Payload.External : (byte*)inline;
+                NativeQuery* query = (NativeQuery*)data;
+                TJob* job = (TJob*)(data + JobPayload.JobOffset);
+                for (int chunkIndexInQuery = begin; chunkIndexInQuery < end; chunkIndexInQuery++)
+                {
+                    ChunkView chunk = query->GetChunk(chunkIndexInQuery);
+                    int rowCount = chunk.Count;
+                    if (rowCount <= 0)
+                        continue;
+                    TJob jobForThisChunk = *job;
+                    Rows(ref jobForThisChunk, chunk.GetComponents<T1>(column1), chunk.GetComponents<T2>(column2), chunk.GetComponents<T3>(column3), rowCount);
+                    chunk.MarkChanged(column1, version);
+                    chunk.MarkChanged(column2, version);
+                    chunk.MarkChanged(column3, version);
+                }
+            }
+        }
+
+        static void Rows([NoAlias] ref TJob job, [NoAlias] T1* rows1, [NoAlias] T2* rows2, [NoAlias] T3* rows3, int rowCount)
+        {
             for (int row = 0; row < rowCount; row++)
-                jobForThisChunk.Execute(ref rows1[row], ref rows2[row], ref rows3[row]);
-            chunk.MarkChanged(Column1, ChangeVersion);
-            chunk.MarkChanged(Column2, ChangeVersion);
-            chunk.MarkChanged(Column3, ChangeVersion);
+                job.Execute(ref rows1[row], ref rows2[row], ref rows3[row]);
         }
     }
 
@@ -114,8 +192,10 @@ namespace Frent.Native.UnityBridge
         where TJob : unmanaged, IForEachWithEntity<T1>
         where T1 : unmanaged
     {
-        [NativeDisableUnsafePtrRestriction] public TJob* JobData;
-        [NativeDisableUnsafePtrRestriction] public NativeQuery* Query;
+        /// <summary>The query and your job struct (see <see cref="JobPayload"/>).</summary>
+        public JobPayload Payload;
+        public int ChunkCount;
+        public int ChunksPerBatch;
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
         public FrentJobSafetySlots Safety;
 
@@ -124,16 +204,36 @@ namespace Frent.Native.UnityBridge
         public ComponentType Column1;
         public uint ChangeVersion;
 
-        public void Execute(int chunkIndexInQuery)
+        public void Execute(int batchIndex)
         {
-            ChunkView chunk = Query->GetChunk(chunkIndexInQuery);
-            var entities = chunk.Entities;
-            T1* rows1 = chunk.GetComponents<T1>(Column1);
-            TJob jobForThisChunk = *JobData;
-            int rowCount = chunk.Count;
+            int begin = batchIndex * ChunksPerBatch;
+            int end = begin + ChunksPerBatch;
+            if (end > ChunkCount)
+                end = ChunkCount;
+            ComponentType column1 = Column1;
+            uint version = ChangeVersion;
+            fixed (ulong* inline = Payload.Inline)
+            {
+                byte* data = Payload.External != null ? Payload.External : (byte*)inline;
+                NativeQuery* query = (NativeQuery*)data;
+                TJob* job = (TJob*)(data + JobPayload.JobOffset);
+                for (int chunkIndexInQuery = begin; chunkIndexInQuery < end; chunkIndexInQuery++)
+                {
+                    ChunkView chunk = query->GetChunk(chunkIndexInQuery);
+                    int rowCount = chunk.Count;
+                    if (rowCount <= 0)
+                        continue;
+                    TJob jobForThisChunk = *job;
+                    Rows(ref jobForThisChunk, chunk.Entities, chunk.GetComponents<T1>(column1), rowCount);
+                    chunk.MarkChanged(column1, version);
+                }
+            }
+        }
+
+        static void Rows([NoAlias] ref TJob job, ChunkEntities entities, [NoAlias] T1* rows1, int rowCount)
+        {
             for (int row = 0; row < rowCount; row++)
-                jobForThisChunk.Execute(entities[row], ref rows1[row]);
-            chunk.MarkChanged(Column1, ChangeVersion);
+                job.Execute(entities[row], ref rows1[row]);
         }
     }
 
@@ -146,8 +246,10 @@ namespace Frent.Native.UnityBridge
         where T1 : unmanaged
         where T2 : unmanaged
     {
-        [NativeDisableUnsafePtrRestriction] public TJob* JobData;
-        [NativeDisableUnsafePtrRestriction] public NativeQuery* Query;
+        /// <summary>The query and your job struct (see <see cref="JobPayload"/>).</summary>
+        public JobPayload Payload;
+        public int ChunkCount;
+        public int ChunksPerBatch;
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
         public FrentJobSafetySlots Safety;
 
@@ -157,18 +259,38 @@ namespace Frent.Native.UnityBridge
         public ComponentType Column2;
         public uint ChangeVersion;
 
-        public void Execute(int chunkIndexInQuery)
+        public void Execute(int batchIndex)
         {
-            ChunkView chunk = Query->GetChunk(chunkIndexInQuery);
-            var entities = chunk.Entities;
-            T1* rows1 = chunk.GetComponents<T1>(Column1);
-            T2* rows2 = chunk.GetComponents<T2>(Column2);
-            TJob jobForThisChunk = *JobData;
-            int rowCount = chunk.Count;
+            int begin = batchIndex * ChunksPerBatch;
+            int end = begin + ChunksPerBatch;
+            if (end > ChunkCount)
+                end = ChunkCount;
+            ComponentType column1 = Column1;
+            ComponentType column2 = Column2;
+            uint version = ChangeVersion;
+            fixed (ulong* inline = Payload.Inline)
+            {
+                byte* data = Payload.External != null ? Payload.External : (byte*)inline;
+                NativeQuery* query = (NativeQuery*)data;
+                TJob* job = (TJob*)(data + JobPayload.JobOffset);
+                for (int chunkIndexInQuery = begin; chunkIndexInQuery < end; chunkIndexInQuery++)
+                {
+                    ChunkView chunk = query->GetChunk(chunkIndexInQuery);
+                    int rowCount = chunk.Count;
+                    if (rowCount <= 0)
+                        continue;
+                    TJob jobForThisChunk = *job;
+                    Rows(ref jobForThisChunk, chunk.Entities, chunk.GetComponents<T1>(column1), chunk.GetComponents<T2>(column2), rowCount);
+                    chunk.MarkChanged(column1, version);
+                    chunk.MarkChanged(column2, version);
+                }
+            }
+        }
+
+        static void Rows([NoAlias] ref TJob job, ChunkEntities entities, [NoAlias] T1* rows1, [NoAlias] T2* rows2, int rowCount)
+        {
             for (int row = 0; row < rowCount; row++)
-                jobForThisChunk.Execute(entities[row], ref rows1[row], ref rows2[row]);
-            chunk.MarkChanged(Column1, ChangeVersion);
-            chunk.MarkChanged(Column2, ChangeVersion);
+                job.Execute(entities[row], ref rows1[row], ref rows2[row]);
         }
     }
 }
