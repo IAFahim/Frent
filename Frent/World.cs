@@ -100,8 +100,6 @@ public partial class World : IDisposable
 
     internal FastStack<QueryImpl> QueryCache = new FastStack<QueryImpl>(4);
     private Action<ushort>? _queryDisposeCallbacks;
-    internal CountdownEvent SharedCountdown => _sharedCountdown;
-    private CountdownEvent _sharedCountdown = new(0);
     internal FastStack<ArchetypeID> EnabledArchetypes = FastStack<ArchetypeID>.Create(16);
 
     // -1: normal state
@@ -746,7 +744,6 @@ public partial class World : IDisposable
             EntityTable.Dispose();
             _queryDisposeCallbacks?.Invoke(WorldID);
             _queryDisposeCallbacks = null;
-            _sharedCountdown.Dispose();
         }
     }
 
