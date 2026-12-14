@@ -931,12 +931,16 @@ public partial class World : IDisposable
     // this is an id assigned to an entity like EntityID
     // that is used to get all link info
     private int _nextLinkID = 1;
-    private FastStack<int> _recycledLinkIDs = FastStack<int>.Create(4);
+    private int _recycledLinkID;
 
     internal int CreateLinkID()
     {
-        if (_recycledLinkIDs.TryPop(out int recycled))
+        int recycled = _recycledLinkID;
+        if (recycled != 0)
+        {
+            _recycledLinkID = _associatedLinks[recycled].Reuse();
             return recycled;
+        }
 
         int newId = _nextLinkID++;
         _associatedLinks.GetOrGrow(newId);
@@ -952,8 +956,8 @@ public partial class World : IDisposable
     internal void RecycleLinkID(int linkID)
     {
         Debug.Assert(linkID != 0);
-        _associatedLinks[linkID].Clear();
-        _recycledLinkIDs.Push(linkID);
+        _associatedLinks[linkID].Recycle(_recycledLinkID);
+        _recycledLinkID = linkID;
     }
 
     internal void UpdateLinkReferences(int worldLinkId, Archetype archetype, int row)
