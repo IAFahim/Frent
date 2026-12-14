@@ -226,8 +226,10 @@ This section records the choices made while implementing the contract above. See
   `id = slot << 23 | n`, so each writer numbers its own creates without sharing a counter.
 * **Command buffer playback**: each slot is cut into runs of equal sort key; runs are merged with a stable sort by key
   (direct commands first, ties in slot order), giving one array of command pointers. When every command is a Set (or the
-  key marker) the fast path writes values in place and bumps column versions. Otherwise commands are grouped per entity in
-  an open-addressing map (16-byte entries); each group walks the archetype add/remove edges without moving the entity,
+  key marker) the fast path writes values in place and bumps column versions. When there is no create and a bitmap over
+  entity indices (used only when it is no bigger than the map) shows every command touches a different entity, each
+  command is played as its own group without a map. Otherwise commands are grouped per entity in an open-addressing map
+  (16-byte entries); each group walks the archetype add/remove edges without moving the entity,
   buffers the values, and then does one create, move or destroy and writes the values into the final row, so an entity
   changes archetype at most once per playback. Semantics match running the commands one by one: Add of a present type
   sets the value, Remove of an absent type is a no-op, Destroy of a dead entity is a no-op, any other command on a dead

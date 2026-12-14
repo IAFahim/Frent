@@ -11,7 +11,7 @@ Burst compiler. It sits beside managed Frent and does not depend on it.
   allocate on the GC heap. The tests check this with `GC.GetAllocatedBytesForCurrentThread`.
 * `DESIGN.md` is the API contract. Its "As built" section lists the implementation choices and the small deviations.
 * `Frent.Native.Perf/results-native.md` holds the benchmark numbers. The harness mirrors `Frent.Perf`.
-  `results-mt-*.md` hold the multithreading, command buffer and system numbers (`-- --mt <label>`).
+  `results-mt.md` holds the multithreading, command buffer and system numbers (`-- --mt <label>`).
 
 ## Quick start
 
@@ -243,4 +243,7 @@ by reading `ComponentType<T>.Value` once on the main thread.
 * Queries and archetypes are never freed before the world is disposed. Empty chunks are pooled until `TrimFreeChunks()`.
 * `ScheduleParallel` on the `netstandard2.1` build allocates one small object per helper thread, through the
   `WaitCallback` overload. The `net8.0` and `net10.0` builds do not allocate.
+* `SystemScheduler` is .NET-side orchestration, not a Burst path: it allocates a small work item each time it wakes a
+  pool thread, and a run costs about 4 microseconds for 8 empty systems on the test machine (mostly per-system command
+  buffer bookkeeping), so it suits tens of systems per frame, not thousands.
 * At most 128 components per archetype, 16 types per query list and 65,535 registered component types.
