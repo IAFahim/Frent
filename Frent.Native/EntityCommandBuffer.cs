@@ -21,12 +21,19 @@ namespace Frent.Native
     /// the buffer and keeps its memory for reuse until <see cref="Dispose"/> or <see cref="ClearAndRelease"/>.
     /// </para>
     /// </summary>
-    public unsafe partial struct EntityCommandBuffer : IDisposable
+    public unsafe partial struct EntityCommandBuffer : IDisposable, IEcbMarkable
     {
         /// <summary>Number of per-thread buffers (valid thread indices for <see cref="ParallelWriter.ForThread"/>).</summary>
         public const int ThreadSlotCount = EcbOps.ThreadSlots;
 
         internal EcbData* _data;
+
+        readonly object IEcbMarkable.WithEcbMarker(IntPtr data)
+        {
+            EntityCommandBuffer copy = this;
+            copy._data = (EcbData*)data;
+            return copy;
+        }
 
         internal EntityCommandBuffer(NativeAllocator allocator) => _data = EcbOps.Create(allocator);
 
@@ -174,7 +181,7 @@ namespace Frent.Native
         /// </para>
         /// The overloads that take a <see cref="ComponentType"/> are Burst-safe; the others read <see cref="ComponentType{T}"/>.
         /// </summary>
-        public readonly partial struct ParallelWriter
+        public readonly partial struct ParallelWriter : IEcbMarkable
         {
             private readonly EcbData* _data;
             private readonly int _slot; // 0 = unbound (lane picked by sort key); otherwise a thread slot
@@ -184,6 +191,8 @@ namespace Frent.Native
                 _data = data;
                 _slot = slot;
             }
+
+            object IEcbMarkable.WithEcbMarker(IntPtr data) => new ParallelWriter((EcbData*)data, _slot);
 
             /// <summary>True when bound to a per-thread buffer by <see cref="ForThread"/>.</summary>
             public bool IsThreadBound => _slot != 0;

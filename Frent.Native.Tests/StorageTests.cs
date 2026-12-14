@@ -253,6 +253,8 @@ public unsafe class StorageTests : WorldTest
     [Test]
     public void ConcurrentRegistrationIsConsistent()
     {
+        if (!System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported)
+            Assert.Ignore("FromType of a type never used as ComponentType<T> needs runtime generics, which ahead-of-time runtimes lack.");
         var results = new ComponentType[8][];
         Parallel.For(0, 8, i =>
         {

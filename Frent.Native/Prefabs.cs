@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Threading;
@@ -115,8 +116,7 @@ namespace Frent.Native
                     Type? t = TypeRegistry.GetManagedType(typeIndex);
                     if (t != null && typeof(IBufferElementData).IsAssignableFrom(t))
                     {
-                        MethodInfo m = typeof(EntityReferences).GetMethod(nameof(Discover), BindingFlags.NonPublic | BindingFlags.Static)!;
-                        r = (int[])m.MakeGenericMethod(t).Invoke(null, null)!;
+                        r = TypeRegistry.Ops(t).DiscoverEntityOffsets();
                     }
                 }
                 s_resolved[typeIndex] = r;
@@ -151,6 +151,7 @@ namespace Frent.Native
             return result.ToArray();
         }
 
+        [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "Component types keep their fields through the ComponentType<T> annotation; nested structs need rd.xml on NativeAOT (documented).")]
         private static void Collect(Type type, List<FieldInfo> prefix, List<FieldInfo[]> paths, int depth)
         {
             if (depth > 16) return;

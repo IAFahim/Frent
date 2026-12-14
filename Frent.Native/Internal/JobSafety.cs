@@ -1,5 +1,6 @@
 #if FRENT_SAFETY
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -196,7 +197,7 @@ namespace Frent.Native
     /// marker into each field of a boxed default value and searching the unboxed bytes, so readonly fields work too and
     /// scheduling reads them with pointer code (no allocation).
     /// </summary>
-    internal static unsafe class SafetyLayout<T>
+    internal static unsafe class SafetyLayout<[DynamicallyAccessedMembers(TypeRegistry.ReflectedFields)] T>
     {
         public static readonly int[] Lookups;
         public static readonly int[] Ecbs;
@@ -227,6 +228,7 @@ namespace Frent.Native
         private const int LookupMagic = 0x6A0B5AFE;
         private const BindingFlags Fields = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
+        [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "Job structs keep their fields through the SafetyLayout<T> annotation; lookups nested in user structs inside a job need rd.xml on NativeAOT.")]
         public static void Collect(Type t, List<FieldInfo> path, List<FieldInfo[]> lookups, List<FieldInfo[]> ecbs, int depth)
         {
             if (depth > 12) return;
@@ -257,19 +259,8 @@ namespace Frent.Native
             FieldInfo f = path[i];
             object child = f.GetValue(box)!;
             if (i < path.Length - 1) Mark(child, path, i + 1, k, ecb);
-            else if (ecb)
-            {
-                FieldInfo data = f.FieldType.GetField("_data", Fields)!;
-                data.SetValue(child, Pointer.Box((void*)EcbMarker(k), data.FieldType));
-            }
-            else
-            {
-                FieldInfo sf = f.FieldType.GetField("_safety", Fields)!;
-                object s = sf.GetValue(child)!;
-                typeof(LookupSafety).GetField(nameof(LookupSafety.TypeIndex))!.SetValue(s, 0x5AFE0000 | k);
-                typeof(LookupSafety).GetField(nameof(LookupSafety.Flags))!.SetValue(s, LookupMagic);
-                sf.SetValue(child, s);
-            }
+            else if (ecb) child = ((IEcbMarkable)child).WithEcbMarker((IntPtr)EcbMarker(k));
+            else child = ((ISafetyMarkable)child).WithSafetyMarker(0x5AFE0000 | k, LookupMagic);
             f.SetValue(box, child);
         }
 

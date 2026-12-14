@@ -14,6 +14,11 @@
     <PackageDescription>Fully unmanaged, Burst-compatible archetype ECS core for Frent.</PackageDescription>
   </PropertyGroup>
 
+  <!-- Trim and ahead-of-time analyzers: keep the core safe for NativeAOT and IL2CPP (no runtime code generation). -->
+  <PropertyGroup Condition="'$(TargetFramework)' != 'netstandard2.1'">
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
   <!-- Job-callable safety checks: on in Debug, off in Release (no branches in release hot paths).
        FRENT_NATIVE_CHECKS: bounds, liveness and read-only checks. FRENT_SAFETY: job conflict detection (Internal/JobSafety.cs). -->
   <PropertyGroup Condition="'$(Configuration)' == 'Debug'">

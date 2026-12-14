@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Text;
@@ -160,14 +161,22 @@ namespace Frent.Native
         {
             var paths = new List<FieldPath>();
             Collect(t, new List<FieldInfo>(), "", paths, 0, 0);
-            int size = SizeOf(t);
+            TypeRegistry.TypeOps ops = TypeRegistry.Ops(t);
+            int size = ops.Size;
             var leaves = new List<Leaf>();
-            MethodInfo probe = typeof(TypeIdentity).GetMethod(nameof(ProbeOffset), BindingFlags.NonPublic | BindingFlags.Static)!.MakeGenericMethod(t);
             foreach (FieldPath p in paths)
             {
                 int offset = -1;
-                try { offset = (int)probe.Invoke(null, new object[] { p.Fields })!; }
-                catch (Exception) { offset = -1; } // a field reflection cannot set (function pointer): the layout still hashes its path and type
+                try { offset = ops.ProbeOffset(p.Fields); }
+                catch (Exception) when (p.Role == 0) { offset = -1; } // a field reflection cannot set (function pointer): the layout still hashes its path and type
+                catch (Exception ex)
+                {
+                    // An Entity or blob pointer at an unknown offset would be written as a raw value and come back dangling.
+                    throw new NotSupportedException($"Cannot find the byte offset of {t.FullName}.{p.Label} ({(p.Role == 1 ? "an Entity" : "a blob reference")}) " +
+                        "through reflection on this runtime. Ahead-of-time compilers (NativeAOT) only keep field accessors for component types used " +
+                        "through ComponentType<T>, not for the structs nested inside them: list the nested struct types in an rd.xml " +
+                        "(Dynamic=\"Required All\") or root their assembly.", ex);
+                }
                 leaves.Add(new Leaf { Path = p.Label, TypeDesc = p.TypeDesc, Offset = offset });
                 if (offset >= 0 && p.Role == 1) entity.Add(offset);
                 if (offset >= 0 && p.Role == 2) blob.Add(offset);
@@ -181,14 +190,7 @@ namespace Frent.Native
             fixed (byte* b = bytes) return BlobHash.Compute(b, bytes.Length);
         }
 
-        private static int SizeOf(Type t)
-        {
-            MethodInfo m = typeof(TypeIdentity).GetMethod(nameof(SizeOfT), BindingFlags.NonPublic | BindingFlags.Static)!.MakeGenericMethod(t);
-            return (int)m.Invoke(null, null)!;
-        }
-
-        private static int SizeOfT<T>() where T : unmanaged => sizeof(T);
-
+        [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "Component types keep their fields through the ComponentType<T> annotation; an Entity or blob field that cannot be probed throws.")]
         private static void Collect(Type type, List<FieldInfo> prefix, string label, List<FieldPath> paths, int depth, int role)
         {
             if (depth > 16) return;
@@ -247,7 +249,7 @@ namespace Frent.Native
         }
 
         /// <summary>Byte offset of a leaf field: writes a pattern with no zero byte into it and finds the first changed byte.</summary>
-        private static int ProbeOffset<T>(FieldInfo[] path) where T : unmanaged
+        internal static int ProbeOffset<T>(FieldInfo[] path) where T : unmanaged
         {
             object boxed = default(T);
             SetPath(boxed, path, 0, Pattern(path[path.Length - 1].FieldType));
@@ -282,7 +284,7 @@ namespace Frent.Native
             if (t == typeof(float)) return BitConverter.Int32BitsToSingle(0x7F7F7F7F);
             if (t == typeof(double)) return BitConverter.Int64BitsToDouble(0x7F7F7F7F7F7F7F7F);
             if (t == typeof(IntPtr)) return new IntPtr(-1);
-            if (t == typeof(UIntPtr)) return new UIntPtr(ulong.MaxValue);
+            if (t == typeof(UIntPtr)) return new UIntPtr(uint.MaxValue); // ulong.MaxValue overflows on 32-bit; any non-zero low byte finds the offset
             throw new NotSupportedException();
         }
 
@@ -304,6 +306,7 @@ namespace Frent.Native
         /// Finds the managed type of a stable name: the custom resolver first, then the component types registered so far,
         /// then (non-generic names) the loaded assemblies, the named assembly first. Null when none matches.
         /// </summary>
+        [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Registered types and the custom resolver come first; loading by name is a last resort that returns null when trimmed.")]
         public static Type? Resolve(string name, string assembly, Func<string, Type?>? resolver)
         {
             if (resolver != null)
@@ -341,6 +344,8 @@ namespace Frent.Native
             return null;
         }
 
+        [UnconditionalSuppressMessage("Trimming", "IL2055", Justification = "Only reached for keyed types not registered yet; registered ones resolve earlier.")]
+        [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Only reached for keyed types not registered yet; registered ones resolve earlier.")]
         private static Type? ResolveWrapped(string name, string assembly, Func<string, Type?>? resolver, string prefix, Type definition)
         {
             if (!name.StartsWith(prefix, StringComparison.Ordinal) || !name.EndsWith("]", StringComparison.Ordinal)) return null;

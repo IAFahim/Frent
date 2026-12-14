@@ -8,7 +8,7 @@ namespace Frent.Native
     /// global version at that time. Valid until the next structural change of the world. Concurrent reads are safe;
     /// concurrent writes are safe when every job writes distinct entities.
     /// </summary>
-    public unsafe struct ComponentLookup<T> where T : unmanaged
+    public unsafe struct ComponentLookup<T> : ISafetyMarkable where T : unmanaged
     {
         private readonly WorldData* _world;
         private readonly int _typeIndex;
@@ -17,6 +17,16 @@ namespace Frent.Native
 #if FRENT_SAFETY
         internal LookupSafety _safety; // safety builds only: marked InJob in the copy a scheduled job runs with
 #endif
+
+        readonly object ISafetyMarkable.WithSafetyMarker(int typeIndex, int flags)
+        {
+            ComponentLookup<T> copy = this;
+#if FRENT_SAFETY
+            copy._safety.TypeIndex = typeIndex;
+            copy._safety.Flags = flags;
+#endif
+            return copy;
+        }
 
         internal ComponentLookup(WorldData* world, ComponentType type, bool readOnly)
         {

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Threading;
 
@@ -188,9 +189,9 @@ namespace Frent.Native
     /// Static per-type cache of a component's <see cref="ComponentType"/>. Registers the type on first use (thread-safe).
     /// Main thread / managed code only: Burst jobs must use a <see cref="ComponentType"/> value captured beforehand.
     /// </summary>
-    public static class ComponentType<T> where T : unmanaged
+    public static class ComponentType<[DynamicallyAccessedMembers(TypeRegistry.ReflectedFields)] T> where T : unmanaged
     {
-        private static readonly ComponentType s_value = TypeRegistry.Register(typeof(T));
+        private static readonly ComponentType s_value = TypeRegistry.Register<T>();
 
         /// <summary>The registered component type for <typeparamref name="T"/>.</summary>
         public static ComponentType Value => s_value;
@@ -201,11 +202,11 @@ namespace Frent.Native
     /// <see cref="ComponentType{T}"/> when <typeparamref name="T"/> implements <see cref="ISharedComponentData"/>; otherwise a
     /// separate type index, so the struct can also be used as a regular component). Main thread only.
     /// </summary>
-    public static class SharedComponentType<T> where T : unmanaged
+    public static class SharedComponentType<[DynamicallyAccessedMembers(TypeRegistry.ReflectedFields)] T> where T : unmanaged
     {
         private static readonly ComponentType s_value = typeof(ISharedComponentData).IsAssignableFrom(typeof(T))
             ? ComponentType<T>.Value
-            : TypeRegistry.Register(typeof(SharedComponentKey<T>));
+            : TypeRegistry.RegisterKeyed<T, SharedComponentKey<T>>();
 
         /// <summary>The registered shared component type for <typeparamref name="T"/>.</summary>
         public static ComponentType Value => s_value;
@@ -216,9 +217,9 @@ namespace Frent.Native
     /// entity in the chunk. A separate type index from <see cref="ComponentType{T}"/>, so one struct can be both a regular and
     /// a chunk component. Main thread only.
     /// </summary>
-    public static class ChunkComponentType<T> where T : unmanaged
+    public static class ChunkComponentType<[DynamicallyAccessedMembers(TypeRegistry.ReflectedFields)] T> where T : unmanaged
     {
-        private static readonly ComponentType s_value = TypeRegistry.Register(typeof(ChunkComponentKey<T>));
+        private static readonly ComponentType s_value = TypeRegistry.RegisterKeyed<T, ChunkComponentKey<T>>();
 
         /// <summary>The registered chunk component type for <typeparamref name="T"/>.</summary>
         public static ComponentType Value => s_value;
@@ -260,7 +261,77 @@ namespace Frent.Native
                 return index > 0 && index < s_types.Count ? s_byType[s_types[index]] : default;
         }
 
-        public static ComponentType Register(Type type)
+        /// <summary>
+        /// Registers <typeparamref name="T"/> with its size and alignment read from the generic instantiation, so no
+        /// runtime generic construction is needed (NativeAOT, IL2CPP and console AOT compilers only have the
+        /// instantiations they saw at build time).
+        /// </summary>
+        public static ComponentType Register<[DynamicallyAccessedMembers(TypeRegistry.ReflectedFields)] T>() where T : unmanaged
+        {
+            Type type = typeof(T);
+            // DynamicBuffer<E> resolves through its element type; that path cannot name E statically.
+            if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(DynamicBuffer<>))
+                return Register(type);
+            RememberOps<T>();
+            return Register(type, Layout.Of<T>());
+        }
+
+        /// <summary>Registers <typeparamref name="TKey"/> (SharedComponentKey / ChunkComponentKey of <typeparamref name="T"/>) with T's layout.</summary>
+        public static ComponentType RegisterKeyed<[DynamicallyAccessedMembers(TypeRegistry.ReflectedFields)] T, [DynamicallyAccessedMembers(TypeRegistry.ReflectedFields)] TKey>() where T : unmanaged where TKey : unmanaged
+        {
+            RememberOps<T>();
+            RememberOps<TKey>(); // the serializer hashes the key type too (format version 1 wrote these as tags of the key)
+            return Register(typeof(TKey), Layout.Of<T>());
+        }
+
+        /// <summary>
+        /// Component layouts are read through field reflection (empty-struct check, serialization layout hash, entity field
+        /// discovery). Annotating the generic parameter makes trimmers and AOT compilers keep field metadata and
+        /// accessors for every concrete component type instead of stripping them.
+        /// </summary>
+        internal const DynamicallyAccessedMemberTypes ReflectedFields = DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields;
+
+        private static readonly Dictionary<Type, TypeOps> s_ops = new Dictionary<Type, TypeOps>();
+
+        private static void RememberOps<[DynamicallyAccessedMembers(TypeRegistry.ReflectedFields)] T>() where T : unmanaged
+        {
+            lock (s_lock)
+                if (!s_ops.ContainsKey(typeof(T)))
+                    s_ops.Add(typeof(T), new TypeOps<T>());
+        }
+
+        /// <summary>
+        /// Generic per-type operations (size, field offset probes, entity field discovery) for a type known only as a
+        /// <see cref="Type"/>. Types registered through <see cref="ComponentType{T}"/> (or the shared / chunk variants) have
+        /// them from registration; others are built by reflection, which ahead-of-time runtimes without runtime generic
+        /// instantiation (NativeAOT) reject with <see cref="NotSupportedException"/>.
+        /// </summary>
+        [UnconditionalSuppressMessage("Trimming", "IL2071", Justification = "Fallback for types first seen by Type; generic registration fills the table, and AOT runtimes get a NotSupportedException naming the fix.")]
+        [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Fallback for types first seen by Type; generic registration fills the table, and AOT runtimes get a NotSupportedException naming the fix.")]
+        [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "Same fallback as above.")]
+        public static TypeOps Ops(Type type)
+        {
+            lock (s_lock)
+            {
+                if (s_ops.TryGetValue(type, out TypeOps? ops)) return ops;
+                try
+                {
+                    ops = (TypeOps)Activator.CreateInstance(typeof(TypeOps<>).MakeGenericType(type))!;
+                }
+                catch (Exception ex) when (ex is NotSupportedException || ex is InvalidOperationException)
+                {
+                    throw new NotSupportedException($"{type} was never used as ComponentType<{type.Name}> in compiled code, so this ahead-of-time runtime " +
+                        $"has no code for it. Touch ComponentType<{type.Name}>.Value once at startup.", ex);
+                }
+                s_ops.Add(type, ops);
+                return ops;
+            }
+        }
+
+        /// <summary>Registers a type known only at run time (FromType, deserialization). Uses reflection for the layout.</summary>
+        public static ComponentType Register(Type type) => Register(type, null);
+
+        private static ComponentType Register(Type type, Layout? known)
         {
             lock (s_lock)
             {
@@ -290,21 +361,13 @@ namespace Frent.Native
                 if (kindFlag != 0 && (typeof(IBufferElementData).IsAssignableFrom(dataType) || typeof(IEnableableComponent).IsAssignableFrom(dataType)))
                     throw new ArgumentException($"{dataType} cannot be a shared or chunk component and also a buffer element or enableable.", nameof(type));
 
-                var helper = typeof(SizeHelper<>).MakeGenericType(dataType);
-                int size, align;
-                try
-                {
-                    size = (int)helper.GetField(nameof(SizeHelper<int>.Size))!.GetValue(null)!;
-                    align = (int)helper.GetField(nameof(SizeHelper<int>.Align))!.GetValue(null)!;
-                    if ((bool)helper.GetField(nameof(SizeHelper<int>.HasReferences))!.GetValue(null)!)
-                        throw new ArgumentException("has references");
-                }
-                catch (Exception ex) when (ex is ArgumentException || ex is TargetInvocationException || ex is TypeLoadException)
-                {
-                    throw new ArgumentException($"{type} is not an unmanaged type and cannot be a native component.", nameof(type), ex);
-                }
+                Layout layout = known ?? Layout.OfType(type, dataType);
+                if (layout.HasReferences)
+                    throw new ArgumentException($"{type} is not an unmanaged type and cannot be a native component.", nameof(type));
+                int size = layout.Size, align = layout.Align;
 
-                bool empty = IsEmptyStruct(dataType);
+                // Only a 1-byte struct can be empty, so larger types never touch field metadata (which trimming may strip).
+                bool empty = size == 1 && IsEmptyStruct(dataType);
                 if (empty)
                 {
                     size = 0;
@@ -360,6 +423,7 @@ namespace Frent.Native
             }
         }
 
+        [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "Component types keep their fields through the ComponentType<T> annotation; only 1-byte structs reach this.")]
         private static bool IsEmptyStruct(Type type)
         {
             foreach (var f in type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
@@ -379,11 +443,58 @@ namespace Frent.Native
 #pragma warning restore CS0649
         }
 
-        private static class SizeHelper<T> where T : unmanaged
+        internal abstract class TypeOps
         {
-            public static readonly int Size = sizeof(T);
-            public static readonly int Align = sizeof(AlignHelper<T>) - sizeof(T);
-            public static readonly bool HasReferences = System.Runtime.CompilerServices.RuntimeHelpers.IsReferenceOrContainsReferences<T>();
+            public abstract int Size { get; }
+            public abstract int ProbeOffset(FieldInfo[] path);
+            public abstract int[] DiscoverEntityOffsets();
+        }
+
+        private sealed class TypeOps<[DynamicallyAccessedMembers(TypeRegistry.ReflectedFields)] T> : TypeOps where T : unmanaged
+        {
+            public override int Size => sizeof(T);
+            public override int ProbeOffset(FieldInfo[] path) => TypeIdentity.ProbeOffset<T>(path);
+            public override int[] DiscoverEntityOffsets() => EntityReferences.Discover<T>();
+        }
+
+        private readonly struct Layout
+        {
+            public readonly int Size;
+            public readonly int Align;
+            public readonly bool HasReferences;
+
+            private Layout(int size, int align, bool hasReferences)
+            {
+                Size = size;
+                Align = align;
+                HasReferences = hasReferences;
+            }
+
+            public static Layout Of<T>() where T : unmanaged =>
+                new Layout(sizeof(T), sizeof(AlignHelper<T>) - sizeof(T), System.Runtime.CompilerServices.RuntimeHelpers.IsReferenceOrContainsReferences<T>());
+
+            /// <summary>Reflection fallback for <see cref="Register(Type)"/>: builds Of&lt;dataType&gt; at run time.</summary>
+            [UnconditionalSuppressMessage("Trimming", "IL2071", Justification = "Fallback for FromType(Type); AOT runtimes get an ArgumentException naming the fix.")]
+            [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Fallback for FromType(Type); AOT runtimes get an ArgumentException naming the fix.")]
+            [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "Same fallback as above.")]
+            public static Layout OfType(Type type, Type dataType)
+            {
+                MethodInfo of = typeof(Layout).GetMethod(nameof(Of), BindingFlags.Public | BindingFlags.Static)!;
+                try
+                {
+                    return (Layout)of.MakeGenericMethod(dataType).Invoke(null, null)!;
+                }
+                catch (Exception ex) when (ex is ArgumentException || ex is TargetInvocationException || ex is TypeLoadException)
+                {
+                    throw new ArgumentException($"{type} is not an unmanaged type and cannot be a native component.", nameof(type), ex);
+                }
+                catch (NotSupportedException ex)
+                {
+                    // AOT runtimes (NativeAOT, some console toolchains) cannot instantiate generics they did not see at build time.
+                    throw new ArgumentException($"{type} was never used as ComponentType<{dataType.Name}> in compiled code, so its layout is unknown on this " +
+                        $"ahead-of-time runtime. Touch ComponentType<{dataType.Name}>.Value (or SharedComponentType / ChunkComponentType) once before registering it by Type.", nameof(type), ex);
+                }
+            }
         }
     }
 }
