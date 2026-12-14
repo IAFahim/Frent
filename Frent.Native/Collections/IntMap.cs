@@ -4,7 +4,8 @@ namespace Frent.Native
 {
     /// <summary>
     /// Open-addressing hash map from a non-negative int key to a 64-bit value, stored in native memory. Linear probing,
-    /// power-of-two capacity, no removal (archetype graph edges and lookup tables only grow).
+    /// power-of-two capacity. Most maps only grow (archetype graph edges, lookup tables); <see cref="Remove"/> serves the few
+    /// whose keys come and go.
     /// </summary>
     internal unsafe struct IntMap
     {
@@ -65,6 +66,42 @@ namespace Frent.Native
                 }
                 i = (i + 1) & mask;
             }
+        }
+
+        /// <summary>
+        /// Removes <paramref name="key"/> (backward-shift deletion, so probe chains stay intact). Returns false when absent.
+        /// </summary>
+        public bool Remove(int key)
+        {
+            if (Capacity == 0) return false;
+            int mask = Capacity - 1;
+            int i = Slot(key, mask);
+            while (true)
+            {
+                int k = Keys[i];
+                if (k == EmptyKey) return false;
+                if (k == key) break;
+                i = (i + 1) & mask;
+            }
+            int hole = i;
+            int j = i;
+            while (true)
+            {
+                j = (j + 1) & mask;
+                int k = Keys[j];
+                if (k == EmptyKey) break;
+                int home = Slot(k, mask);
+                // the entry at j stays when its home slot lies cyclically in (hole, j]; otherwise it fills the hole
+                bool stays = hole <= j ? (home > hole && home <= j) : (home > hole || home <= j);
+                if (stays) continue;
+                Keys[hole] = k;
+                Values[hole] = Values[j];
+                hole = j;
+            }
+            Keys[hole] = EmptyKey;
+            Values[hole] = 0;
+            Count--;
+            return true;
         }
 
         private void Grow(in NativeAllocator alloc, int newCap)

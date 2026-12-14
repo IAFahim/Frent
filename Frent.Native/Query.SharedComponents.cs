@@ -5,8 +5,8 @@ namespace Frent.Native
     // Shared component value filters on a query description (see SharedOps).
     public unsafe partial struct QueryDesc
     {
-        /// <summary>Number of shared component value filters a query can hold.</summary>
-        public const int MaxSharedFilters = 2;
+        /// <summary>Number of shared component value filters a query can hold (one per shared type).</summary>
+        public const int MaxSharedFilters = 8;
 
         /// <summary>Number of shared component value filters (0..<see cref="MaxSharedFilters"/>).</summary>
         public readonly int SharedFilterCount => _sharedFilterCount;
@@ -14,14 +14,22 @@ namespace Frent.Native
         /// <summary>Type index of the i-th shared component value filter.</summary>
         public readonly int GetSharedFilterType(int i) => _sharedFilterType[i];
 
-        /// <summary>World-specific value index (see <c>NativeWorld.GetSharedValueIndex</c>) of the i-th shared value filter.</summary>
+        /// <summary>
+        /// World-specific value index (see <c>NativeWorld.GetSharedValueIndex</c>) of the i-th shared value filter. In the
+        /// description of a filtered query it is the index the value has now, or -1 while no entity holds the value.
+        /// </summary>
         public readonly int GetSharedFilterValue(int i) => _sharedFilterValue[i];
+
+        internal void SetSharedFilterValueAt(int i, int valueIndex) => _sharedFilterValue[i] = valueIndex;
 
         /// <summary>
         /// Adds (or replaces, for a type already filtered) a filter: only archetypes whose shared component
         /// <paramref name="type"/> has the value with index <paramref name="valueIndex"/> in the world the query is created
-        /// in match, so the chunks of every other value are never visited. Value indices are per world: get one from
+        /// in match, so the chunks of every other value are never visited. Value indices are per world and name a value only
+        /// while it is in use (held by an entity, or pinned with <c>InternSharedValue</c>): get one from
         /// <c>NativeWorld.GetSharedValueIndex</c> / <c>InternSharedValue</c>, or use <c>QueryBuilder.WithSharedComponentFilter</c>.
+        /// Creating the query resolves the index to its value (an index not in use throws); from then on the query filters
+        /// by the value, whatever index it has later.
         /// </summary>
         public void AddSharedComponentFilter(ComponentType type, int valueIndex)
         {
@@ -53,7 +61,7 @@ namespace Frent.Native
                 _sharedFilterValue[i] = valueIndex;
                 return;
             }
-            if (_sharedFilterCount >= MaxSharedFilters) throw new InvalidOperationException("A query holds at most 2 shared component value filters.");
+            if (_sharedFilterCount >= MaxSharedFilters) throw new InvalidOperationException("A query holds at most 8 shared component value filters.");
             _sharedFilterType[_sharedFilterCount] = typeIndex;
             _sharedFilterValue[_sharedFilterCount] = valueIndex;
             _sharedFilterCount++;
@@ -62,11 +70,17 @@ namespace Frent.Native
         /// <summary>Sorts the filters by type index and zeroes the unused tail, so equal filter sets compare equal.</summary>
         internal void NormalizeSharedFilters()
         {
-            if (_sharedFilterCount == 2 && _sharedFilterType[1] < _sharedFilterType[0])
+            for (int i = 1; i < _sharedFilterCount; i++)
             {
-                int t = _sharedFilterType[0], v = _sharedFilterValue[0];
-                _sharedFilterType[0] = _sharedFilterType[1]; _sharedFilterValue[0] = _sharedFilterValue[1];
-                _sharedFilterType[1] = t; _sharedFilterValue[1] = v;
+                int t = _sharedFilterType[i], v = _sharedFilterValue[i], j = i - 1;
+                while (j >= 0 && _sharedFilterType[j] > t)
+                {
+                    _sharedFilterType[j + 1] = _sharedFilterType[j];
+                    _sharedFilterValue[j + 1] = _sharedFilterValue[j];
+                    j--;
+                }
+                _sharedFilterType[j + 1] = t;
+                _sharedFilterValue[j + 1] = v;
             }
             for (int i = _sharedFilterCount; i < MaxSharedFilters; i++) { _sharedFilterType[i] = 0; _sharedFilterValue[i] = 0; }
         }
@@ -85,23 +99,9 @@ namespace Frent.Native
             for (int i = 0; i < _sharedFilterCount; i++) m = Math.Max(m, _sharedFilterType[i]);
             return m;
         }
-
-        /// <summary>Hash of the (normalized) filters; never <see cref="IntMap.EmptyKey"/>.</summary>
-        internal readonly int SharedFilterHash()
-        {
-            uint h = 0x811C9DC5u ^ (uint)_sharedFilterCount;
-            for (int i = 0; i < _sharedFilterCount; i++)
-            {
-                h = (h ^ (uint)_sharedFilterType[i]) * 0x01000193u;
-                h = (h ^ (uint)_sharedFilterValue[i]) * 0x9E3779B1u;
-                h ^= h >> 15;
-            }
-            int r = (int)h;
-            return r == IntMap.EmptyKey ? 0 : r;
-        }
     }
 
-    public partial struct QueryBuilder
+    public unsafe partial struct QueryBuilder
     {
         /// <summary>Requires the shared component <typeparamref name="T"/> (any value).</summary>
         public QueryBuilder WithSharedComponent<T>() where T : unmanaged => With(SharedComponentType<T>.Value);
@@ -113,15 +113,29 @@ namespace Frent.Native
         /// Requires the shared component <typeparamref name="T"/> with exactly <paramref name="value"/> (bytewise): the query
         /// matches only the archetypes holding that value, so chunks of other values are never visited. At most
         /// <see cref="QueryDesc.MaxSharedFilters"/> filters (one per type; a second filter on the same type replaces the
-        /// first). The value is interned in the world (it stays until the world is disposed), so a value no entity has yet
-        /// matches nothing now and starts matching once entities with it appear. Main thread.
+        /// first). The query follows the value, not an index: a value no entity has yet (or any more) matches nothing and
+        /// starts matching once entities with it appear. Main thread; call <see cref="Build"/> before other structural
+        /// changes of the world (the value is interned until the query exists).
         /// </summary>
-        public unsafe QueryBuilder WithSharedComponentFilter<T>(T value) where T : unmanaged
+        public QueryBuilder WithSharedComponentFilter<T>(T value) where T : unmanaged
         {
             ComponentType type = SharedComponentType<T>.Value;
             _desc.AddAll(type);
-            _desc.AddSharedFilterIndex(type.TypeIndex, SharedOps.Intern(_world._data, type, &value));
+            int idx = SharedOps.Intern(_world._data, type, &value);
+            _desc.AddSharedFilterIndex(type.TypeIndex, idx);
+            for (int i = 0; i < _desc.SharedFilterCount; i++)
+                if (_desc.GetSharedFilterType(i) == type.TypeIndex) _filterGen[i] = SharedOps.GenerationOf(_world._data, type.TypeIndex, idx);
             return this;
+        }
+
+        private readonly void CheckSharedFilters()
+        {
+            for (int i = 0; i < _desc.SharedFilterCount; i++)
+            {
+                int t = _desc.GetSharedFilterType(i), idx = _desc.GetSharedFilterValue(i);
+                if (!SharedOps.IsLive(_world._data, t, idx) || SharedOps.GenerationOf(_world._data, t, idx) != _filterGen[i])
+                    throw new InvalidOperationException("A shared component value filter's value was released before Build: build the query right after WithSharedComponentFilter.");
+            }
         }
     }
 
@@ -136,18 +150,15 @@ namespace Frent.Native
         /// The handle is re-pointed to a filtered variant of its query (this method mutates the struct: call it on a variable
         /// or a non-readonly field). Variants are cached per value in the unfiltered query: the first use of a value matches
         /// the archetypes once (O(archetypes)); switching back to a value used before is a hash lookup, and each variant has
-        /// its own chunk cache. Other handles of the same query are not affected. The value is interned (it stays until the
-        /// world is disposed), so a value no entity has yet matches nothing until entities with it appear. Main thread; no
-        /// managed allocation.
+        /// its own chunk cache. Other handles of the same query are not affected. The value is not interned: a value no entity
+        /// has (yet, or any more) matches nothing until entities with it appear. Main thread; no managed allocation.
         /// </para>
         /// </summary>
         public void SetSharedComponentFilter<T>(T value) where T : unmanaged
         {
-            ComponentType t = SharedComponentType<T>.Value;
-            QueryDesc d = default;
-            d.AddSharedFilterIndex(t.TypeIndex, SharedOps.Intern(_world, t, &value));
-            d.NormalizeSharedFilters();
-            _query = SharedOps.GetVariant(_world, SharedOps.BaseOf(_query), d);
+            int t = SharedComponentType<T>.Value.TypeIndex;
+            byte* v = (byte*)&value;
+            _query = SharedOps.GetVariant(_world, SharedOps.BaseOf(_query), 1, &t, &v);
         }
 
         /// <summary>
@@ -156,12 +167,50 @@ namespace Frent.Native
         /// </summary>
         public void SetSharedComponentFilter<T1, T2>(T1 value1, T2 value2) where T1 : unmanaged where T2 : unmanaged
         {
-            ComponentType t1 = SharedComponentType<T1>.Value, t2 = SharedComponentType<T2>.Value;
-            QueryDesc d = default;
-            d.AddSharedFilterIndex(t1.TypeIndex, SharedOps.Intern(_world, t1, &value1));
-            d.AddSharedFilterIndex(t2.TypeIndex, SharedOps.Intern(_world, t2, &value2));
-            d.NormalizeSharedFilters();
-            _query = SharedOps.GetVariant(_world, SharedOps.BaseOf(_query), d);
+            int* t = stackalloc int[2];
+            byte** v = stackalloc byte*[2];
+            t[0] = SharedComponentType<T1>.Value.TypeIndex;
+            t[1] = SharedComponentType<T2>.Value.TypeIndex;
+            v[0] = (byte*)&value1;
+            v[1] = (byte*)&value2;
+            _query = SharedOps.GetVariant(_world, SharedOps.BaseOf(_query), 2, t, v);
+        }
+
+        /// <summary>
+        /// Filters this handle by three shared component values at once (all must match; see
+        /// <see cref="SetSharedComponentFilter{T}(T)"/>), replacing any shared value filter it had. Main thread.
+        /// </summary>
+        public void SetSharedComponentFilter<T1, T2, T3>(T1 value1, T2 value2, T3 value3) where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged
+        {
+            int* t = stackalloc int[3];
+            byte** v = stackalloc byte*[3];
+            t[0] = SharedComponentType<T1>.Value.TypeIndex;
+            t[1] = SharedComponentType<T2>.Value.TypeIndex;
+            t[2] = SharedComponentType<T3>.Value.TypeIndex;
+            v[0] = (byte*)&value1;
+            v[1] = (byte*)&value2;
+            v[2] = (byte*)&value3;
+            _query = SharedOps.GetVariant(_world, SharedOps.BaseOf(_query), 3, t, v);
+        }
+
+        /// <summary>
+        /// Adds a shared component value filter to this handle, keeping the filters it has on other types (a filter on
+        /// <typeparamref name="T"/> is replaced). Up to <see cref="QueryDesc.MaxSharedFilters"/> filters; all must match. See
+        /// <see cref="SetSharedComponentFilter{T}(T)"/>. Main thread.
+        /// </summary>
+        public void AddSharedComponentFilter<T>(T value) where T : unmanaged
+        {
+            int* t = stackalloc int[QueryDesc.MaxSharedFilters];
+            byte** v = stackalloc byte*[QueryDesc.MaxSharedFilters];
+            int n = SharedOps.GetFilters(_query, t, v);
+            int type = SharedComponentType<T>.Value.TypeIndex;
+            int k = 0;
+            while (k < n && t[k] != type) k++;
+            if (k == QueryDesc.MaxSharedFilters) throw new InvalidOperationException("A query holds at most 8 shared component value filters.");
+            t[k] = type;
+            v[k] = (byte*)&value;
+            if (k == n) n++;
+            _query = SharedOps.GetVariant(_world, SharedOps.BaseOf(_query), n, t, v);
         }
 
         /// <summary>

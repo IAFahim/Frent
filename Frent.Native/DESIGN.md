@@ -747,15 +747,20 @@ This section records the choices made while implementing the contract above. See
 * **World serialization** (`Serialization/`, new files only; one line in `Frent.Native.Perf/Program.cs` adds the
   `--serialize` switch). Main thread; managed bookkeeping (lists, dictionaries) lives only for the duration of a call.
   Stream layout, machine byte order, every section 8-byte aligned relative to the header:
-  * header (64 bytes): magic `FNWD`, format version 1, header size, byte-order mark `0x01020304`, flags (bit 0 =
+  * header (64 bytes): magic `FNWD`, format version 2 (version 1 still loads), header size, byte-order mark `0x01020304`, flags (bit 0 =
     checksum present), total length, checksum, type count, archetype count, blob count, entity count.
   * type table, per type: stable name and assembly name (UTF-8, ushort length), size (element size for buffers),
-    kind (1 enableable, 2 buffer, 4 tag), 64-bit layout hash, the `Entity` field offsets and the
-    `BlobAssetReference` field offsets of one component or element.
+    kind (1 enableable, 2 buffer, 4 tag, 8 shared, 16 chunk), 64-bit layout hash, the `Entity` field offsets and the
+    `BlobAssetReference` field offsets of one component or element. A shared or chunk type stores its value size and the
+    layout of the value struct (`SharedComponentKey<T>`/`ChunkComponentKey<T>` names resolve by resolving `T` and
+    wrapping it). Version 1 stored them as tags of size 0 (`TypeIdentity.Legacy*` reproduces that identity), so a version 1
+    stream loads them with default values.
   * blob table, per distinct blob: content hash, payload length, root size, payload (the blob format is position
     independent, so it is copied as is).
-  * per archetype with entities: type count, entity count, block length, type ids (indices into the type table), the
-    saved `Entity` (index and version) of every row, then per type in that order: a data column (`count * size` bytes
+  * per archetype with entities: type count, entity count, block length, type ids (indices into the type table),
+    (version 2) the value of each shared type in type order (blob ids patched, 8-byte aligned), and when the block has
+    chunk types the saved chunks: segment count, the first block row of each saved chunk, then per segment one value per
+    chunk type in type order (8-byte aligned); then the saved `Entity` (index and version) of every row, then per type in that order: a data column (`count * size` bytes
     copied chunk by chunk, blob pointers replaced by blob id + 1), or a buffer (lengths, total element count, the
     elements); then one bitset of `count` bits per enableable type.
   The type identity (`TypeIdentity`) is computed once per type by reflection the first time the serializer meets it (not
@@ -774,12 +779,20 @@ This section records the choices made while implementing the contract above. See
   ids are then never looked up), which also rejects an id saved twice, and the local archetypes. Pass 2 adds the new
   blobs to the set, then per block creates the rows with the bulk `CreateEntities(clear: false)` at the archetype's tail
   (every chunk but the last is full, so the block's rows are the tail and are found by row arithmetic), copies each
-  column chunk by chunk, rebuilds buffer headers (inline when the length fits, else a heap block of exactly the length),
+  column chunk by chunk, writes the chunk values of chunks it opened (from the segment holding the chunk's first row),
+  rebuilds buffer headers (inline when the length fits, else a heap block of exactly the length),
   copies the enabled bits with a shift-aware bit copy and adds the disabled rows to each chunk's count, and finally
   rewrites the `Entity` fields of all loaded rows (saved id with the same version -> the new entity; any other value
   with a positive version -> `Entity.Null`; null, deferred and non-positive versions untouched). Loaded chunks carry the
   world's current change version. `WorldReadOptions.AddToEachEntity` adds one type to every loaded archetype and fills
-  its column. A subset save walks the query's matching archetypes and, where the query filters on enabled state, the
+  its column (a shared type: its value replaces the stored one). Shared values: pass 1 creates each block's archetype at
+  value 0 (validates the layout); pass 2 interns the stored values (blob ids patched) and picks the archetype of those
+  values before creating rows; values interned by the load that end up unused are released at the end. A value with
+  `Entity` fields is first interned as a placeholder (positive versions negated, so it cannot equal a value in use and
+  the block cannot share chunks with other entities); after the remap the block's entities move, in order, to the
+  remapped value (one move per entity, so chunk values follow the rows). Cleanup-pending blocks (`CleanupEntity`) build
+  their archetype directly (`GetOrCreateArchetypeSorted`; the public path refuses `CleanupEntity`) after checking that
+  every other type is a cleanup type, and take the extra type only when it is a cleanup type. A subset save walks the query's matching archetypes and, where the query filters on enabled state, the
   runs of passing rows (`EnableOps.NextRun`).
 
 ### Chunk components
@@ -860,8 +873,17 @@ This section records the choices made while implementing the contract above. See
   16-byte aligned) with a per-value hash and a hash chain (`IntMap` hash -> first index, `NextSameHash`); interning is a
   hash (FNV-style over 8-byte words), an `IntMap` probe and a bytewise compare, O(1) amortized. Index 0 is the all-zero
   value, inserted when the store is created; a null value or an all-zero one interns to 0 without growing anything.
-  Values are never removed (no reference counts): an index stays valid for the world's lifetime, which keeps archetype
-  identities, cached edges and query filters stable. Up to 2^30 values per type. The store grows only in main-thread
+  **Reference counts**: `RefCounts[idx]` counts the archetypes with at least one chunk that hold `idx` (taken when an
+  archetype's chunk count goes 0 -> 1 in `NewChunk` or a `RelabelAll` destination, dropped when it goes 1 -> 0 in
+  `ReleaseLastChunk`, a `RelabelAll` source or a `CopyAll` source); `Pins[idx]` counts `InternSharedValue` pins. A value
+  with neither is released: unlinked from its hash chain (`IntMap.Remove`, backward-shift deletion), `RefCounts = -1`,
+  `Gens[idx]++`, pushed on a free list (chained through `NextSameHash`, head `FreeHead`) that the next intern pops. The
+  hot paths pay one predictable branch (`ChunkCount == 0 && SharedCount != 0`) in `NewChunk`/`ReleaseLastChunk`. A
+  freshly interned value holds nothing: single-entity calls always use it at once, `ChangeForQuery` releases its value if
+  it moved nothing, and command buffer playback records values it interned (`WorldData.SharedFresh`) and releases the
+  unused ones at the end of `Playback`. An empty archetype of a released index stays in the graph (its edges are keyed by
+  the index); `AddArchetypeRefs` refuses to reopen one whose value is no longer live (only a stale `Archetype` handle can
+  ask), and a reused slot makes it valid again for the new value. Up to 2^30 values per type. The store grows only in main-thread
   structural calls (adds, sets, playback, filter changes; playback and structural APIs are main thread only, as before),
   so jobs read `Values` without locks (`ChunkView.GetSharedComponent` reads `chunk->Archetype->SharedValues` and the
   store through `ArchetypeData.World`).
@@ -887,17 +909,25 @@ This section records the choices made while implementing the contract above. See
   commands of one entity still end in one physical move (or none when the value comes back to where it started). Set on a
   missing type throws at playback. Remove takes the normal path. `SpecialKindBit` keeps such buffers off the set-only
   in-place path.
-* **Query filters**: `QueryDesc` holds up to two `(type index, value index)` filters, sorted by type and compared in
-  `EqualsNormalized`, so equal descriptions dedupe. `WorldOps.Matches` checks them per archetype (a column with exactly
+* **Query filters**: `QueryDesc` holds up to eight (`MaxSharedFilters`) `(type index, value index)` filters, sorted by
+  type and compared in `EqualsNormalized`, so equal descriptions dedupe. `WorldOps.Matches` checks them per archetype (a column with exactly
   that value), so filtering costs nothing per chunk and new archetypes are matched incrementally like any other. A filtered
   query is a *variant* of its unfiltered base query: `GetOrCreateQuery` with filters gets the base, then
   `SharedOps.GetVariant` looks up `base->FilterVariants` (filter hash -> chain of variants); a new variant is a normal
   `QueryData` (`WorldOps.NewQuery`) with its own matches and chunk cache, owned and freed by the base (`FreeQuery` ->
   `FreeVariants`), not listed in `WorldData.Queries`. `NativeQuery.SetSharedComponentFilter` re-points the handle to the
   variant (first use O(archetypes), then a hash lookup; no managed allocation) and `ResetFilter` back to the base, so
-  handles never see each other's filters and no chunk cache goes stale. Filtering interns the value, so a value no entity
-  has yet matches nothing until its archetypes appear. Variants accumulate per distinct filtered value until the world is
-  disposed.
+  handles never see each other's filters and no chunk cache goes stale. Variants are identified by value *bytes*
+  (`SharedFilterBinding`: a copy of each filtered value, kept per variant), not by index, so filtering does not intern
+  (and so does not keep alive) a value. Each store has a watch map (value hash -> bindings); when a watched value is
+  interned (`OnValueCreated`) the variant's desc gets the index and rematches from scratch, when it is released
+  (`OnValueFreed`) the desc gets -1 and the variant matches nothing. Variants accumulate per distinct filtered value
+  until the world is disposed. `QueryBuilder.WithSharedComponentFilter` interns while building and checks at `Build` that
+  the value is still live (slot generation).
+* **Change-filtered bulk**: `ChangeForQuery` and `ChunkComponentOps.SetForQuery` take the query's change version. An
+  archetype whose chunks all pass the change and enabled filters moves (or is written) whole; otherwise the passing rows
+  are collected first and moved one entity at a time (moving rows reorders chunks), and chunk sets write only passing
+  chunks.
 * **Systems**: the scheduler's pre-run refresh also updates the chunk caches of every existing variant
   (`SharedOps.UpdateVariantCaches`). Switching a handle to a value that was already filtered before is read-only (intern
   lookup and variant lookup), so concurrently running systems may do it; the first use of a new value interns it and

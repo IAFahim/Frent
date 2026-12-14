@@ -192,20 +192,21 @@ namespace Frent.Native
         /// <summary>
         /// Writes <paramref name="value"/> to every chunk that holds an entity matching <paramref name="query"/>, in the
         /// archetypes that have the chunk component <typeparamref name="T"/> (others are skipped), and bumps those chunks'
-        /// change version for it. A chunk whose rows all fail the query's enabled-state filter is skipped; any other chunk is
+        /// change version for it. A chunk whose rows all fail the query's enabled-state filter, or that its change filter rejects,
+        /// is skipped; any other chunk is
         /// written whole (the value is shared by its rows, matched or not). Not structural. Main thread.
         /// </summary>
         public readonly void SetChunkComponent<T>(NativeQuery query, in T value) where T : unmanaged
         {
             T copy = value;
-            ChunkComponentOps.SetForQuery(_data, QueryOf(query), ChunkComponentType<T>.Value, &copy);
+            ChunkComponentOps.SetForQuery(_data, QueryOf(query), query._changeVersion, ChunkComponentType<T>.Value, &copy);
         }
 
         /// <summary>Untyped <see cref="SetChunkComponent{T}(NativeQuery, in T)"/>: copies <paramref name="type"/>.ElementSize bytes. Main thread.</summary>
         public readonly void SetChunkComponent(NativeQuery query, ComponentType type, void* value)
         {
             ChunkChecks.Validate(type);
-            ChunkComponentOps.SetForQuery(_data, QueryOf(query), type, value);
+            ChunkComponentOps.SetForQuery(_data, QueryOf(query), query._changeVersion, type, value);
         }
     }
 

@@ -16,6 +16,8 @@ namespace Frent.Native
         public const int KindEnableable = 1;
         public const int KindBuffer = 2;
         public const int KindTag = 4;
+        public const int KindShared = 8;   // format version 2: one value per archetype block
+        public const int KindChunk = 16;   // format version 2: one value per chunk
 
         public ComponentType Type;
         public Type ManagedType = typeof(void);
@@ -26,6 +28,12 @@ namespace Frent.Native
         public ulong LayoutHash;
         public int[] EntityOffsets = Array.Empty<int>();   // fields found by reflection plus EntityReferences offsets
         public int[] BlobOffsets = Array.Empty<int>();     // BlobAssetReference<T> fields
+
+        // the identity format version 1 wrote: shared and chunk components were plain tags there (no value stored)
+        public int LegacySize;
+        public int LegacyKind;
+        public ulong LegacyHash;
+        public int[] LegacyBlobOffsets = Array.Empty<int>();
 
         private static readonly object s_lock = new object();
         private static readonly Dictionary<int, TypeIdentity> s_byIndex = new Dictionary<int, TypeIdentity>();
@@ -54,9 +62,18 @@ namespace Frent.Native
             ComponentType ct = TypeRegistry.Get(typeIndex);
             Type? t = TypeRegistry.GetManagedType(typeIndex);
             if (t == null || !ct.IsValid) throw new ArgumentException("Invalid component type.");
-            var id = new TypeIdentity { Type = ct, ManagedType = t, Name = StableName(t), Assembly = t.Assembly.GetName().Name ?? "" };
+            // SharedComponentKey<T> / ChunkComponentKey<T> name T stored as a shared or chunk component: the layout is T's
+            Type data = t;
+            if (t.IsGenericType && (t.GetGenericTypeDefinition() == typeof(SharedComponentKey<>) || t.GetGenericTypeDefinition() == typeof(ChunkComponentKey<>)))
+                data = t.GetGenericArguments()[0];
+            var id = new TypeIdentity { Type = ct, ManagedType = t, Name = StableName(t), Assembly = data.Assembly.GetName().Name ?? "" };
             if (ct.IsEnableable) id.Kind |= KindEnableable;
-            if (ct.IsBuffer)
+            if (ct.IsShared || ct.IsChunkComponent)
+            {
+                id.Kind |= ct.IsShared ? KindShared : KindChunk;
+                id.Size = ct.ElementSize;
+            }
+            else if (ct.IsBuffer)
             {
                 id.Kind |= KindBuffer;
                 id.Size = ct.BufferElementSize;
@@ -66,7 +83,17 @@ namespace Frent.Native
 
             var entity = new List<int>();
             var blob = new List<int>();
-            id.LayoutHash = Layout(t, id.Kind, entity, blob, 0);
+            id.LayoutHash = Layout(data, id.Kind, entity, blob, 0);
+            if (ct.IsShared || ct.IsChunkComponent)
+            {
+                // version 1 wrote these as tags of the registered managed type
+                var legacyBlob = new List<int>();
+                id.LegacyKind = KindTag;
+                id.LegacySize = 0;
+                id.LegacyHash = Layout(t, KindTag, new List<int>(), legacyBlob, 0);
+                legacyBlob.Sort();
+                id.LegacyBlobOffsets = legacyBlob.ToArray();
+            }
             foreach (int o in EntityReferences.Lookup(typeIndex))
                 if (!entity.Contains(o)) entity.Add(o);
             entity.Sort();
@@ -82,6 +109,13 @@ namespace Frent.Native
             }
             id.EntityOffsets = entity.ToArray();
             id.BlobOffsets = blob.ToArray();
+            if (!ct.IsShared && !ct.IsChunkComponent)
+            {
+                id.LegacyKind = id.Kind;
+                id.LegacySize = id.Size;
+                id.LegacyHash = id.LayoutHash;
+                id.LegacyBlobOffsets = id.BlobOffsets;
+            }
             return id;
         }
 
@@ -284,6 +318,10 @@ namespace Frent.Native
                 if (t != null && !(t.IsGenericType && t.GetGenericTypeDefinition() == typeof(DynamicBuffer<>)) && StableName(t) == name)
                     return t;
             }
+            // a shared or chunk component of a plain struct: resolve the struct, then wrap it
+            Type? wrapped = ResolveWrapped(name, assembly, resolver, "Frent.Native.SharedComponentKey`1[", typeof(SharedComponentKey<>))
+                ?? ResolveWrapped(name, assembly, resolver, "Frent.Native.ChunkComponentKey`1[", typeof(ChunkComponentKey<>));
+            if (wrapped != null) return wrapped;
             if (name.IndexOf('[') >= 0) return null; // generic component types must be registered before loading
             Assembly[] assemblies = AppDomain.CurrentDomain.GetAssemblies();
             foreach (Assembly a in assemblies)
@@ -301,6 +339,15 @@ namespace Frent.Native
                 if (t != null) return t;
             }
             return null;
+        }
+
+        private static Type? ResolveWrapped(string name, string assembly, Func<string, Type?>? resolver, string prefix, Type definition)
+        {
+            if (!name.StartsWith(prefix, StringComparison.Ordinal) || !name.EndsWith("]", StringComparison.Ordinal)) return null;
+            Type? inner = Resolve(name.Substring(prefix.Length, name.Length - prefix.Length - 1), assembly, resolver);
+            if (inner == null || !inner.IsValueType) return null;
+            try { return definition.MakeGenericType(inner); }
+            catch (ArgumentException) { return null; } // not unmanaged
         }
     }
 }

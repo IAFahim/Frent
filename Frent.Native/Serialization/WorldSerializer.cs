@@ -103,10 +103,10 @@ namespace Frent.Native
         {
             ComponentType ct = ComponentType<T>.Value;
             if (ct.IsBuffer) throw new ArgumentException("A buffer type cannot be added to each loaded entity.");
-            var bytes = new byte[ct.Size];
+            var bytes = new byte[ct.ElementSize]; // a shared component's value size (its Size is 0)
             fixed (T* v = &value)
             fixed (byte* b = bytes)
-                Mem.Copy(b, v, ct.Size);
+                Mem.Copy(b, v, ct.ElementSize);
             ExtraType = ct;
             ExtraValue = bytes;
             return this;
@@ -159,7 +159,7 @@ namespace Frent.Native
         public const uint Magic = 0x44574E46;
 
         /// <summary>Format version written by this build.</summary>
-        public const int FormatVersion = 1;
+        public const int FormatVersion = 2;
 
         // ------------------------------------------------------------------ write
 
