@@ -106,11 +106,11 @@ internal class SingleComponentUpdateFilter : IComponentUpdateFilter
                         if (archetype.EntityCount == 0)
                             continue;
 
-                        Array buffer = archetype.Components.UnsafeArrayIndex(storageIndex).Buffer;
+                        ref ComponentStorageRecord buffer = ref archetype.Components.UnsafeArrayIndex(storageIndex);
 
                         foreach (var runner in _normalRunners)
                         {
-                            runner.RunArchetypical(buffer, archetype, world, 0, archetype.EntityCount);
+                            runner.RunArchetypical(in buffer, archetype, world, 0, archetype.EntityCount);
                         }
                     }
                 }
@@ -135,17 +135,17 @@ internal class SingleComponentUpdateFilter : IComponentUpdateFilter
                             continue;
                         }
 
-                        Array buffer = archetype.Components.UnsafeArrayIndex(storageIndex).Buffer;
+                        ref ComponentStorageRecord buffer = ref archetype.Components.UnsafeArrayIndex(storageIndex);
 
                         // average joe methods
                         foreach (var runner in _normalRunners)
                         {
-                            runner.RunArchetypical(buffer, archetype, world, 0, entityCount);
+                            runner.RunArchetypical(in buffer, archetype, world, 0, entityCount);
                         }
 
                         for (nint j = 0; j < length; j++)
                         {
-                            current.RunArchetypical(buffer, archetype, world, 0, entityCount);
+                            current.RunArchetypical(in buffer, archetype, world, 0, entityCount);
 
                             current = ref Unsafe.Add(ref current, 1);
                         }
@@ -282,7 +282,7 @@ internal class SingleComponentUpdateFilter : IComponentUpdateFilter
                 if (componentIndex == 0)
                     continue;
 
-                Array buffer = archetype.Components.UnsafeArrayIndex(componentIndex).Buffer;
+                ref ComponentStorageRecord buffer = ref archetype.Components.UnsafeArrayIndex(componentIndex);
                 int entitiesToUpdate = archetype.EntityCount - initalEntityCount;
                 if (entitiesToUpdate == 0)
                     continue;
@@ -290,7 +290,7 @@ internal class SingleComponentUpdateFilter : IComponentUpdateFilter
                 // average joe methods
                 foreach (var runner in _normalRunners)
                 {
-                    runner.RunArchetypical(buffer, archetype, world, initalEntityCount, entitiesToUpdate);
+                    runner.RunArchetypical(in buffer, archetype, world, initalEntityCount, entitiesToUpdate);
                 }
 
                 foreach ((IDTypeFilter filter, IRunner runner) in _filteredRunners)
@@ -300,7 +300,7 @@ internal class SingleComponentUpdateFilter : IComponentUpdateFilter
                     if (!filter.FilterArchetype(archetype))
                         continue;
 
-                    runner.RunArchetypical(buffer, archetype, world, initalEntityCount, entitiesToUpdate);
+                    runner.RunArchetypical(in buffer, archetype, world, initalEntityCount, entitiesToUpdate);
                 }
             }
         }

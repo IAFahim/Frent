@@ -1,4 +1,4 @@
-﻿using Frent.Core;
+using Frent.Core;
 using Frent.Systems;
 using Frent.Tests.Helpers;
 using System.Runtime.CompilerServices;
@@ -58,10 +58,16 @@ internal class WorldTests
     
         using World world = new();
     
+        // Unmanaged component columns and entity rows live in native memory; the entity table is still on the GC heap.
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
         Memory.Record();
+        GC.WaitForPendingFinalizers();
+        long nativeBefore = Frent.Core.Memory.NativeAlloc.LiveBytes;
         world.EnsureCapacity(EntityType.EntityTypeOf([Component<int>.ID, Component<long>.ID], []), EntitiesToAllocate);
         world.Create<int, long>(default, default).Delete();
-        Memory.AllocatedAtLeast(EntitiesToAllocate * (sizeof(int) + sizeof(long) + Unsafe.SizeOf<EntityLocation>()));
+        Memory.AllocatedAtLeast(EntitiesToAllocate * Unsafe.SizeOf<EntityLocation>());
+        Assert.That(Frent.Core.Memory.NativeAlloc.LiveBytes - nativeBefore, Is.GreaterThanOrEqualTo(EntitiesToAllocate * (sizeof(int) + sizeof(long))));
 
         Memory.Record();
         for (int i = 0; i < EntitiesToAllocate - 1; i++) 

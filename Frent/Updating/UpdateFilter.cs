@@ -1,4 +1,4 @@
-﻿using Frent.Collections;
+using Frent.Collections;
 using Frent.Core;
 using Frent.Core.Archetypes;
 using Frent.Updating.Runners;
@@ -119,7 +119,7 @@ internal partial class UpdateFilter : IComponentUpdateFilter
             {
                 Debug.Assert(item.Index < archetype.Components.Length);
 
-                item.Runner.RunArchetypical(Unsafe.Add(ref archetypeFirst, item.Index).Buffer, archetype, world, 0, archetype.EntityCount);
+                item.Runner.RunArchetypical(in Unsafe.Add(ref archetypeFirst, item.Index), archetype, world, 0, archetype.EntityCount);
             }
         }
     }
@@ -324,7 +324,7 @@ internal partial class UpdateFilter : IComponentUpdateFilter
             {
                 Debug.Assert(item.Index < archetype.Components.Length);
 
-                item.Runner.RunArchetypical(Unsafe.Add(ref archetypeFirst, item.Index).Buffer, archetype, world, previousEntityCount, entitiesToUpdate);
+                item.Runner.RunArchetypical(in Unsafe.Add(ref archetypeFirst, item.Index), archetype, world, previousEntityCount, entitiesToUpdate);
             }
         }
 

@@ -1,4 +1,4 @@
-﻿using Frent.Collections;
+using Frent.Collections;
 using Frent.Core;
 using Frent.Core.Archetypes;
 using Frent.Core.Events;
@@ -237,10 +237,7 @@ partial struct Entity
         if (compIndex == 0)
             goto doesntExist;
 
-        T[] storage = UnsafeExtensions.UnsafeCast<T[]>(
-            entityLocation.Archetype.Components.UnsafeArrayIndex(compIndex).Buffer);
-
-        value = new Ref<T>(storage, entityLocation.Index);
+        value = new Ref<T>(entityLocation.Archetype.Components.UnsafeArrayIndex(compIndex).AsSpan<T>(entityLocation.Archetype.Capacity), entityLocation.Index);
         return true;
 
     doesntExist:

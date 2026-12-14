@@ -1,4 +1,4 @@
-﻿using Frent.Buffers;
+using Frent.Buffers;
 using Frent.Collections;
 using Frent.Core.Archetypes;
 using Frent.Updating;
@@ -11,13 +11,13 @@ using System.Runtime.InteropServices;
 namespace Frent.Core.Archetypes;
 
 [DebuggerDisplay(AttributeHelpers.DebuggerDisplay)]
-internal sealed partial class Archetype
+internal sealed unsafe partial class Archetype
 {
     internal int ComponentTypeCount => Components.Length - 1;//0 is null for hardware trap
     internal ArchetypeID ID => _archetypeID;
     internal ImmutableArray<ComponentID> ArchetypeTypeArray => _archetypeID.Types;
     internal ImmutableArray<TagID> ArchetypeTagArray => _archetypeID.Tags;
-    internal EntityIDOnly[] EntityIDArray => _entities;
+    internal int Capacity => Header->Capacity;
     internal string DebuggerDisplayString => $"Archetype Count: {EntityCount} Types: {string.Join(", ", ArchetypeTypeArray.Select(t => t.Type.Name))} Tags: {string.Join(", ", ArchetypeTagArray.Select(t => t.Type.Name))}";
     internal int EntityCount => NextComponentIndex;
     internal ref Bitset GetBitset(int index) => ref _sparseBits.GetOrGrow(index);
@@ -49,6 +49,32 @@ internal sealed partial class Archetype
         _worldLinkIDs.Dispose();
     }
 
+    /// <summary>
+    /// Frees every native buffer owned by this archetype. Component destroyers are not called.
+    /// Only call once the world is disposed and no entity references this archetype.
+    /// </summary>
+    internal void ReleaseNativeStorage()
+    {
+        if (_nativeReleased)
+            return;
+        _nativeReleased = true;
+        var components = Components;
+        int capacity = Header->Capacity;
+        for (int i = 1; i < components.Length; i++)
+            components[i].BufferManager.Release(ref components[i], this, capacity, isDeferredCreate: true);
+        Header->Count = 0;
+        Header->ResizeEntities(0);
+        Header->SyncColumns(components);
+        // The header itself stays allocated until the finalizer runs, so that stale reads after dispose see an empty archetype.
+    }
+
+    ~Archetype()
+    {
+        ArchetypeHeader.Free(Header);
+    }
+
+    private bool _nativeReleased;
+
     internal Span<T> GetComponentSpan<T>()
     {
         var components = Components;
@@ -57,34 +83,29 @@ internal sealed partial class Archetype
         {
             FrentExceptions.Throw_ComponentNotFoundException<T>();
         }
-        var arr = UnsafeExtensions.UnsafeCast<T[]>(components.UnsafeArrayIndex(index).Buffer);
-#if NETSTANDARD
-        return arr.AsSpan(0, NextComponentIndex);
-#else
-        return MemoryMarshal.CreateSpan(ref MemoryMarshal.GetArrayDataReference(arr), NextComponentIndex);
-#endif
+        return components.UnsafeArrayIndex(index).AsSpan<T>(NextComponentIndex);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal ref T GetComponentDataReference<T>()
     {
         int index = GetComponentIndex<T>();
-        return ref MemoryMarshal.GetArrayDataReference(UnsafeExtensions.UnsafeCast<T[]>(Components.UnsafeArrayIndex(index).Buffer));
+        return ref Components.UnsafeArrayIndex(index).DataReference<T>();
     }
 
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal ref EntityIDOnly CreateEntityLocation(EntityFlags flags, out EntityLocation entityLocation)
     {
-        if (_entities.Length == NextComponentIndex)
-            Resize(_entities.Length * 2);
+        if (Header->Capacity == NextComponentIndex)
+            Resize(Header->Capacity * 2);
 
         entityLocation.Archetype = this;
         entityLocation.Index = NextComponentIndex;
         entityLocation.Flags = flags;
         Unsafe.SkipInit(out entityLocation.Version);
 
-        return ref _entities.UnsafeArrayIndex(NextComponentIndex++);
+        return ref Header->Entities[NextComponentIndex++];
     }
 
     /// <summary>
@@ -108,14 +129,14 @@ internal sealed partial class Archetype
         int futureSlot = NextComponentIndex + pending;
 
         int spillStart = deferredCreationArchetype._deferredSpillStart;
-        if (spillStart == 0 && futureSlot < _entities.Length)
+        if (spillStart == 0 && futureSlot < Header->Capacity)
         {//hot path: we have space and can directly place into existing array
             writeStorage = Components;
             entityLocation.Index = futureSlot;
             entityLocation.Archetype = this;
             entityLocation.Flags = default;
             inserted = this;
-            return ref _entities.UnsafeArrayIndex(futureSlot);
+            return ref Header->Entities[futureSlot];
         }
 
         if (spillStart == 0)
@@ -135,14 +156,14 @@ internal sealed partial class Archetype
         entityLocation.Flags = default;
 
         Debug.Assert(entityLocation.Index >= 0);
-        if (entityLocation.Index >= deferredCreationArchetype._entities.Length)
+        if (entityLocation.Index >= deferredCreationArchetype.Header->Capacity)
         {
             deferredCreationArchetype.ResizeCreateComponentBuffers();
         }
 
         writeStorage = deferredCreationArchetype.Components;
 
-        return ref deferredCreationArchetype._entities.UnsafeArrayIndex(entityLocation.Index);
+        return ref deferredCreationArchetype.Header->Entities[entityLocation.Index];
     }
 
     internal int GetExistingOrCreateLinkID(World world, int row)
@@ -173,17 +194,16 @@ internal sealed partial class Archetype
         }
         if (spillCount > 0)
         {
-            if (totalCount > _entities.Length)
+            if (totalCount > Header->Capacity)
                 Resize((int)BitOperations.RoundUpToPowerOf2((uint)totalCount));
 
             var destination = Components;
             var source = deferredCreationArchetype.Components;
             for (int i = 1; i < destination.Length; i++)
-                Array.Copy(source[i].Buffer, 0, destination[i].Buffer, spillStart, spillCount);
+                source[i].CopyTo(0, in destination[i], spillStart, spillCount);
 
-            deferredCreationArchetype._entities
-                .AsSpan(0, spillCount)
-                .CopyTo(_entities.AsSpan(spillStart));
+            new Span<EntityIDOnly>(deferredCreationArchetype.Header->Entities, spillCount)
+                .CopyTo(new Span<EntityIDOnly>(Header->Entities + spillStart, Header->Capacity - spillStart));
 
             int srcLen = deferredCreationArchetype._sparseBits.Length;
             int numBitsetsToCopy = Math.Min(spillCount, srcLen);
@@ -201,9 +221,10 @@ internal sealed partial class Archetype
 
         NextComponentIndex = totalCount;
 
-        var entities = _entities;
+        EntityIDOnly* entities = Header->Entities;
+        int entitiesLength = Header->Capacity;
         var table = world.EntityTable._buffer;
-        for (int i = previousComponentCount; i < entities.Length && i < NextComponentIndex; i++)
+        for (int i = previousComponentCount; i < entitiesLength && i < NextComponentIndex; i++)
         {
             ref var entityLocationToResolve = ref table.UnsafeArrayIndex(entities[i].ID);
             entityLocationToResolve.Archetype = this;
@@ -213,7 +234,7 @@ internal sealed partial class Archetype
         if (spillCount > 0)
         {
             foreach (var component in deferredCreationArchetype.Components.AsSpan(1))
-                component.BufferManager.ClearCopiedReferences(component.Buffer, spillCount);
+                component.BufferManager.ClearCopiedReferences(in component, spillCount);
         }
 
         deferredCreationArchetype._deferredSpillStart = 0;
@@ -223,10 +244,12 @@ internal sealed partial class Archetype
 
     private void Resize(int newLen)
     {
-        Array.Resize(ref _entities, newLen);
+        int oldLen = Header->Capacity;
         var runners = Components;
         for (int i = 1; i < runners.Length; i++)
-            runners[i].ResizeBuffer(newLen);
+            runners[i].ResizeBuffer(oldLen, newLen);
+        Header->ResizeEntities(newLen);
+        Header->SyncColumns(runners);
     }
 
     private void ResizeCreateComponentBuffers()
@@ -234,27 +257,19 @@ internal sealed partial class Archetype
 #if DEBUG
         Debug.Assert(_isTempCreationArchetype);
 #endif
-        int newLen = checked(Math.Max(1, _entities.Length) * 2);
+        int newLen = checked(Math.Max(1, Header->Capacity) * 2);
         //we only need to resize the EntityIDOnly array when future total entity count is greater than capacity
-        Array.Resize(ref _entities, newLen);
-        var runners = Components;
-        for (int i = 1; i < runners.Length; i++)
-            runners[i].ResizeBuffer(newLen);
+        Resize(newLen);
     }
 
     public void EnsureCapacity(int count)
     {
-        if (_entities.Length >= count)
+        if (Header->Capacity >= count)
         {
             return;
         }
 
-        Array.Resize(ref _entities, count);
-        var runners = Components;
-        for (int i = 1; i < runners.Length; i++)
-        {
-            runners[i].ResizeBuffer(count);
-        }
+        Resize(count);
     }
 
     /// <summary>
@@ -266,7 +281,7 @@ internal sealed partial class Archetype
         deletedIndex = --NextComponentIndex;
 
         CopyBitset(this, this, NextComponentIndex, index);
-        return _entities.UnsafeArrayIndex(index) = _entities.UnsafeArrayIndex(NextComponentIndex);
+        return Header->Entities[index] = Header->Entities[NextComponentIndex];
     }
 
     internal EntityIDOnly DeleteEntity(World world, int index)
@@ -323,16 +338,9 @@ internal sealed partial class Archetype
 
         CopyBitset(this, this, args.FromIndex, args.ToIndex);
         MoveLinks(world, this, null, args.ToIndex, args.FromIndex, 0);
-        return _entities.UnsafeArrayIndex(args.ToIndex) = _entities.UnsafeArrayIndex(args.FromIndex);
+        return Header->Entities[args.ToIndex] = Header->Entities[args.FromIndex];
     }
 
-    internal void ReleaseArrays(bool isDeferredCreate)
-    {
-        _entities = [];
-        var comprunners = Components;
-        for (int i = 1; i < comprunners.Length; i++)
-            comprunners[i].Release(this, isDeferredCreate);
-    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal int GetComponentIndex<T>()
@@ -375,13 +383,9 @@ internal sealed partial class Archetype
 
     internal Span<EntityIDOnly> GetEntitySpan()
     {
-        Debug.Assert(NextComponentIndex <= _entities.Length);
-#if NETSTANDARD2_1
-        return _entities.AsSpan(0, NextComponentIndex);
-#else
-        return MemoryMarshal.CreateSpan(ref MemoryMarshal.GetArrayDataReference(_entities), NextComponentIndex);
-#endif
+        Debug.Assert(NextComponentIndex <= Header->Capacity);
+        return new Span<EntityIDOnly>(Header->Entities, NextComponentIndex);
     }
 
-    internal ref EntityIDOnly GetEntityDataReference() => ref MemoryMarshal.GetArrayDataReference(_entities);
+    internal ref EntityIDOnly GetEntityDataReference() => ref Unsafe.AsRef<EntityIDOnly>(Header->Entities);
 }

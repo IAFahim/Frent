@@ -1,4 +1,4 @@
-﻿using Frent.Collections;
+using Frent.Collections;
 using Frent.Components;
 using Frent.Core;
 using Frent.Core.Archetypes;
@@ -34,7 +34,7 @@ public static class WorldMarshal
     {
         EntityLocation location = world.EntityTable.UnsafeIndexNoResize(entity.EntityID);
         index = location.Index;
-        return UnsafeExtensions.UnsafeCast<T[]>(location.Archetype.GetComponentStorage<T>().Buffer).AsSpan();
+        return location.Archetype.GetComponentStorage<T>().AsSpan<T>(location.Archetype.Capacity);
     }
 
     /// <summary>
