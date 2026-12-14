@@ -25,7 +25,7 @@ public static unsafe partial class Program
         public readonly List<Entity> ChildList = new();   // their direct children
         public readonly List<Entity> Orphans = new();     // children of roots destroyed by the previous setup
 
-        public TransformScene(int roots, int childrenPerRoot, int chain, int grandchildren = 0)
+        public TransformScene(int roots, int childrenPerRoot, int chain, int grandchildren = 0, bool staticChildren = false)
         {
             World = NativeWorld.Create(Math.Max(1024, roots * (childrenPerRoot + 1) * (grandchildren + 1) + chain + 1));
             Parents = ParentSystem.Create(World);
@@ -41,6 +41,7 @@ public static unsafe partial class Program
                 for (int c = 0; c < childrenPerRoot; c++)
                 {
                     Entity child = World.CreateEntity(RandomLocal(rng), new LocalToWorld(), new Parent { Value = root });
+                    if (staticChildren) World.AddComponent<Static>(child);
                     ChildList.Add(child);
                     for (int g = 0; g < grandchildren; g++)
                         World.CreateEntity(RandomLocal(rng), new LocalToWorld(), new Parent { Value = child });
@@ -173,6 +174,18 @@ public static unsafe partial class Program
             ("children changed", s => s.Mark(s.Leaves)));
         SceneG("10 roots x 1 x 10k grandchildren", 10, 1, 0, 10_000,
             ("root changed", s => s.Mark(s.Roots)));
+        // the same wide scene with Static children: a moving root no longer moves them
+        {
+            using var scene = new TransformScene(1, 100_000, 0, 0, staticChildren: true);
+            foreach (var (tname, opts) in threadings)
+            {
+                var o = opts;
+                rows.Add(Measure("t. 1 root x 100k Static children", $"root changed, {tname}", scene.Entities, warmup: 3, iters: 21,
+                    setup: () => { scene.World.IncrementVersion(); scene.Mark(scene.Roots); },
+                    run: () => scene.Update(o), teardown: null, unit: "ns/entity"));
+                Console.Error.WriteLine($"  {rows[^1].Scenario} | {rows[^1].Api}: {rows[^1].MedianNs:F2} ns/entity");
+            }
+        }
         Scene("chain of 1000", 0, 0, 1000,
             ("no change", null),
             ("root changed", s => s.Mark(s.Roots)));

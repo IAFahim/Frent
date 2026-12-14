@@ -151,6 +151,19 @@ namespace Frent.Native.Transforms
     }
 
     /// <summary>
+    /// Opt-in tag for entities that do not move. The <see cref="LocalToWorldSystem"/> computes the LocalToWorld of a
+    /// static entity when it first sees it and afterwards only when the entity's own chunk changes (its LocalTransform,
+    /// PostTransformMatrix, Parent or Static column, for example after an edit, a reparent or a move to another chunk):
+    /// a moving ancestor does not move it, and the walk skips its subtree unless something below changed. Its own
+    /// children follow it as usual. Put it on level geometry and other fixed parts of a hierarchy, ideally on whole
+    /// subtrees. A static root behaves like any root (recomputed when its own LocalTransform or PostTransformMatrix
+    /// changes). Remove the tag (or edit the entity) to have it follow its parent again.
+    /// </summary>
+    public struct Static
+    {
+    }
+
+    /// <summary>
     /// Makes the entity a child of <see cref="Value"/>. Add, set or remove it freely; the <see cref="ParentSystem"/> keeps
     /// the parents' <see cref="Child"/> buffers in step on its next update. The parent needs a <see cref="LocalToWorld"/>
     /// for the child's world matrix to be computed.
