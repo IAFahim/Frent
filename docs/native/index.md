@@ -1,0 +1,99 @@
+# Frent.Native
+
+Frent.Native is an entity component system (ECS) whose data lives entirely in unmanaged memory. It is a separate
+library with a separate API, next to managed Frent, and it does not depend on it.
+
+Everything you hold is a small blittable struct that wraps a pointer: `NativeWorld`, `NativeQuery`, `Entity`,
+`EntityCommandBuffer`, `ComponentLookup<T>`, `ChunkView`, `Archetype`. Components are `unmanaged` structs. The code that
+runs inside jobs touches only pointers and unmanaged structs, which is what lets the Unity package compile it with Burst.
+
+<!-- snippet: GettingStarted.cs#first-world -->
+```csharp
+NativeWorld world = NativeWorld.Create();
+
+Entity ship = world.CreateEntity(new Position { X = 0 }, new Velocity { X = 2 });
+Entity rock = world.CreateEntity(new Position { X = 5 }, new Velocity { X = 1 });
+world.AddComponent<Frozen>(rock);                    // a tag: the rock stops taking part
+
+NativeQuery moving = world.Query()
+    .With<Position>().With<Velocity>()
+    .Without<Frozen>()
+    .Build();
+
+var move = new Move { Dt = 0.5f };
+moving.ForEach<Move, Position, Velocity>(ref move);  // runs on this thread
+
+float shipX = world.GetComponent<Position>(ship).X;  // 1
+float rockX = world.GetComponent<Position>(rock).X;  // 5, the query skipped it
+
+world.Dispose();                                     // frees every chunk, query and table
+```
+
+## What you get
+
+- **Archetype storage in 16 KiB chunks.** Entities with the same set of component types share chunks. Each component
+  type is one contiguous column inside a chunk, so a loop over a query reads memory in order.
+- **Small handles.** An `Entity` is 8 bytes (a 32-bit index and a 32-bit version). Each entity costs its component bytes
+  plus 12 bytes of bookkeeping.
+- **No garbage on hot paths.** Creating, destroying, adding, removing, getting, iterating, lookups, and recording and
+  playing back command buffers do not allocate on the GC heap. The tests check this.
+- **Bulk operations on whole chunks.** Create many entities at once, destroy by query, and add or remove a component for
+  every entity of a query. A tag change relabels chunks without copying rows.
+- **Component kinds for real games:** tags, enableable components, dynamic buffers, shared components, chunk
+  components, cleanup components, prefabs with linked entity groups, and read-only blob assets.
+- **Typed queries.** `world.Query<Position, Velocity>()` gives a query whose jobs and chunk loops know their types.
+- **Jobs.** Per-entity jobs (`IForEach`), per-chunk jobs (`IChunkJob`), blocking parallel runs, and asynchronous jobs
+  whose dependencies the world tracks from what each job reads and writes.
+- **Command buffers** that jobs record into from many threads, played back in the same order whatever the thread count.
+- **Systems** with declared reads and writes, run in parallel where they do not conflict, with groups, ordering
+  attributes and playback points.
+- **A transform hierarchy** (`LocalTransform`, `Parent`, `Child`, `LocalToWorld`) with its own small math library.
+- **Save and load** of a whole world or part of it, with entity references remapped.
+- **A source generator** that writes the chunk loop for `partial struct X : IJobEntity`.
+- **A Unity package**, `com.frent.native`, that schedules the same jobs on Unity's job system with Burst.
+
+## Frent.Native or managed Frent?
+
+Both live in this repository and you can use either, or both in one program. They do not share types.
+
+| | Managed Frent | Frent.Native |
+|---|---|---|
+| Component types | any struct or class | `unmanaged` structs only |
+| Where data lives | managed arrays | native memory you dispose |
+| Behaviour | components can update themselves (`IUpdate<T>`, `world.Update()`) | jobs and systems run over queries |
+| Threads | `world.Update()`, spread over threads for update types derived from `MultithreadUpdateTypeAttribute` | blocking parallel jobs, and async jobs whose dependencies the world tracks |
+| Entity API | methods on `Entity` (`entity.Get<T>()`) | methods on `NativeWorld` (`world.GetComponent<T>(e)`) |
+| Unity | `com.frent.views` runs Burst jobs over a managed `World` | `com.frent.native` runs jobs on Unity's job system with Burst |
+
+Pick Frent.Native when you want many entities processed by parallel jobs, predictable memory with no GC pressure, or
+Burst in Unity. Pick managed Frent when components hold references (strings, arrays, classes), when you like behaviour
+on the components themselves, or when you do not need jobs. The [migration guide](migration.md) maps one to the
+other.
+
+## Status
+
+- Frent.Native targets `netstandard2.1`, `net8.0` and `net10.0` with no package dependencies. Its test suite passes on
+  .NET.
+- The Unity package compiles against Unity's API shape, and its tests run on .NET against fakes of that API. Version 0.1
+  has run in a Unity 7 Editor and an IL2CPP player with Burst. The later changes (chunk batches, the
+  inline job payload, huge pages) and the `IJobEntity` generator have not yet run in Unity. [Unity](unity.md) lists what
+  still needs a Unity run.
+
+## Pages
+
+- [Installation](installation.md): reference the library on .NET or install the Unity package.
+- [Getting started](getting-started.md): a world, entities, a query and a job.
+- [Core concepts](concepts.md): archetypes, chunks, entity handles, versions, threads, limits.
+- [Components](components.md): tags, enableable components, buffers, shared, chunk and cleanup components.
+- [Queries](queries.md): building, iterating, change filters, singletons, bulk operations.
+- [Jobs](jobs.md): `IForEach`, `IChunkJob`, parallel and async jobs, lookups, the `IJobEntity` generator.
+- [Command buffers](command-buffers.md): deferred structural changes from the main thread and from jobs.
+- [Systems](systems.md): `ISystem`, the scheduler, groups, ordering and playback points.
+- [Job safety](job-safety.md): the checks in Debug builds and what they miss.
+- [Prefabs and blob assets](prefabs-and-blobs.md)
+- [Transforms](transforms.md)
+- [Saving and loading](serialization.md)
+- [Unity](unity.md): `com.frent.native`.
+- [Performance](performance.md): measured numbers.
+- [API reference](api-reference.md): every public type and member.
+- [Migrating from managed Frent](migration.md)
