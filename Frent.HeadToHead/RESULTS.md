@@ -314,3 +314,23 @@ Caveats specific to this section:
 
 - **Not the same run as the tables above.** These are filtered runs on a busier VM. Compare within this section only. The per-entity "before" medians here (280, 259, 259 ns/e) are higher than the branch's 186, 220 and 188 ns/e in the main table, and master is 0 to 39 % higher than there too.
 - **Bulk semantics differ in the details from a per-entity loop.** Callbacks and events still run once per entity, in query order, but all of them run after the archetype moves (`Tag`, `Untag`, `AddComponent`) or before them (`RemoveComponent`, `DeleteAll`), not interleaved with them. Structural changes a handler makes are deferred until the operation returns. Queries with sparse-component rules, and adding or removing a sparse component, fall back to the per-entity path. Inside a running query or `World.Update` the operations queue per-entity commands for the entities matched at that moment. See the XML docs in `Frent/Systems/Query.bulk.cs`.
+
+## Combined branch after wave 6 and systems-cleanup (2026-12-14, commit 6c714d7)
+
+One full BDN run of Iterate, MultithreadIterate, QueryWide, CreateDestroy, CreateDestroyBulk and AddRemove on an idle
+machine (nothing else running). Means; the report files in `results/` hold errors and ratios. Iterate at 1M has a ratio
+SD of 0.2–0.6 for every library, so read those rows as ties.
+
+| Scenario | N | master | branch | branch bulk | Frent.Native | Arch | Friflo |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Iterate (µs) | 100k | 156 | 137 | | 157 | 206 | 137 |
+| Multithread iterate (µs) | 10k | 14.5 | 14.6 | | 10.6 | 14.6 | 7.2 |
+| Multithread iterate (µs) | 100k | 85.6 | 93.0 | | 47.8 | 99.9 | 55.5 |
+| Multithread iterate (µs) | 1M | 933 | 781 | | 499 | 872 | 608 |
+| QueryWide tag+untag (ms) | 1M | 245.5 | 122.4 | 4.73 | 0.12 | 33.3 | 150.9 |
+| CreateDestroy (ms) | 1M | 67.0 | 59.5 | | 48.1 | 86.0 | 108.8 |
+| Bulk create/destroy (ms) | 1M | | | | 15.9 | 37.7 | 64.0 |
+| AddRemove (ms) | 1M | 108.7 | 95.2 | | 77.9 | 118.5 | 88.2 |
+
+Frent.Native is now the fastest multithreaded iterator at 100k and 1M (Friflo still wins at 10k, where Frent.Native's
+helpers usually sleep), and the three slow spots from the earlier run are closed.
