@@ -68,7 +68,7 @@ public sealed record MemRow(string Scenario, int N, double GcLivePerEntity, doub
     double RssAnonPerEntity, double PrivatePerEntity, double WorkingSetPerEntity, double NativeEstimatePerEntity,
     double NativeLiveBytesPerEntity);
 
-public static unsafe class Program
+public static unsafe partial class Program
 {
     private static int N = 1_000_000;
     private static int AddRemoveN = 100_000;
@@ -79,6 +79,8 @@ public static unsafe class Program
     {
         if (args.Length >= 1 && args[0] == "--mem-child")
             return MemChild(args[1], int.Parse(args[2], CultureInfo.InvariantCulture));
+        if (args.Length >= 1 && args[0] == "--mt")
+            return MtMain(args.Skip(1).ToArray());
 
         string label = args.Length > 0 && !args[0].StartsWith("--") ? args[0] : "native";
         bool quick = args.Contains("--quick");
@@ -535,7 +537,7 @@ public static unsafe class Program
 
     private const int WarmupMs = 600;
 
-    private static Row Measure(string scenario, string api, long ops, int warmup, int iters,
+    internal static Row Measure(string scenario, string api, long ops, int warmup, int iters,
         Action? setup, Action run, Action? teardown, string unit)
     {
         var times = new double[iters];

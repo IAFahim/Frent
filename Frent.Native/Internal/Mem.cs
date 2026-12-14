@@ -106,6 +106,10 @@ namespace Frent.Native
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int AlignUp(int value, int align) => (value + align - 1) & ~(align - 1);
+
+        /// <summary>Rounds a pointer up to 8 bytes.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void* AlignUp8(void* p) => (void*)(((nuint)p + 7) & ~(nuint)7);
     }
 
     /// <summary>

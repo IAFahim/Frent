@@ -7,14 +7,25 @@ namespace Frent.Native
 {
     /// <summary>
     /// Records structural changes (create, destroy, add, remove, set) to play back later on the main thread. The buffer is a
-    /// handle over native memory: copy it freely, dispose it once. Commands recorded directly on the buffer play back first,
-    /// in recording order; commands recorded through <see cref="ParallelWriter"/> follow, stably sorted by their sort key
-    /// (use the chunk index in the query), so playback order does not depend on thread timing as long as each sort key is
-    /// written by one thread. <see cref="Playback"/> empties the buffer so it can be reused; its memory blocks are kept
-    /// until <see cref="Dispose"/> or <see cref="ClearAndRelease"/>.
+    /// handle over native memory: copy it freely, dispose it once.
+    /// <para>
+    /// Every writer appends to its own contiguous native byte buffer: commands are stored unaligned as
+    /// <c>{op, entity, component type, payload}</c>, with a sort key record only where the key changes. Commands recorded
+    /// directly on the buffer play back first, in recording order; commands recorded through <see cref="ParallelWriter"/>
+    /// follow, stably sorted by their sort key (use the chunk index in the query), so playback order does not depend on
+    /// thread timing or thread count as long as each sort key is written by one thread at a time.
+    /// </para>
+    /// <para>
+    /// Playback groups the commands of each entity, so an entity changes archetype at most once however many components it
+    /// gains or loses, and a buffer that only sets values takes a fast path with no grouping. <see cref="Playback"/> empties
+    /// the buffer and keeps its memory for reuse until <see cref="Dispose"/> or <see cref="ClearAndRelease"/>.
+    /// </para>
     /// </summary>
     public unsafe struct EntityCommandBuffer : IDisposable
     {
+        /// <summary>Number of per-thread buffers (valid thread indices for <see cref="ParallelWriter.ForThread"/>).</summary>
+        public const int ThreadSlotCount = EcbOps.ThreadSlots;
+
         internal EcbData* _data;
 
         internal EntityCommandBuffer(NativeAllocator allocator) => _data = EcbOps.Create(allocator);
@@ -26,57 +37,60 @@ namespace Frent.Native
         public readonly bool IsCreated => _data != null;
 
         /// <summary>Number of deferred entities created since the last playback.</summary>
-        public readonly int DeferredEntityCount => _data->DeferredCount;
+        public readonly int DeferredEntityCount => EcbOps.CountDeferred(_data);
 
-        /// <summary>Counts the recorded commands (walks the buffer; main thread).</summary>
+        /// <summary>Number of recorded commands (main thread).</summary>
         public readonly int CountCommands() => EcbOps.CountCommands(_data);
 
+        /// <summary>Bytes of recorded command data, sort key records included (main thread).</summary>
+        public readonly long RecordedBytes => EcbOps.CountBytes(_data);
+
         /// <summary>Records creating an entity in <paramref name="archetype"/>; returns a deferred entity usable in later commands of this buffer.</summary>
-        public readonly Entity CreateEntity(Archetype archetype) => EcbOps.WriteCreate(_data, 0, int.MinValue, archetype._data);
+        public readonly Entity CreateEntity(Archetype archetype) => EcbOps.WriteCreate(_data, 0, 0, archetype._data);
 
         /// <summary>Records destroying an entity (a no-op at playback when it no longer exists).</summary>
-        public readonly void DestroyEntity(Entity e) => EcbOps.WriteSimple(_data, 0, int.MinValue, EcbOps.KindDestroy, e, default);
+        public readonly void DestroyEntity(Entity e) => EcbOps.WriteDestroy(_data, 0, 0, e);
 
         /// <summary>Records adding a component (main thread: reads <see cref="ComponentType{T}"/>).</summary>
         public readonly void AddComponent<T>(Entity e, in T value) where T : unmanaged
         {
             T copy = value;
-            EcbOps.WriteValue(_data, 0, int.MinValue, EcbOps.KindAdd, e, ComponentType<T>.Value, &copy);
+            EcbOps.WriteTyped(_data, 0, 0, EcbOps.OpAdd, e, ComponentType<T>.Value, &copy);
         }
 
         /// <summary>Records adding a component with an explicit type (job-safe).</summary>
         public readonly void AddComponent<T>(Entity e, ComponentType type, in T value) where T : unmanaged
         {
             T copy = value;
-            EcbOps.WriteValue(_data, 0, int.MinValue, EcbOps.KindAdd, e, type, &copy);
+            EcbOps.WriteTyped(_data, 0, 0, EcbOps.OpAdd, e, type, &copy);
         }
 
         /// <summary>Records adding a zeroed component or tag.</summary>
-        public readonly void AddComponent(Entity e, ComponentType type) => EcbOps.WriteValue(_data, 0, int.MinValue, EcbOps.KindAdd, e, type, null);
+        public readonly void AddComponent(Entity e, ComponentType type) => EcbOps.WriteTyped(_data, 0, 0, EcbOps.OpAddZero, e, type, null);
 
         /// <summary>Records removing a component (main thread: reads <see cref="ComponentType{T}"/>).</summary>
         public readonly void RemoveComponent<T>(Entity e) where T : unmanaged
-            => EcbOps.WriteSimple(_data, 0, int.MinValue, EcbOps.KindRemove, e, ComponentType<T>.Value);
+            => EcbOps.WriteTyped(_data, 0, 0, EcbOps.OpRemove, e, ComponentType<T>.Value, null);
 
         /// <summary>Records removing a component with an explicit type.</summary>
-        public readonly void RemoveComponent(Entity e, ComponentType type) => EcbOps.WriteSimple(_data, 0, int.MinValue, EcbOps.KindRemove, e, type);
+        public readonly void RemoveComponent(Entity e, ComponentType type) => EcbOps.WriteTyped(_data, 0, 0, EcbOps.OpRemove, e, type, null);
 
         /// <summary>Records setting a component (main thread: reads <see cref="ComponentType{T}"/>).</summary>
         public readonly void SetComponent<T>(Entity e, in T value) where T : unmanaged
         {
             T copy = value;
-            EcbOps.WriteValue(_data, 0, int.MinValue, EcbOps.KindSet, e, ComponentType<T>.Value, &copy);
+            EcbOps.WriteTyped(_data, 0, 0, EcbOps.OpSet, e, ComponentType<T>.Value, &copy);
         }
 
         /// <summary>Records setting a component with an explicit type.</summary>
         public readonly void SetComponent<T>(Entity e, ComponentType type, in T value) where T : unmanaged
         {
             T copy = value;
-            EcbOps.WriteValue(_data, 0, int.MinValue, EcbOps.KindSet, e, type, &copy);
+            EcbOps.WriteTyped(_data, 0, 0, EcbOps.OpSet, e, type, &copy);
         }
 
-        /// <summary>A writer that many threads may use at once.</summary>
-        public readonly ParallelWriter AsParallelWriter() => new ParallelWriter(_data);
+        /// <summary>A writer that many threads may use at once (see <see cref="ParallelWriter"/>).</summary>
+        public readonly ParallelWriter AsParallelWriter() => new ParallelWriter(_data, 0);
 
         /// <summary>Plays back all commands on <paramref name="world"/> (main thread), then empties the buffer.</summary>
         public readonly void Playback(ref NativeWorld world) => EcbOps.Playback(_data, world._data);
@@ -84,7 +98,7 @@ namespace Frent.Native
         /// <summary>Drops all recorded commands without playing them (keeps the buffer's memory for reuse).</summary>
         public readonly void Clear() => EcbOps.Reset(_data);
 
-        /// <summary>Drops all recorded commands and frees the buffer's blocks.</summary>
+        /// <summary>Drops all recorded commands and frees the buffer's memory blocks.</summary>
         public readonly void ClearAndRelease() => EcbOps.FreeBlocks(_data);
 
         /// <summary>Frees the buffer's native memory.</summary>
@@ -96,128 +110,189 @@ namespace Frent.Native
         }
 
         /// <summary>
-        /// Thread-safe recording handle. Every method takes a sort key; commands play back stably sorted by it.
-        /// Commands are appended into 64 lanes picked by the sort key, each lane growing through an atomic counter.
+        /// Recording handle for jobs. Every method takes a sort key; parallel commands play back stably sorted by it, and
+        /// commands with one key keep their recording order.
+        /// <para>
+        /// An unbound writer (<see cref="AsParallelWriter"/>) needs no thread index, so it works from any thread, Burst
+        /// jobs included: it appends to one of 64 buffers picked from the sort key, under a one-word spin lock.
+        /// A writer bound with <see cref="ForThread"/> appends to that thread's own buffer with no atomic operation at all;
+        /// only one thread may use a given thread index at a time. Do not mix bound and unbound writers for one sort key.
+        /// </para>
         /// The overloads that take a <see cref="ComponentType"/> are Burst-safe; the others read <see cref="ComponentType{T}"/>.
         /// </summary>
-        public struct ParallelWriter
+        public readonly struct ParallelWriter
         {
             private readonly EcbData* _data;
+            private readonly int _slot; // 0 = unbound (lane picked by sort key); otherwise a thread slot
 
-            internal ParallelWriter(EcbData* data) => _data = data;
+            internal ParallelWriter(EcbData* data, int slot)
+            {
+                _data = data;
+                _slot = slot;
+            }
+
+            /// <summary>True when bound to a per-thread buffer by <see cref="ForThread"/>.</summary>
+            public bool IsThreadBound => _slot != 0;
+
+            /// <summary>
+            /// A writer bound to the per-thread buffer of <paramref name="threadIndex"/> (for example
+            /// <see cref="ChunkView.ThreadIndex"/>, or Unity's job worker thread index). Records without atomics. An index
+            /// outside [0, <see cref="ThreadSlotCount"/>) returns an unbound writer.
+            /// </summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public ParallelWriter ForThread(int threadIndex)
+                => new ParallelWriter(_data, (uint)threadIndex < (uint)EcbOps.ThreadSlots ? EcbOps.FirstThreadSlot + threadIndex : 0);
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            private static int Lane(int sortKey) => 1 + (int)(((uint)sortKey * 0x9E3779B1u) >> 26);
+            private int Slot(int sortKey) => _slot != 0 ? _slot : EcbOps.Lane(sortKey);
 
             /// <summary>Records creating an entity; returns a deferred entity.</summary>
-            public readonly Entity CreateEntity(int sortKey, Archetype archetype)
-                => EcbOps.WriteCreate(_data, Lane(sortKey), sortKey, archetype._data);
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public Entity CreateEntity(int sortKey, Archetype archetype)
+                => EcbOps.WriteCreate(_data, Slot(sortKey), sortKey, archetype._data);
 
             /// <summary>Records destroying an entity.</summary>
-            public readonly void DestroyEntity(int sortKey, Entity e)
-                => EcbOps.WriteSimple(_data, Lane(sortKey), sortKey, EcbOps.KindDestroy, e, default);
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void DestroyEntity(int sortKey, Entity e)
+                => EcbOps.WriteDestroy(_data, Slot(sortKey), sortKey, e);
 
             /// <summary>Records adding a component with an explicit type (Burst-safe).</summary>
-            public readonly void AddComponent<T>(int sortKey, Entity e, ComponentType type, in T value) where T : unmanaged
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void AddComponent<T>(int sortKey, Entity e, ComponentType type, in T value) where T : unmanaged
             {
                 T copy = value;
-                EcbOps.WriteValue(_data, Lane(sortKey), sortKey, EcbOps.KindAdd, e, type, &copy);
+                EcbOps.WriteTyped(_data, Slot(sortKey), sortKey, EcbOps.OpAdd, e, type, &copy);
             }
 
             /// <summary>Records adding a component (.NET only: reads <see cref="ComponentType{T}"/>).</summary>
-            public readonly void AddComponent<T>(int sortKey, Entity e, in T value) where T : unmanaged
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void AddComponent<T>(int sortKey, Entity e, in T value) where T : unmanaged
             {
                 T copy = value;
-                EcbOps.WriteValue(_data, Lane(sortKey), sortKey, EcbOps.KindAdd, e, ComponentType<T>.Value, &copy);
+                EcbOps.WriteTyped(_data, Slot(sortKey), sortKey, EcbOps.OpAdd, e, ComponentType<T>.Value, &copy);
             }
 
             /// <summary>Records adding a zeroed component or tag.</summary>
-            public readonly void AddComponent(int sortKey, Entity e, ComponentType type)
-                => EcbOps.WriteValue(_data, Lane(sortKey), sortKey, EcbOps.KindAdd, e, type, null);
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void AddComponent(int sortKey, Entity e, ComponentType type)
+                => EcbOps.WriteTyped(_data, Slot(sortKey), sortKey, EcbOps.OpAddZero, e, type, null);
 
             /// <summary>Records removing a component.</summary>
-            public readonly void RemoveComponent(int sortKey, Entity e, ComponentType type)
-                => EcbOps.WriteSimple(_data, Lane(sortKey), sortKey, EcbOps.KindRemove, e, type);
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void RemoveComponent(int sortKey, Entity e, ComponentType type)
+                => EcbOps.WriteTyped(_data, Slot(sortKey), sortKey, EcbOps.OpRemove, e, type, null);
 
             /// <summary>Records removing a component (.NET only: reads <see cref="ComponentType{T}"/>).</summary>
-            public readonly void RemoveComponent<T>(int sortKey, Entity e) where T : unmanaged
-                => EcbOps.WriteSimple(_data, Lane(sortKey), sortKey, EcbOps.KindRemove, e, ComponentType<T>.Value);
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void RemoveComponent<T>(int sortKey, Entity e) where T : unmanaged
+                => EcbOps.WriteTyped(_data, Slot(sortKey), sortKey, EcbOps.OpRemove, e, ComponentType<T>.Value, null);
 
             /// <summary>Records setting a component with an explicit type (Burst-safe).</summary>
-            public readonly void SetComponent<T>(int sortKey, Entity e, ComponentType type, in T value) where T : unmanaged
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void SetComponent<T>(int sortKey, Entity e, ComponentType type, in T value) where T : unmanaged
             {
                 T copy = value;
-                EcbOps.WriteValue(_data, Lane(sortKey), sortKey, EcbOps.KindSet, e, type, &copy);
+                EcbOps.WriteTyped(_data, Slot(sortKey), sortKey, EcbOps.OpSet, e, type, &copy);
             }
 
             /// <summary>Records setting a component (.NET only: reads <see cref="ComponentType{T}"/>).</summary>
-            public readonly void SetComponent<T>(int sortKey, Entity e, in T value) where T : unmanaged
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void SetComponent<T>(int sortKey, Entity e, in T value) where T : unmanaged
             {
                 T copy = value;
-                EcbOps.WriteValue(_data, Lane(sortKey), sortKey, EcbOps.KindSet, e, ComponentType<T>.Value, &copy);
+                EcbOps.WriteTyped(_data, Slot(sortKey), sortKey, EcbOps.OpSet, e, ComponentType<T>.Value, &copy);
             }
         }
     }
 
+    /// <summary>
+    /// One writer's buffer: a contiguous, growable native byte array of unaligned commands. Slot 0 is the direct (main
+    /// thread) writer, slots 1..64 are the lanes of unbound parallel writers (guarded by <see cref="Lock"/>), the rest are
+    /// per-thread buffers. One cache line each, so writers on different threads never share a line.
+    /// </summary>
     [StructLayout(LayoutKind.Explicit, Size = 64)]
-    internal unsafe struct EcbLane
+    internal unsafe struct EcbSlot
     {
-        [FieldOffset(0)] public volatile EcbBlock* Current;
-        [FieldOffset(8)] public EcbBlock* Head;
+        [FieldOffset(0)] public byte* Data;
+        [FieldOffset(8)] public int Used;
+        [FieldOffset(12)] public int Capacity;
         [FieldOffset(16)] public int Lock;
-    }
-
-    [StructLayout(LayoutKind.Explicit, Size = 64)]
-    internal unsafe struct EcbBlock
-    {
-        [FieldOffset(0)] public EcbBlock* Next;
-        [FieldOffset(8)] public int Capacity;
-        [FieldOffset(12)] public int Used;
-        public const int HeaderSize = 64;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    internal struct EcbCmd
-    {
-        public int SortKey;
-        public int Kind;
-        public int Size;
-        public int TypeIndex;
-        public int TypeSize;
-        public int TypeAlign;
-        public Entity Entity;
-        public const int HeaderSize = 32;
+        [FieldOffset(20)] public int LastKey;
+        [FieldOffset(24)] public int HasKey;
+        [FieldOffset(28)] public int Commands;
+        [FieldOffset(32)] public int Runs;      // sort key records
+        [FieldOffset(36)] public int Deferred;  // deferred entities created through this slot
+        [FieldOffset(40)] public int OpMask;    // 1 << op for every op recorded
     }
 
     internal unsafe struct EcbData
     {
         public NativeAllocator Allocator;
-        public EcbLane* Lanes;
-        public int DeferredCount;
-        public byte* Scratch;        // playback scratch (sort entries + remap), kept between playbacks
+        public EcbSlot* Slots;
+        public byte* Scratch;        // playback scratch, kept between playbacks
         public long ScratchBytes;
+
+        // what the last playback did (tests and diagnostics)
+        public int LastMoves;        // entities moved between archetypes
+        public int LastCreates;
+        public int LastDestroys;
+        public int LastGroups;       // distinct entities touched (0 on the Set-only path)
     }
 
-    /// <summary>A run of consecutive commands in one lane block that share a sort key.</summary>
-    internal unsafe struct EcbEntry
+    /// <summary>A run of commands with one sort key in one slot.</summary>
+    internal unsafe struct EcbRun
     {
+        public byte* Start;
         public int Key;
         public int Count;
-        public byte* Cmd;
     }
 
+    /// <summary>Entity -> group entry of the playback hash map (16 bytes, one probe touches one line).</summary>
+    internal struct EcbMapEntry
+    {
+        public long Key;   // (index << 32 | version) + 1; 0 = empty
+        public int Group;
+        public int Pad;
+    }
+
+    /// <summary>A component value waiting to be written at the end of an entity's group.</summary>
+    internal unsafe struct EcbPending
+    {
+        public int TypeIndex;
+        public int Size;
+        public byte* Value; // null = zero
+    }
+
+    /// <summary>
+    /// Command encoding (all fields unaligned, native byte order, 8-byte pointers):
+    /// <list type="bullet">
+    /// <item>Key: <c>[op][int sortKey]</c>, 5 bytes; starts a run in a parallel slot</item>
+    /// <item>Create: <c>[op][Entity deferred][ArchetypeData*]</c>, 17 bytes</item>
+    /// <item>Destroy: <c>[op][Entity]</c>, 9 bytes</item>
+    /// <item>Add, Set: <c>[op | log2(align) &lt;&lt; 4][Entity][ushort type][ushort size][payload]</c>, 13 + size bytes</item>
+    /// <item>AddZero, Remove: the same header without payload, 13 bytes</item>
+    /// </list>
+    /// Deferred entities are <c>Entity(-(id + 1), 1)</c> with <c>id = slot &lt;&lt; 23 | n</c>, so recording needs no shared counter.
+    /// </summary>
     internal static unsafe class EcbOps
     {
-        public const int LaneCount = 65; // lane 0: direct (main thread); 1..64: parallel writers
-        public const int BlockBytes = 16 * 1024 - EcbBlock.HeaderSize;
-        public const int KindCreate = 1, KindDestroy = 2, KindAdd = 3, KindRemove = 4, KindSet = 5;
+        public const int LaneCount = 64;
+        public const int FirstThreadSlot = 1 + LaneCount;
+        public const int ThreadSlots = JobThreadIndex.Capacity;
+        public const int SlotCount = FirstThreadSlot + ThreadSlots; // 193: fits the 8 slot bits of a deferred id
+        public const int DeferredBits = 23;
+        public const int InitialCapacity = 4096;
+
+        public const byte OpKey = 1, OpCreate = 2, OpDestroy = 3, OpAdd = 4, OpAddZero = 5, OpRemove = 6, OpSet = 7;
+        public const int TypedHeader = 13;
+        private const int MaxPending = 256;
 
         public static EcbData* Create(in NativeAllocator alloc)
         {
             if (!alloc.IsValid) throw new ArgumentException("Allocator is not valid.");
             var d = (EcbData*)Mem.AllocZeroed(alloc, sizeof(EcbData), 64);
             d->Allocator = alloc;
-            d->Lanes = (EcbLane*)Mem.AllocZeroed(alloc, (long)LaneCount * sizeof(EcbLane), 64);
+            d->Slots = (EcbSlot*)Mem.AllocZeroed(alloc, (long)SlotCount * sizeof(EcbSlot), 64);
             return d;
         }
 
@@ -225,253 +300,346 @@ namespace Frent.Native
         {
             FreeBlocks(d);
             NativeAllocator a = d->Allocator;
-            Mem.Free(a, d->Lanes, (long)LaneCount * sizeof(EcbLane), 64);
+            Mem.Free(a, d->Slots, (long)SlotCount * sizeof(EcbSlot), 64);
             Mem.Free(a, d, sizeof(EcbData), 64);
         }
 
-        /// <summary>Frees every block.</summary>
+        /// <summary>Frees every slot buffer and the playback scratch.</summary>
         public static void FreeBlocks(EcbData* d)
         {
-            for (int i = 0; i < LaneCount; i++)
+            for (int i = 0; i < SlotCount; i++)
             {
-                EcbLane* lane = d->Lanes + i;
-                EcbBlock* b = lane->Head;
-                while (b != null)
-                {
-                    EcbBlock* next = b->Next;
-                    Mem.Free(d->Allocator, b, EcbBlock.HeaderSize + b->Capacity, 64);
-                    b = next;
-                }
-                lane->Head = null;
-                lane->Current = null;
-                lane->Lock = 0;
+                EcbSlot* s = d->Slots + i;
+                Mem.Free(d->Allocator, s->Data, s->Capacity, 64);
+                *s = default;
             }
-            d->DeferredCount = 0;
             Mem.Free(d->Allocator, d->Scratch, d->ScratchBytes, 64);
             d->Scratch = null;
             d->ScratchBytes = 0;
         }
 
-        /// <summary>Drops all commands but keeps the blocks for reuse (only the used bytes are re-zeroed).</summary>
+        /// <summary>Drops all commands but keeps the buffers for reuse.</summary>
         public static void Reset(EcbData* d)
         {
-            for (int i = 0; i < LaneCount; i++)
+            for (int i = 0; i < SlotCount; i++)
             {
-                EcbLane* lane = d->Lanes + i;
-                for (EcbBlock* b = lane->Head; b != null; b = b->Next)
-                {
-                    int used = b->Used < b->Capacity ? b->Used : b->Capacity;
-                    if (used > 0) Mem.Clear((byte*)b + EcbBlock.HeaderSize, used);
-                    b->Used = 0;
-                }
-                lane->Current = lane->Head;
-                lane->Lock = 0;
+                EcbSlot* s = d->Slots + i;
+                if (s->Used == 0 && s->Deferred == 0 && s->HasKey == 0) continue;
+                s->Used = 0;
+                s->Lock = 0;
+                s->HasKey = 0;
+                s->Commands = 0;
+                s->Runs = 0;
+                s->Deferred = 0;
+                s->OpMask = 0;
             }
-            d->DeferredCount = 0;
+        }
+
+        public static int CountCommands(EcbData* d)
+        {
+            int n = 0;
+            for (int i = 0; i < SlotCount; i++) n += d->Slots[i].Commands;
+            return n;
+        }
+
+        public static long CountBytes(EcbData* d)
+        {
+            long n = 0;
+            for (int i = 0; i < SlotCount; i++) n += d->Slots[i].Used;
+            return n;
+        }
+
+        public static int CountDeferred(EcbData* d)
+        {
+            int n = 0;
+            for (int i = 0; i < SlotCount; i++) n += d->Slots[i].Deferred;
+            return n;
+        }
+
+        // ------------------------------------------------------------------ recording (job-callable, Burst-safe)
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int Lane(int sortKey) => 1 + (int)(((uint)sortKey * 0x9E3779B1u) >> 26);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool IsLane(int slot) => (uint)(slot - 1) < LaneCount;
+
+        /// <summary>
+        /// Locks a lane if needed and returns a pointer to <paramref name="size"/> free bytes, after writing a sort key record
+        /// when the key changed. The caller writes the command and calls <see cref="End"/>.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static byte* Begin(EcbData* d, int slot, int sortKey, int size, out EcbSlot* s)
+        {
+            s = d->Slots + slot;
+            if (IsLane(slot)) Lock(s);
+            if (s->Used + size + 5 > s->Capacity) Grow(d, s, size + 5);
+            byte* p = s->Data + s->Used;
+            int used = s->Used + size;
+            if (slot != 0 && (s->HasKey == 0 || s->LastKey != sortKey))
+            {
+                *p = OpKey;
+                *(int*)(p + 1) = sortKey;
+                p += 5;
+                used += 5;
+                s->LastKey = sortKey;
+                s->HasKey = 1;
+                s->Runs++;
+            }
+            s->Used = used;
+            return p;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static byte* Reserve(EcbData* d, int laneIndex, int size)
+        private static void End(EcbSlot* s, int slot, int op)
         {
-            EcbLane* lane = d->Lanes + laneIndex;
-            EcbBlock* b = lane->Current;
-            if (laneIndex == 0)
+            s->Commands++;
+            s->OpMask |= 1 << op;
+            if (IsLane(slot)) Volatile.Write(ref s->Lock, 0); // release
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void Lock(EcbSlot* s)
+        {
+            while (Interlocked.CompareExchange(ref s->Lock, 1, 0) != 0)
             {
-                // direct lane: single-threaded by contract, no atomics
-                if (b != null && b->Used + size <= b->Capacity)
-                {
-                    int off = b->Used;
-                    b->Used = off + size;
-                    return (byte*)b + EcbBlock.HeaderSize + off;
-                }
+                while (Volatile.Read(ref s->Lock) != 0) { }
             }
-            else if (b != null)
-            {
-                int end = Interlocked.Add(ref b->Used, size);
-                if (end <= b->Capacity)
-                    return (byte*)b + EcbBlock.HeaderSize + (end - size);
-            }
-            return ReserveSlow(d, laneIndex, size);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static byte* ReserveSlow(EcbData* d, int laneIndex, int size)
+        private static void Grow(EcbData* d, EcbSlot* s, int need)
         {
-            EcbLane* lane = d->Lanes + laneIndex;
-            while (true)
-            {
-                EcbBlock* b = lane->Current;
-                if (b != null)
-                {
-                    int end = Interlocked.Add(ref b->Used, size);
-                    if (end <= b->Capacity)
-                        return (byte*)b + EcbBlock.HeaderSize + (end - size);
-                }
-
-                while (Interlocked.CompareExchange(ref lane->Lock, 1, 0) != 0) { }
-                if (lane->Current == b && b != null && b->Next != null && b->Next->Capacity >= size)
-                {
-                    lane->Current = b->Next; // reuse a block kept by Reset
-                }
-                else if (lane->Current == b)
-                {
-                    int cap = size > BlockBytes ? size : BlockBytes;
-                    var nb = (EcbBlock*)Mem.AllocZeroed(d->Allocator, EcbBlock.HeaderSize + cap, 64);
-                    nb->Capacity = cap;
-                    if (b == null)
-                    {
-                        nb->Next = lane->Head; // keep any (too small) reusable blocks after it
-                        lane->Head = nb;
-                    }
-                    else
-                    {
-                        nb->Next = b->Next;
-                        b->Next = nb;
-                    }
-                    lane->Current = nb;
-                }
-                Interlocked.Exchange(ref lane->Lock, 0);
-            }
+            long cap = s->Capacity == 0 ? InitialCapacity : (long)s->Capacity * 2;
+            while (cap < (long)s->Used + need) cap *= 2;
+            if (cap > int.MaxValue) ThrowTooLarge();
+            s->Data = (byte*)Mem.Realloc(d->Allocator, s->Data, s->Capacity, cap, s->Used, 64);
+            s->Capacity = (int)cap;
         }
 
-        public static Entity WriteCreate(EcbData* d, int lane, int sortKey, ArchetypeData* archetype)
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        private static void ThrowTooLarge() => throw new InvalidOperationException("EntityCommandBuffer: a writer buffer exceeded 2 GiB.");
+
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        private static void ThrowTooManyDeferred() => throw new InvalidOperationException("EntityCommandBuffer: too many deferred entities in one writer buffer (8,388,608).");
+
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        private static void ThrowInvalidType() => throw new ArgumentException("Invalid component type.");
+
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        private static void ThrowInvalidArchetype() => throw new ArgumentException("Invalid archetype.");
+
+        public static Entity WriteCreate(EcbData* d, int slot, int sortKey, ArchetypeData* archetype)
         {
-            Checks.Assert(archetype != null, "Invalid archetype.");
-            int id = Interlocked.Increment(ref d->DeferredCount) - 1;
-            var e = new Entity(-(id + 1), 1);
-            byte* p = Reserve(d, lane, EcbCmd.HeaderSize + 8);
-            var c = (EcbCmd*)p;
-            c->SortKey = sortKey;
-            c->TypeIndex = 0;
-            c->TypeSize = 0;
-            c->TypeAlign = 0;
-            c->Entity = e;
-            *(ArchetypeData**)(p + EcbCmd.HeaderSize) = archetype;
-            c->Size = EcbCmd.HeaderSize + 8;
-            c->Kind = KindCreate;
+            if (archetype == null) ThrowInvalidArchetype();
+            byte* p = Begin(d, slot, sortKey, 17, out EcbSlot* s);
+            int n = s->Deferred;
+            if (n >= 1 << DeferredBits)
+            {
+                s->Used -= 17;
+                if (IsLane(slot)) Interlocked.Exchange(ref s->Lock, 0);
+                ThrowTooManyDeferred();
+            }
+            s->Deferred = n + 1;
+            var e = new Entity(-(((slot << DeferredBits) | n) + 1), 1);
+            *p = OpCreate;
+            *(Entity*)(p + 1) = e;
+            *(ArchetypeData**)(p + 9) = archetype;
+            End(s, slot, OpCreate);
             return e;
         }
 
-        public static void WriteSimple(EcbData* d, int lane, int sortKey, int kind, Entity e, ComponentType type)
+        public static void WriteDestroy(EcbData* d, int slot, int sortKey, Entity e)
         {
-            byte* p = Reserve(d, lane, EcbCmd.HeaderSize);
-            var c = (EcbCmd*)p;
-            c->SortKey = sortKey;
-            c->Size = EcbCmd.HeaderSize;
-            c->TypeIndex = type.TypeIndex;
-            c->TypeSize = type.Size;
-            c->TypeAlign = type.Alignment;
-            c->Entity = e;
-            c->Kind = kind;
+            byte* p = Begin(d, slot, sortKey, 9, out EcbSlot* s);
+            *p = OpDestroy;
+            *(Entity*)(p + 1) = e;
+            End(s, slot, OpDestroy);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void WriteValue(EcbData* d, int lane, int sortKey, int kind, Entity e, ComponentType type, void* value)
+        public static void WriteTyped(EcbData* d, int slot, int sortKey, byte op, Entity e, ComponentType type, void* value)
         {
-            Checks.Assert(type.TypeIndex > 0, "Invalid component type.");
-            int payload = (type.Size + 7) & ~7;
-            int size = EcbCmd.HeaderSize + payload;
-            byte* p = Reserve(d, lane, size);
-            var c = (EcbCmd*)p;
-            c->SortKey = sortKey;
-            c->Size = size;
-            c->TypeIndex = type.TypeIndex;
-            c->TypeSize = type.Size;
-            c->TypeAlign = type.Alignment;
-            c->Entity = e;
-            if (type.Size > 0)
-            {
-                if (value != null) Mem.CopySmall(p + EcbCmd.HeaderSize, value, type.Size);
-                else Mem.Clear(p + EcbCmd.HeaderSize, type.Size);
-            }
-            c->Kind = kind;
+            if (type.TypeIndex <= 0 | type.TypeIndex > ushort.MaxValue) ThrowInvalidType();
+            int payload = op == OpAdd || op == OpSet ? type.Size : 0;
+            byte* p = Begin(d, slot, sortKey, TypedHeader + payload, out EcbSlot* s);
+            *p = (byte)(op | (Log2(type.Alignment) << 4));
+            *(Entity*)(p + 1) = e;
+            *(ushort*)(p + 9) = (ushort)type.TypeIndex;
+            *(ushort*)(p + 11) = (ushort)type.Size;
+            if (payload > 0) Mem.CopySmall(p + TypedHeader, value, payload);
+            End(s, slot, op);
         }
 
-        /// <summary>
-        /// Walks every lane in order and groups consecutive commands with the same sort key into runs. Returns the number of
-        /// runs; <paramref name="commands"/> receives the number of commands.
-        /// </summary>
-        private static int Walk(EcbData* d, EcbEntry* output, out int commands)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int Log2(int align) // align is a power of two below 2^16
+            => ((align & 0xAAAA) != 0 ? 1 : 0) | ((align & 0xCCCC) != 0 ? 2 : 0) | ((align & 0xF0F0) != 0 ? 4 : 0) | ((align & 0xFF00) != 0 ? 8 : 0);
+
+        // ------------------------------------------------------------------ reading
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int Op(byte* p) => *p & 15;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Entity EntityOf(byte* p) => *(Entity*)(p + 1);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static ComponentType TypeOf(byte* p)
+            => new ComponentType(*(ushort*)(p + 9), *(ushort*)(p + 11), 1 << (*p >> 4));
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int SizeOf(byte* p)
         {
-            int runs = 0, n = 0;
-            for (int i = 0; i < LaneCount; i++)
+            switch (*p & 15)
             {
-                for (EcbBlock* b = d->Lanes[i].Head; b != null; b = b->Next)
-                {
-                    int limit = b->Used < b->Capacity ? b->Used : b->Capacity;
-                    byte* data = (byte*)b + EcbBlock.HeaderSize;
-                    int off = 0;
-                    bool open = false;
-                    int key = 0;
-                    while (off + EcbCmd.HeaderSize <= limit)
-                    {
-                        var c = (EcbCmd*)(data + off);
-                        if (c->Kind == 0) break;
-                        if (!open || c->SortKey != key)
-                        {
-                            key = c->SortKey;
-                            open = true;
-                            if (output != null)
-                            {
-                                output[runs].Key = key;
-                                output[runs].Count = 0;
-                                output[runs].Cmd = (byte*)c;
-                            }
-                            runs++;
-                        }
-                        if (output != null) output[runs - 1].Count++;
-                        n++;
-                        off += c->Size;
-                    }
-                }
+                case OpKey: return 5;
+                case OpCreate: return 17;
+                case OpDestroy: return 9;
+                case OpAdd:
+                case OpSet: return TypedHeader + *(ushort*)(p + 11);
+                default: return TypedHeader;
             }
-            commands = n;
-            return runs;
         }
 
-        public static int CountCommands(EcbData* d) { Walk(d, null, out int n); return n; }
+        // ------------------------------------------------------------------ playback (main thread)
+
+        private static byte* EnsureScratch(EcbData* d, long need)
+        {
+            if (need > d->ScratchBytes)
+            {
+                Mem.Free(d->Allocator, d->Scratch, d->ScratchBytes, 64);
+                long bytes = Math.Max(need, d->ScratchBytes * 2);
+                d->Scratch = (byte*)Mem.Alloc(d->Allocator, bytes, 64);
+                d->ScratchBytes = bytes;
+            }
+            return d->Scratch;
+        }
 
         public static void Playback(EcbData* d, WorldData* w)
         {
             if (w == null) throw new ArgumentException("World is not created.");
-            int n = Walk(d, null, out _);
-            int deferred = d->DeferredCount;
+            d->LastMoves = d->LastCreates = d->LastDestroys = d->LastGroups = 0;
             try
             {
-                if (n > 0)
+                int n = 0, runs = 0, mask = 0;
+                for (int i = 0; i < SlotCount; i++)
                 {
-                    long entryBytes = (long)n * sizeof(EcbEntry);
-                    long need = 2 * entryBytes + (long)deferred * sizeof(Entity);
-                    if (need > d->ScratchBytes)
-                    {
-                        Mem.Free(d->Allocator, d->Scratch, d->ScratchBytes, 64);
-                        long bytes = Math.Max(need, d->ScratchBytes * 2);
-                        d->Scratch = (byte*)Mem.Alloc(d->Allocator, bytes, 64);
-                        d->ScratchBytes = bytes;
-                    }
-                    var entries = (EcbEntry*)d->Scratch;
-                    var tmp = (EcbEntry*)(d->Scratch + entryBytes);
-                    var remap = (Entity*)(d->Scratch + 2 * entryBytes);
-                    if (deferred > 0) Mem.Clear(remap, (long)deferred * sizeof(Entity));
-                    Walk(d, entries, out _);
+                    EcbSlot* s = d->Slots + i;
+                    n += s->Commands;
+                    runs += s->Runs;
+                    mask |= s->OpMask;
+                }
+                if (n == 0) return;
+                bool setOnly = mask == 1 << OpSet;
 
-                    // Runs with equal keys always come from the same lane, in append order, so a stable sort of runs by key
-                    // gives the deterministic command order.
-                    bool sorted = true;
-                    for (int i = 1; i < n; i++)
-                        if (entries[i].Key < entries[i - 1].Key) { sorted = false; break; }
-                    EcbEntry* order = sorted ? entries : MergeSort(entries, tmp, n);
+                // scratch: runs, merge buffer, ordered command pointers, then (grouping) next links, group heads and tails, hash map
+                long runBytes = (long)runs * sizeof(EcbRun);
+                long cmdBytes = (long)n * sizeof(byte*);
+                int mapCap = 16;
+                while (mapCap < 2L * n) mapCap <<= 1;
+                long groupBytes = setOnly ? 0 : 3L * n * sizeof(int) + 8 + (long)mapCap * sizeof(EcbMapEntry);
+                byte* scratch = EnsureScratch(d, 2 * runBytes + cmdBytes + groupBytes + 64);
+                var runList = (EcbRun*)scratch;
+                var tmp = (EcbRun*)(scratch + runBytes);
+                var cmds = (byte**)(scratch + 2 * runBytes);
 
-                    for (int i = 0; i < n; i++)
+                // 1. runs of the parallel slots, in slot order
+                int r = 0;
+                for (int i = 1; i < SlotCount; i++)
+                {
+                    EcbSlot* s = d->Slots + i;
+                    if (s->Used == 0) continue;
+                    byte* p = s->Data, end = s->Data + s->Used;
+                    while (p < end)
                     {
-                        byte* p = order[i].Cmd;
-                        for (int k = order[i].Count; k > 0; k--)
+                        if (*p == OpKey)
                         {
-                            Execute(w, p, remap, deferred);
-                            p += ((EcbCmd*)p)->Size;
+                            runList[r].Key = *(int*)(p + 1);
+                            runList[r].Start = p + 5;
+                            runList[r].Count = 0;
+                            r++;
+                            p += 5;
+                            continue;
                         }
+                        runList[r - 1].Count++;
+                        p += SizeOf(p);
                     }
                 }
+
+                // 2. stable sort of runs by key; equal keys keep slot order, then recording order
+                bool sorted = true;
+                for (int i = 1; i < r; i++)
+                    if (runList[i].Key < runList[i - 1].Key) { sorted = false; break; }
+                EcbRun* order = sorted ? runList : MergeSort(runList, tmp, r);
+
+                // 3. command order: direct commands first, then the sorted runs
+                int k = 0;
+                {
+                    EcbSlot* s = d->Slots;
+                    byte* p = s->Data, end = s->Data + s->Used;
+                    for (; p < end; p += SizeOf(p)) cmds[k++] = p;
+                }
+                for (int i = 0; i < r; i++)
+                {
+                    byte* p = order[i].Start;
+                    for (int c = order[i].Count; c > 0; c--)
+                    {
+                        cmds[k++] = p;
+                        p += SizeOf(p);
+                    }
+                }
+
+                if (setOnly)
+                {
+                    for (int i = 0; i < n; i++) ApplySet(w, cmds[i]);
+                    return;
+                }
+
+                // 4. group by entity: groups in order of first appearance, a group's commands in playback order.
+                // Open addressing keyed by the full entity; the slot starts at the index's low bits (entities recorded in
+                // chunk order have neighbouring indices, so the probes walk memory forwards), high bits and version mixed in.
+                int* next = (int*)(scratch + 2 * runBytes + cmdBytes);
+                int* head = next + n;
+                int* tail = head + n;
+                var map = (EcbMapEntry*)Mem.AlignUp8(tail + n);
+                Mem.Clear(map, (long)mapCap * sizeof(EcbMapEntry));
+                int bits = Log2Pow2(mapCap);
+                int mapMask = mapCap - 1;
+                int groups = 0;
+                for (int i = 0; i < n; i++)
+                {
+                    Entity e = EntityOf(cmds[i]);
+                    long stored = (((long)e.Index << 32) | (uint)e.Version) + 1; // 0 marks an empty slot; real keys never equal -1
+                    uint idx = (uint)e.Index;
+                    int h = (int)((idx + (idx >> bits) * 0x9E3779B1u + (uint)e.Version * 0x85EBCA77u) & (uint)mapMask);
+                    while (true)
+                    {
+                        EcbMapEntry* m = map + h;
+                        if (m->Key == stored)
+                        {
+                            int grp = m->Group;
+                            next[tail[grp]] = i;
+                            tail[grp] = i;
+                            break;
+                        }
+                        if (m->Key == 0)
+                        {
+                            m->Key = stored;
+                            m->Group = groups;
+                            head[groups] = i;
+                            tail[groups] = i;
+                            groups++;
+                            break;
+                        }
+                        h = (h + 1) & mapMask;
+                    }
+                    next[i] = -1;
+                }
+
+                d->LastGroups = groups;
+                EcbPending* pending = stackalloc EcbPending[MaxPending];
+                for (int gi = 0; gi < groups; gi++)
+                    PlayGroup(d, w, cmds, next, head[gi], pending);
             }
             finally
             {
@@ -479,9 +647,16 @@ namespace Frent.Native
             }
         }
 
-        private static EcbEntry* MergeSort(EcbEntry* a, EcbEntry* tmp, int n)
+        private static int Log2Pow2(int v)
         {
-            EcbEntry* src = a, dst = tmp;
+            int l = 0;
+            while ((1 << l) < v) l++;
+            return l;
+        }
+
+        private static EcbRun* MergeSort(EcbRun* a, EcbRun* tmp, int n)
+        {
+            EcbRun* src = a, dst = tmp;
             for (int width = 1; width < n; width *= 2)
             {
                 for (int lo = 0; lo < n; lo += 2 * width)
@@ -492,60 +667,214 @@ namespace Frent.Native
                     while (i < mid) dst[k++] = src[i++];
                     while (j < hi) dst[k++] = src[j++];
                 }
-                EcbEntry* t = src; src = dst; dst = t;
+                EcbRun* t = src; src = dst; dst = t;
             }
             return src;
         }
 
-        private static Entity Resolve(Entity e, Entity* remap, int deferred)
+        /// <summary>Set-only fast path: writes one value in place and bumps the column version.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void ApplySet(WorldData* w, byte* p)
         {
-            if (e.Index >= 0) return e;
-            int id = -e.Index - 1;
-            if (id >= deferred || remap[id].Version == 0)
-                throw new InvalidOperationException("EntityCommandBuffer: a deferred entity was used before the command that creates it.");
-            return remap[id];
+            Entity e = EntityOf(p);
+            if (e.Index < 0) ThrowDeferredBeforeCreate();
+            EntityRecord* r = WorldOps.GetRecordChecked(w, e);
+            ChunkSlot slot = w->ChunkTable[r->ChunkId];
+            int ti = *(ushort*)(p + 9);
+            int size = *(ushort*)(p + 11);
+            int col = WorldOps.ColumnOf(slot.Archetype, ti);
+            if (col < 0) WorldOps.ThrowMissing(e, ti);
+            if (size > 0)
+                Mem.CopySmall((byte*)slot.Chunk + slot.Archetype->Offsets[col] + r->IndexInChunk * size, p + TypedHeader, size);
+            ((uint*)((byte*)slot.Chunk + ChunkHeader.VersionsOffset))[col] = w->GlobalVersion;
         }
 
-        private static void Execute(WorldData* w, byte* p, Entity* remap, int deferred)
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        private static void ThrowDeferredBeforeCreate()
+            => throw new InvalidOperationException("EntityCommandBuffer: a deferred entity was used before the command that creates it.");
+
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        private static void ThrowCorrupt() => throw new InvalidOperationException("EntityCommandBuffer: corrupt command.");
+
+        /// <summary>
+        /// Plays every command of one entity: walks the archetype graph to the final component set without moving data, then
+        /// creates, moves (at most once), destroys or writes in place, and finally writes the pending values.
+        /// </summary>
+        private static void PlayGroup(EcbData* d, WorldData* w, byte** cmds, int* next, int first, EcbPending* pending)
         {
-            var c = (EcbCmd*)p;
-            var type = new ComponentType(c->TypeIndex, c->TypeSize, c->TypeAlign);
-            switch (c->Kind)
+            byte* p0 = cmds[first];
+            Entity e = EntityOf(p0);
+            bool deferred = e.Index < 0;
+            EntityRecord* rec = null;
+            ArchetypeData* src = null, cur;
+            if (deferred)
             {
-                case KindCreate:
-                {
-                    var a = *(ArchetypeData**)(p + EcbCmd.HeaderSize);
-                    Entity created = WorldOps.CreateEntity(w, a, zero: true, out _, out _);
-                    remap[-c->Entity.Index - 1] = created;
-                    break;
-                }
-                case KindDestroy:
-                {
-                    Entity e = Resolve(c->Entity, remap, deferred);
-                    if (WorldOps.TryGetRecord(w, e) != null) WorldOps.DestroyEntity(w, e);
-                    break;
-                }
-                case KindAdd:
-                    WorldOps.AddComponent(w, Resolve(c->Entity, remap, deferred), type, type.Size > 0 ? p + EcbCmd.HeaderSize : null);
-                    break;
-                case KindRemove:
-                    WorldOps.RemoveComponent(w, Resolve(c->Entity, remap, deferred), type);
-                    break;
-                case KindSet:
-                {
-                    Entity e = Resolve(c->Entity, remap, deferred);
-                    EntityRecord* r = WorldOps.GetRecordChecked(w, e);
-                    ChunkSlot slot = w->ChunkTable[r->ChunkId];
-                    int col = WorldOps.ColumnOf(slot.Archetype, type.TypeIndex);
-                    if (col < 0) WorldOps.ThrowMissing(e, type.TypeIndex);
-                    if (type.Size > 0)
-                        Mem.CopySmall((byte*)slot.Chunk + slot.Archetype->Offsets[col] + r->IndexInChunk * type.Size, p + EcbCmd.HeaderSize, type.Size);
-                    ((uint*)((byte*)slot.Chunk + ChunkHeader.VersionsOffset))[col] = w->GlobalVersion;
-                    break;
-                }
-                default:
-                    throw new InvalidOperationException("EntityCommandBuffer: corrupt command.");
+                if (Op(p0) != OpCreate) ThrowDeferredBeforeCreate();
+                cur = *(ArchetypeData**)(p0 + 9);
+                first = next[first];
             }
+            else
+            {
+                rec = WorldOps.TryGetRecord(w, e);
+                src = rec != null ? w->ChunkTable[rec->ChunkId].Archetype : null;
+                cur = src;
+            }
+
+            bool alive = deferred || rec != null;
+            bool destroyed = false;
+            int pendingCount = 0;
+            int steps = 0;
+            ArchetypeEdge* lastEdge = null;
+
+            for (int i = first; i >= 0; i = next[i])
+            {
+                byte* p = cmds[i];
+                int op = Op(p);
+                if (op == OpDestroy)
+                {
+                    destroyed = true;
+                    continue;
+                }
+                if (op == OpCreate) ThrowCorrupt();
+                if (!alive || destroyed) WorldOps.ThrowDead(e);
+                ComponentType type = TypeOf(p);
+                bool has = WorldOps.OffsetOf(cur, type.TypeIndex) >= 0;
+                switch (op)
+                {
+                    case OpAdd:
+                    case OpAddZero:
+                        if (!has)
+                        {
+                            lastEdge = WorldOps.GetAddEdge(w, cur, type);
+                            cur = lastEdge->Dst;
+                            steps++;
+                            SetPending(pending, ref pendingCount, cur, type, op == OpAdd ? p + TypedHeader : null);
+                        }
+                        else if (op == OpAdd)
+                        {
+                            SetPending(pending, ref pendingCount, cur, type, p + TypedHeader);
+                        }
+                        break;
+                    case OpRemove:
+                        if (has)
+                        {
+                            lastEdge = WorldOps.GetRemoveEdge(w, cur, type);
+                            cur = lastEdge->Dst;
+                            steps++;
+                            SetPending(pending, ref pendingCount, cur, type, null); // starts zeroed if it comes back
+                        }
+                        break;
+                    case OpSet:
+                        if (!has) WorldOps.ThrowMissing(e, type.TypeIndex);
+                        SetPending(pending, ref pendingCount, cur, type, p + TypedHeader);
+                        break;
+                    default:
+                        ThrowCorrupt();
+                        break;
+                }
+            }
+
+            if (destroyed)
+            {
+                if (rec != null)
+                {
+                    WorldOps.DestroyEntity(w, e);
+                    d->LastDestroys++;
+                }
+                return;
+            }
+            if (!alive) return; // only destroys of an entity that is already gone
+
+            ChunkHeader* chunk;
+            int row;
+            bool bumpVersions;
+            if (deferred)
+            {
+                WorldOps.CreateEntity(w, cur, zero: true, out chunk, out row);
+                d->LastCreates++;
+                bumpVersions = false; // creation marked every column
+            }
+            else if (cur != src)
+            {
+                ChunkHeader* srcChunk = w->ChunkTable[rec->ChunkId].Chunk;
+                if (steps == 1)
+                {
+                    chunk = WorldOps.MoveEntity(w, rec, e, srcChunk, src, lastEdge, out row);
+                }
+                else
+                {
+                    // several add/remove steps: one move with a copy plan for the columns src and cur share
+                    ColumnCopy* copies = stackalloc ColumnCopy[cur->DataColumnCount == 0 ? 1 : cur->DataColumnCount];
+                    int count = 0;
+                    for (int c = 0; c < cur->DataColumnCount; c++)
+                    {
+                        int col = cur->DataColumns[c];
+                        int so = WorldOps.OffsetOf(src, cur->Types[col]);
+                        if (so < 0) continue;
+                        copies[count].DstOffset = cur->Offsets[col];
+                        copies[count].SrcOffset = so;
+                        copies[count].Size = cur->Sizes[col];
+                        count++;
+                    }
+                    ArchetypeEdge edge;
+                    edge.Dst = cur;
+                    edge.Count = count;
+                    edge.Bytes = 0;
+                    edge.Copies = copies;
+                    chunk = WorldOps.MoveEntity(w, rec, e, srcChunk, src, &edge, out row);
+                }
+                d->LastMoves++;
+                bumpVersions = false; // the move marked every column of the destination chunk
+            }
+            else
+            {
+                chunk = w->ChunkTable[rec->ChunkId].Chunk;
+                row = rec->IndexInChunk;
+                bumpVersions = true;
+            }
+
+            byte* cb = (byte*)chunk;
+            uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
+            uint version = w->GlobalVersion;
+            for (int i = 0; i < pendingCount; i++)
+            {
+                int col = WorldOps.ColumnOf(cur, pending[i].TypeIndex);
+                if (col < 0) continue; // removed again
+                int size = pending[i].Size;
+                if (size > 0)
+                {
+                    byte* dst = cb + cur->Offsets[col] + row * size;
+                    if (pending[i].Value != null) Mem.CopySmall(dst, pending[i].Value, size);
+                    else if (!deferred) Mem.Clear(dst, size); // a created entity is already zeroed
+                }
+                if (bumpVersions) versions[col] = version;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void SetPending(EcbPending* pending, ref int count, ArchetypeData* cur, ComponentType type, byte* value)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                if (pending[i].TypeIndex == type.TypeIndex)
+                {
+                    pending[i].Value = value;
+                    return;
+                }
+            }
+            if (count == MaxPending)
+            {
+                // drop entries whose type is no longer on the entity
+                int k = 0;
+                for (int i = 0; i < count; i++)
+                    if (WorldOps.OffsetOf(cur, pending[i].TypeIndex) >= 0) pending[k++] = pending[i];
+                count = k;
+                if (count == MaxPending) ThrowCorrupt();
+            }
+            pending[count].TypeIndex = type.TypeIndex;
+            pending[count].Size = type.Size;
+            pending[count].Value = value;
+            count++;
         }
     }
 }
