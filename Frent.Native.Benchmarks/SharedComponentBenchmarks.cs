@@ -1,9 +1,7 @@
 // Shared component benchmarks, written against the fixed API in the shared components brief (NativeWorld
 // Add/Set/RemoveSharedComponent incl. bulk by query, QueryBuilder WithSharedComponent / WithoutSharedComponent /
 // WithSharedComponentFilter, NativeQuery.SetSharedComponentFilter, ChunkView.GetSharedComponent<T>(), ECB
-// SetSharedComponent). Compiled only with FRENT_SHARED (dotnet build -p:FrentShared=true) until shared components are
-// merged; the integrator then removes the #if and the FrentShared switch in the csproj.
-#if FRENT_SHARED
+// SetSharedComponent).
 using BenchmarkDotNet.Attributes;
 
 namespace Frent.Native.Benchmarks;
@@ -349,4 +347,3 @@ public class SharedComponentBulkBenchmarks
         _world.RemoveComponent<Marker>(_unlabeled);
     }
 }
-#endif
