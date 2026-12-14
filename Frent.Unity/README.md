@@ -503,8 +503,10 @@ Wrappers (namespace `Frent.Unmanaged.UnityBridge`):
 - `ScheduleArchetypesSingleThreaded<TJob>`, `RunArchetypesSingleThreaded<TJob>(ref job)` / `ArchetypeViewJob<TJob>`:
   the same job over every archetype in view order as one `IJob`, one job copy for all archetypes (copied back by `Run`).
 - `NativeEntityLookup` (`world.CreateNativeEntityLookup()`) and `NativeComponentLookup<T>`
-  (`lookup.GetComponentLookup<T>()`): random access by `Entity` from a job. The lookup is a main-thread snapshot of the
-  entity table (12 bytes per entity id); component values are still read in place.
+  (`lookup.GetComponentLookup<T>()`): random access by `Entity` from a job. The lookup reads the world's live entity
+  table in native memory (12 bytes per entity id): creating one is O(1), allocates nothing and stays correct across
+  frames and structural changes, as long as no structural change happens while a job that uses it is running. Component
+  values are read and written in place.
 
 Rules, on top of "Burst rules for your job structs" above:
 
