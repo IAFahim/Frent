@@ -35,8 +35,17 @@ namespace Frent.Native
         private readonly ManualResetEventSlim _done = new ManualResetEventSlim(false, spinCount: 200);
 #if !NETCOREAPP3_0_OR_GREATER
         private readonly WaitCallback _callback;
-        private ParallelRunner() { _callback = _ => Execute(); }
 #endif
+
+        private ParallelRunner()
+        {
+#if !NETCOREAPP3_0_OR_GREATER
+            _callback = _ => Execute();
+#endif
+            // The event allocates its lock object the first time a Wait has to block; do that once here (a 1 ms timed-out
+            // wait) so a later Run never allocates, whether or not its helpers finish before the caller waits.
+            _done.Wait(1);
+        }
 
         public static void Run(ref TJob job, ChunkHeader** chunks, int count)
         {
