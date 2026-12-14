@@ -191,10 +191,11 @@ namespace Frent.Native
     }
 
     /// <summary>Fluent builder for a <see cref="NativeQuery"/>: <c>world.Query().With&lt;A&gt;().Without&lt;B&gt;().Build()</c>.</summary>
-    public partial struct QueryBuilder
+    public unsafe partial struct QueryBuilder
     {
         private readonly NativeWorld _world;
         private QueryDesc _desc;
+        private fixed int _filterGen[QueryDesc.MaxSharedFilters]; // slot generations of the values WithSharedComponentFilter interned
 
         internal QueryBuilder(NativeWorld world)
         {
@@ -231,7 +232,11 @@ namespace Frent.Native
         /// <summary>The description built so far.</summary>
         public readonly QueryDesc Desc => _desc;
         /// <summary>Creates (or returns the cached) query in the world.</summary>
-        public readonly NativeQuery Build() => _world.CreateQuery(_desc);
+        public readonly NativeQuery Build()
+        {
+            if (_desc.SharedFilterCount != 0) CheckSharedFilters(); // Query.SharedComponents.cs
+            return _world.CreateQuery(_desc);
+        }
     }
 
     /// <summary>

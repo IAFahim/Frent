@@ -910,6 +910,7 @@ namespace Frent.Native
             }
             finally
             {
+                if (w->SharedFreshCount != 0) SharedOps.SweepFresh(w); // shared values interned on the way that no entity kept
                 Reset(d);
             }
         }

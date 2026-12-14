@@ -135,9 +135,10 @@ namespace Frent.Native
         /// <summary>
         /// Writes <paramref name="value"/> to every chunk that holds at least one entity matching the query, in the archetypes
         /// that have the chunk component (archetypes without it are skipped), and bumps the column's version in those chunks.
-        /// A chunk whose rows all fail the query's enabled-state filter is left untouched.
+        /// A chunk whose rows all fail the query's enabled-state filter, or that its change filter (against
+        /// <paramref name="since"/>) rejects, is left untouched.
         /// </summary>
-        public static void SetForQuery(WorldData* w, QueryData* q, ComponentType type, void* value)
+        public static void SetForQuery(WorldData* w, QueryData* q, uint since, ComponentType type, void* value)
         {
             if (value == null) return;
             if (w->Jobs != null && w->Jobs->InFlight != 0) JobSync.Type(w, type.TypeIndex); // jobs that read or write the chunk value
@@ -156,7 +157,7 @@ namespace Frent.Native
                     for (int ci = 0; ci < a->ChunkCount; ci++) WriteColumn((byte*)a->Chunks[ci], a, col, value, gv);
                     continue;
                 }
-                EnableOps.Resolve(q, a, filter);
+                EnableOps.Resolve(q, a, filter, since);
                 for (int ci = 0; ci < a->ChunkCount; ci++)
                 {
                     ChunkHeader* c = a->Chunks[ci];

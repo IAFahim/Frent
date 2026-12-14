@@ -3,7 +3,8 @@ using System.Runtime.CompilerServices;
 namespace Frent.Native
 {
     // Shared components: entities are grouped into chunks by value (see SharedComponentType<T> and ISharedComponentData).
-    // The value is part of archetype identity and is stored once per world (interned bytewise); queries can filter by value
+    // The value is part of archetype identity and is stored once per world (interned bytewise, released when no archetype
+    // holds it any more); queries can filter by value
     // (QueryBuilder.WithSharedComponentFilter, NativeQuery.SetSharedComponentFilter) and then never visit other values' chunks.
     public unsafe partial struct NativeWorld
     {
@@ -49,30 +50,45 @@ namespace Frent.Native
 
         /// <summary>
         /// The world-specific index of the entity's value of <typeparamref name="T"/> (0 = the default value). Entities with
-        /// equal indices share chunks. Throws when the entity is dead or lacks it.
+        /// equal indices share chunks. The index names the value while it is in use; a released index may be reused by another
+        /// value. Throws when the entity is dead or lacks it.
         /// </summary>
         public readonly int GetSharedComponentIndex<T>(Entity entity) where T : unmanaged
             => SharedOps.IndexOf(_data, entity, SharedComponentType<T>.Value.TypeIndex);
 
         // ------------------------------------------------------------------ values
 
-        /// <summary>The index of <paramref name="value"/> in this world, or -1 when it was never interned (the default value is always 0).</summary>
+        /// <summary>
+        /// The index of <paramref name="value"/> in this world, or -1 when it is not in use (no entity holds it and it is not
+        /// pinned with <see cref="InternSharedValue{T}(T)"/>). The default value is always 0. An index names the value only
+        /// while it is in use: once released, the index may be reused by another value.
+        /// </summary>
         public readonly int GetSharedValueIndex<T>(T value) where T : unmanaged
             => SharedOps.Lookup(_data, SharedComponentType<T>.Value, &value);
 
-        /// <summary>Interns <paramref name="value"/> (when new) and returns its index; it stays until the world is disposed. Main thread.</summary>
+        /// <summary>
+        /// Interns <paramref name="value"/> (when new), pins it with one reference and returns its index: the value and its
+        /// index stay valid until a matching <see cref="ReleaseSharedValue{T}(T)"/>, even when no entity holds it. Main thread.
+        /// </summary>
         public readonly int InternSharedValue<T>(T value) where T : unmanaged
-            => SharedOps.Intern(_data, SharedComponentType<T>.Value, &value);
+            => SharedOps.Pin(_data, SharedComponentType<T>.Value, &value);
 
-        /// <summary>Number of distinct values of <typeparamref name="T"/> interned in this world, the default value (index 0) included.</summary>
+        /// <summary>
+        /// Drops one reference taken by <see cref="InternSharedValue{T}(T)"/>. The value is released once no entity holds it
+        /// and no pin is left. Returns false when <paramref name="value"/> has no pin. Main thread.
+        /// </summary>
+        public readonly bool ReleaseSharedValue<T>(T value) where T : unmanaged
+            => SharedOps.Unpin(_data, SharedComponentType<T>.Value, &value);
+
+        /// <summary>Number of distinct values of <typeparamref name="T"/> in use in this world, the default value (index 0) included.</summary>
         public readonly int GetSharedValueCount<T>() where T : unmanaged
             => SharedOps.Count(_data, SharedComponentType<T>.Value.TypeIndex);
 
-        /// <summary>The value with index <paramref name="valueIndex"/> (see <see cref="GetSharedValueIndex{T}(T)"/>).</summary>
+        /// <summary>The value with index <paramref name="valueIndex"/> (see <see cref="GetSharedValueIndex{T}(T)"/>); throws when the index is not in use.</summary>
         public readonly T GetSharedValue<T>(int valueIndex) where T : unmanaged
         {
             ComponentType t = SharedComponentType<T>.Value;
-            if ((uint)valueIndex >= (uint)SharedOps.Count(_data, t.TypeIndex)) throw new System.ArgumentOutOfRangeException(nameof(valueIndex));
+            if (!SharedOps.IsLive(_data, t.TypeIndex, valueIndex)) throw new System.ArgumentOutOfRangeException(nameof(valueIndex));
             T* p = (T*)SharedOps.ValuePtr(_data, t.TypeIndex, valueIndex);
             return p == null ? default : *p;
         }
@@ -86,11 +102,11 @@ namespace Frent.Native
         /// enabled-state filter lets only some rows of an archetype through, those entities move one by one. Main thread.
         /// </summary>
         public readonly void AddSharedComponent<T>(NativeQuery query, T value) where T : unmanaged
-            => SharedOps.ChangeForQuery(_data, QueryOf(query), SharedComponentType<T>.Value, &value, addMissing: true);
+            => SharedOps.ChangeForQuery(_data, QueryOf(query), query._changeVersion, SharedComponentType<T>.Value, &value, addMissing: true);
 
         /// <summary>Adds the shared component <typeparamref name="T"/> at its default value to every matching entity that lacks it. Main thread.</summary>
         public readonly void AddSharedComponent<T>(NativeQuery query) where T : unmanaged
-            => SharedOps.ChangeForQuery(_data, QueryOf(query), SharedComponentType<T>.Value, null, addMissing: true);
+            => SharedOps.ChangeForQuery(_data, QueryOf(query), query._changeVersion, SharedComponentType<T>.Value, null, addMissing: true);
 
         /// <summary>
         /// Sets the shared component <typeparamref name="T"/> to <paramref name="value"/> on every entity matching
@@ -99,7 +115,7 @@ namespace Frent.Native
         /// merge). Rows filtered out by the query's enabled-state filter stay. Main thread.
         /// </summary>
         public readonly void SetSharedComponent<T>(NativeQuery query, T value) where T : unmanaged
-            => SharedOps.ChangeForQuery(_data, QueryOf(query), SharedComponentType<T>.Value, &value, addMissing: false);
+            => SharedOps.ChangeForQuery(_data, QueryOf(query), query._changeVersion, SharedComponentType<T>.Value, &value, addMissing: false);
 
         /// <summary>Removes the shared component <typeparamref name="T"/> from every entity matching <paramref name="query"/> (bulk). Main thread.</summary>
         public readonly void RemoveSharedComponent<T>(NativeQuery query) where T : unmanaged

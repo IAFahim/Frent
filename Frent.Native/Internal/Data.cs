@@ -184,6 +184,8 @@ namespace Frent.Native
         public QueryData* FilterBase;    // the unfiltered query of a variant, null for a base query
         public IntMap FilterVariants;    // base only: hash of the filters -> first variant with that hash (QueryData*)
         public QueryData* NextVariant;   // next variant under the same hash
+        public SharedFilterBinding* FilterBindings; // variant only: one per filter (value bytes kept), in filter order
+        public long FilterBindingBytes;
     }
 
     internal unsafe struct WorldData
@@ -241,12 +243,23 @@ namespace Frent.Native
         public fixed long CreateCacheArch[CreateCacheSize];
 
         public JobTracker* Jobs;         // job dependency tracker, created by the first scheduled job (null = none)
+
+        // shared values interned by command buffer playback that may end up unused: (type index, value index) pairs,
+        // released at the end of the playback when no archetype holds them (SharedOps.SweepFresh)
+        public int* SharedFresh;
+        public int SharedFreshCount;
+        public int SharedFreshCapacity;
     }
 
     /// <summary>
-    /// Interned values of one shared component type in one world. Index 0 is always the all-zero (default) value.
-    /// Values are compared and hashed bytewise and stay until the world is disposed. Written only by main-thread
-    /// structural changes; jobs read <see cref="Values"/> without locks.
+    /// Interned values of one shared component type in one world. Index 0 is always the all-zero (default) value and is
+    /// never released. Values are compared and hashed bytewise and reference counted: <see cref="RefCounts"/> counts the
+    /// non-empty archetypes that hold the value (one per archetype, taken when its first chunk opens and dropped when its
+    /// last chunk closes), <see cref="Pins"/> the explicit <c>InternSharedValue</c> references. A value with neither is
+    /// released: its slot goes to the free chain and is reused by the next new value (archetypes, edges and filtered query
+    /// variants keyed by the index then mean the new value; variants are rebound by value, see SharedOps). Written only by
+    /// main-thread structural changes; jobs read <see cref="Values"/> without locks (a value held by a chunk is never
+    /// released while the chunk exists).
     /// </summary>
     internal unsafe struct SharedTypeStore
     {
@@ -258,6 +271,27 @@ namespace Frent.Native
         public byte* Values;             // [Capacity * Stride], 16-byte aligned
         public int* Hashes;              // [Capacity] hash of each value
         public int* NextSameHash;        // [Capacity] chain, -1 = end
-        public IntMap ByHash;            // hash -> first value index with that hash
+        public IntMap ByHash;            // hash -> first value index with that hash (live values only)
+        public int* RefCounts;           // [Capacity] non-empty archetypes holding the value; -1 = free slot
+        public int* Pins;                // [Capacity] InternSharedValue references
+        public int* Gens;                // [Capacity] bumped each time the slot is released
+        public int FreeHead;             // first free slot (chained through NextSameHash), -1 = none
+        public int Live;                 // live values, index 0 included
+        public IntMap Watch;             // value hash -> first SharedFilterBinding* of a filtered query variant on such a value
+    }
+
+    /// <summary>
+    /// One shared value filter of a filtered query variant: the filtered value's bytes (kept, so the variant follows the
+    /// value when it is released and interned again under another index) and the link into its store's watch chain.
+    /// </summary>
+    internal unsafe struct SharedFilterBinding
+    {
+        public QueryData* Query;
+        public SharedFilterBinding* NextWatch; // next binding watching a value with the same hash
+        public byte* Value;                    // ValueSize bytes
+        public int TypeIndex;
+        public int Slot;                       // filter position in Query->Desc (normalized order)
+        public int Hash;                       // value hash (SharedOps.Hash)
+        public int Size;
     }
 }

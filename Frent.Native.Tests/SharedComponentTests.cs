@@ -420,11 +420,11 @@ public unsafe class SharedComponentTests : WorldTest
         // a single filter replaces both
         q.SetSharedComponentFilter(new Lod(0));
         Assert.That(q.CalculateEntityCount(), Is.EqualTo(300));
-        // a filter on the same type twice replaces the value; a third type is too many
+        // a filter on the same type twice replaces the value; a third type is fine (up to MaxSharedFilters)
         var b3 = World.Query().WithSharedComponentFilter(new Team(0)).WithSharedComponentFilter(new Team(1)).Build();
         Assert.That(b3.CalculateEntityCount(), Is.EqualTo(200));
-        Assert.Throws<InvalidOperationException>(() =>
-            World.Query().WithSharedComponentFilter(new Team(0)).WithSharedComponentFilter(new Lod(0)).WithSharedComponentFilter(new RenderKey()));
+        var b4 = World.Query().WithSharedComponentFilter(new Team(0)).WithSharedComponentFilter(new Lod(0)).WithSharedComponentFilter(new RenderKey()).Build();
+        Assert.That(b4.CalculateEntityCount(), Is.EqualTo(0)); // nobody has RenderKey
         var desc = new QueryDesc();
         Assert.Throws<ArgumentException>(() => desc.AddSharedComponentFilter(P, 0));
     }

@@ -701,6 +701,7 @@ namespace Frent.Native
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static ChunkHeader* NewChunk(WorldData* w, ArchetypeData* a)
         {
+            if (a->ChunkCount == 0 && a->SharedCount != 0) SharedOps.AddArchetypeRefs(w, a); // first chunk: the archetype holds its shared values
             ChunkHeader* c = w->FreeChunks;
             if (c != null)
             {
@@ -765,6 +766,7 @@ namespace Frent.Native
         {
             ChunkHeader* c = a->Chunks[--a->ChunkCount];
             PoolChunk(w, c);
+            if (a->ChunkCount == 0 && a->SharedCount != 0) SharedOps.ReleaseArchetypeRefs(w, a); // last chunk: may release shared values
         }
 
         /// <summary>Returns a chunk to the free pool. The caller removes it from its archetype's chunk list.</summary>
@@ -1295,6 +1297,7 @@ namespace Frent.Native
         {
             uint gv = w->GlobalVersion;
             int cap = dst->ChunkCapacity;
+            if (dst->ChunkCount == 0 && dst->SharedCount != 0) SharedOps.AddArchetypeRefs(w, dst); // before src lets go of shared values
             ChunkHeader* partial = null; // dst's old last chunk when it is not full
             if (dst->ChunkCount > 0 && dst->Chunks[dst->ChunkCount - 1]->Count < cap)
                 partial = dst->Chunks[--dst->ChunkCount];
@@ -1312,6 +1315,7 @@ namespace Frent.Native
             dst->EntityCount += src->EntityCount;
             src->ChunkCount = 0;
             src->EntityCount = 0;
+            if (src->SharedCount != 0) SharedOps.ReleaseArchetypeRefs(w, src);
             if (partial == null) return;
 
             // Both dst's old partial chunk and src's last chunk may be partial: keep only one partial chunk, last.
@@ -1403,6 +1407,7 @@ namespace Frent.Native
             }
             src->ChunkCount = 0;
             src->EntityCount = 0;
+            if (src->SharedCount != 0) SharedOps.ReleaseArchetypeRefs(w, src);
         }
 
         /// <summary>Writes <paramref name="value"/> into the <paramref name="type"/> column of every entity of an archetype.</summary>
@@ -1432,7 +1437,7 @@ namespace Frent.Native
             if (type.TypeIndex <= 0) throw new ArgumentException("Invalid component type (TypeIndex 0).");
             if (type.IsBuffer && value != null) ThrowBufferValue();
             if (type.TypeIndex == w->CleanupEntityType) ThrowCleanupEntityTag();
-            if (add && type.IsShared) { SharedOps.ChangeForQuery(w, q, type, value, addMissing: true); return; } // interned value -> variant archetypes
+            if (add && type.IsShared) { SharedOps.ChangeForQuery(w, q, since, type, value, addMissing: true); return; } // interned value -> variant archetypes
             UpdateMatches(w, q);
             int n = q->MatchCount;
             if (n == 0) return;
@@ -1537,6 +1542,7 @@ namespace Frent.Native
                     if (add)
                     {
                         if (has) FillColumn(w, a, type, value);
+                        else if (type.IsChunkComponent) ChunkComponentOps.AddToArchetype(w, a, type, value); // value goes to the receiving chunks
                         else MoveAllInArchetype(w, a, GetAddEdge(w, a, type), value);
                     }
                     else if (has)
@@ -1746,6 +1752,7 @@ namespace Frent.Native
         public static void FreeQuery(WorldData* w, QueryData* q)
         {
             SharedOps.FreeVariants(w, q); // filtered variants owned by this query
+            SharedOps.FreeBindings(w, q);
             Mem.Free(w->Allocator, q->Matches, (long)q->MatchCapacity * sizeof(void*));
             Mem.Free(w->Allocator, q->FlatChunks, (long)q->FlatCapacity * sizeof(void*));
             Mem.Free(w->Allocator, q, q->BlockBytes, 64);
