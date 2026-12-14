@@ -34,6 +34,19 @@ namespace Unity.Jobs
     }
 }
 
+namespace Unity.Jobs.LowLevel.Unsafe
+{
+    // Unity.Jobs.LowLevel.Unsafe.JobsUtility: only the members the glue calls.
+    public static class JobsUtility
+    {
+        public static int JobWorkerCount
+        {
+            get => throw new NotImplementedException();
+            set => throw new NotImplementedException();
+        }
+    }
+}
+
 namespace Unity.Burst
 {
     [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Method | AttributeTargets.Assembly)]
@@ -44,6 +57,19 @@ namespace Unity.Burst
 
     [AttributeUsage(AttributeTargets.Method | AttributeTargets.Property)]
     public sealed class BurstDiscardAttribute : Attribute { }
+
+    // Unity.Burst.NoAliasAttribute: parameters, fields, return values, structs.
+    [AttributeUsage(AttributeTargets.Parameter | AttributeTargets.Field | AttributeTargets.ReturnValue | AttributeTargets.Struct | AttributeTargets.Method)]
+    public sealed class NoAliasAttribute : Attribute { }
+
+    // Unity.Burst.SharedStatic<T>: only the members the glue calls.
+    public readonly unsafe struct SharedStatic<T> where T : struct
+    {
+        public ref T Data => throw new NotImplementedException();
+        public void* UnsafeDataPointer => throw new NotImplementedException();
+        public static SharedStatic<T> GetOrCreate<TContext>(uint alignment = 0) => throw new NotImplementedException();
+        public static SharedStatic<T> GetOrCreate<TContext, TSubContext>(uint alignment = 0) => throw new NotImplementedException();
+    }
 
     public struct FunctionPointer<T>
     {

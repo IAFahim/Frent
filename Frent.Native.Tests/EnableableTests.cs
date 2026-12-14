@@ -326,6 +326,50 @@ public unsafe class EnableableTests : WorldTest
     }
 
     [Test]
+    public void MaskedRowLoopsVisitExactlyTheEnabledRows([Values(1, 3, 8, 63, 64, 65, 200)] int maxRun, [Values(false, true)] bool viaDisabled)
+    {
+        // runs of random length (contiguous words, partial words, runs across word and chunk boundaries) checked against
+        // ForEach, ForEachWithEntity and ScheduleParallelForEach with one-row batches (ranges that start mid-word)
+        var es = new Entity[20_000];
+        var arch = World.GetOrCreateArchetype(ComponentType<EnA>.Value, ComponentType<Counter>.Value);
+        World.CreateEntities(arch, es.AsSpan());
+        var rng = new Random(maxRun * 31 + (viaDisabled ? 1 : 0));
+        var expect = new bool[es.Length];
+        bool on = rng.Next(2) == 0;
+        for (int i = 0; i < es.Length;)
+        {
+            int len = 1 + rng.Next(maxRun);
+            for (int k = 0; k < len && i < es.Length; k++, i++)
+            {
+                expect[i] = viaDisabled ? !on : on;
+                if (!on) World.SetComponentEnabled<EnA>(es[i], false);
+            }
+            on = !on;
+        }
+        var q = viaDisabled
+            ? World.Query().WithDisabled<EnA>().With<Counter>().Build()
+            : World.Query().With<EnA>().With<Counter>().Build();
+        var visit = new Visit();
+        q.ForEach<Visit, Counter>(ref visit);
+        for (int i = 0; i < es.Length; i++) Assert.That(World.GetComponent<Counter>(es[i]).Visits, Is.EqualTo(expect[i] ? 1 : 0), $"ForEach row {i}");
+        var check = new CheckEntity { Counter = ComponentType<Counter>.Value };
+        q.ForEachWithEntity<CheckEntity, Counter>(ref check);
+        for (int i = 0; i < es.Length; i++) Assert.That(World.GetComponent<Counter>(es[i]).Visits, Is.EqualTo(expect[i] ? 2 : 0), $"ForEachWithEntity row {i}");
+        q.ScheduleParallelForEach<Visit, Counter>(new Visit(), ScheduleOptions.Threads(4, 1));
+        for (int i = 0; i < es.Length; i++) Assert.That(World.GetComponent<Counter>(es[i]).Visits, Is.EqualTo(expect[i] ? 3 : 0), $"parallel row {i}");
+    }
+
+    private struct CheckEntity : IForEachWithEntity<Counter>
+    {
+        public ComponentType Counter;
+        public void Execute(Entity e, ref Counter c)
+        {
+            if (c.Visits != 1) throw new InvalidOperationException("wrong row");
+            c.Visits++;
+        }
+    }
+
+    [Test]
     public void CommandBufferSetsEnabledState()
     {
         var es = new Entity[200];

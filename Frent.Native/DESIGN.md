@@ -453,7 +453,7 @@ This section records the choices made while implementing the contract above. See
   spin lock with one CAS and releases it with a volatile store), slots 65..192 are per-thread buffers used by
   `ParallelWriter.ForThread(threadIndex)` with no atomic operation at all. Commands are packed unaligned:
   `[op | log2(align) << 4][Entity 8][ushort type][ushort size][payload]` (13-byte header; create 17 bytes, destroy 9,
-  a sort-key marker of 5 bytes is written only when the key changes). Deferred entities are `Entity(-(id+1), 1)` with
+  a 13-byte sort-key record `[op][key][commands][bytes]` is written only when the key changes; its count and length are filled in when the run ends, so playback jumps from run to run). Deferred entities are `Entity(-(id+1), 1)` with
   `id = slot << 23 | n`, so each writer numbers its own creates without sharing a counter.
 * **Command buffer playback**: each slot is cut into runs of equal sort key; runs are merged with a stable sort by key
   (direct commands first, ties in slot order), giving one array of command pointers. When every command is a Set (or the

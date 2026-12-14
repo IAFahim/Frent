@@ -67,13 +67,10 @@ namespace Frent.Native
                         WorldData* world = a->World;
                         byte* p1 = cb + a->Offsets[col1];
                         int s1 = a->Sizes[col1];
-                        int pos = first, runStart = first, runEnd = last;
-                        bool more = !masked || EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
-                        while (more)
-                        {
-                            ForEachRows.Run<TJob, T1>(ref Job, p1, s1, runStart, runEnd, world);
-                            more = masked && EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
-                        }
+                        if (!masked)
+                            ForEachRows.Run<TJob, T1>(ref Job, p1, s1, first, last, world);
+                        else
+                            ForEachRows.RunMasked<TJob, T1>(ref Job, p1, s1, mask, first, last, world);
                         uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
                         versions[col1] = Version;
                     }
@@ -151,13 +148,10 @@ namespace Frent.Native
                         int s1 = a->Sizes[col1];
                         byte* p2 = cb + a->Offsets[col2];
                         int s2 = a->Sizes[col2];
-                        int pos = first, runStart = first, runEnd = last;
-                        bool more = !masked || EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
-                        while (more)
-                        {
-                            ForEachRows.Run<TJob, T1, T2>(ref Job, p1, s1, p2, s2, runStart, runEnd, world);
-                            more = masked && EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
-                        }
+                        if (!masked)
+                            ForEachRows.Run<TJob, T1, T2>(ref Job, p1, s1, p2, s2, first, last, world);
+                        else
+                            ForEachRows.RunMasked<TJob, T1, T2>(ref Job, p1, s1, p2, s2, mask, first, last, world);
                         uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
                         versions[col1] = Version;
                         versions[col2] = Version;
@@ -240,13 +234,10 @@ namespace Frent.Native
                         int s2 = a->Sizes[col2];
                         byte* p3 = cb + a->Offsets[col3];
                         int s3 = a->Sizes[col3];
-                        int pos = first, runStart = first, runEnd = last;
-                        bool more = !masked || EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
-                        while (more)
-                        {
-                            ForEachRows.Run<TJob, T1, T2, T3>(ref Job, p1, s1, p2, s2, p3, s3, runStart, runEnd, world);
-                            more = masked && EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
-                        }
+                        if (!masked)
+                            ForEachRows.Run<TJob, T1, T2, T3>(ref Job, p1, s1, p2, s2, p3, s3, first, last, world);
+                        else
+                            ForEachRows.RunMasked<TJob, T1, T2, T3>(ref Job, p1, s1, p2, s2, p3, s3, mask, first, last, world);
                         uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
                         versions[col1] = Version;
                         versions[col2] = Version;
@@ -334,13 +325,10 @@ namespace Frent.Native
                         int s3 = a->Sizes[col3];
                         byte* p4 = cb + a->Offsets[col4];
                         int s4 = a->Sizes[col4];
-                        int pos = first, runStart = first, runEnd = last;
-                        bool more = !masked || EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
-                        while (more)
-                        {
-                            ForEachRows.Run<TJob, T1, T2, T3, T4>(ref Job, p1, s1, p2, s2, p3, s3, p4, s4, runStart, runEnd, world);
-                            more = masked && EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
-                        }
+                        if (!masked)
+                            ForEachRows.Run<TJob, T1, T2, T3, T4>(ref Job, p1, s1, p2, s2, p3, s3, p4, s4, first, last, world);
+                        else
+                            ForEachRows.RunMasked<TJob, T1, T2, T3, T4>(ref Job, p1, s1, p2, s2, p3, s3, p4, s4, mask, first, last, world);
                         uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
                         versions[col1] = Version;
                         versions[col2] = Version;
@@ -433,13 +421,10 @@ namespace Frent.Native
                         int s4 = a->Sizes[col4];
                         byte* p5 = cb + a->Offsets[col5];
                         int s5 = a->Sizes[col5];
-                        int pos = first, runStart = first, runEnd = last;
-                        bool more = !masked || EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
-                        while (more)
-                        {
-                            ForEachRows.Run<TJob, T1, T2, T3, T4, T5>(ref Job, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, runStart, runEnd, world);
-                            more = masked && EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
-                        }
+                        if (!masked)
+                            ForEachRows.Run<TJob, T1, T2, T3, T4, T5>(ref Job, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, first, last, world);
+                        else
+                            ForEachRows.RunMasked<TJob, T1, T2, T3, T4, T5>(ref Job, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, mask, first, last, world);
                         uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
                         versions[col1] = Version;
                         versions[col2] = Version;
@@ -537,13 +522,10 @@ namespace Frent.Native
                         int s5 = a->Sizes[col5];
                         byte* p6 = cb + a->Offsets[col6];
                         int s6 = a->Sizes[col6];
-                        int pos = first, runStart = first, runEnd = last;
-                        bool more = !masked || EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
-                        while (more)
-                        {
-                            ForEachRows.Run<TJob, T1, T2, T3, T4, T5, T6>(ref Job, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, p6, s6, runStart, runEnd, world);
-                            more = masked && EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
-                        }
+                        if (!masked)
+                            ForEachRows.Run<TJob, T1, T2, T3, T4, T5, T6>(ref Job, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, p6, s6, first, last, world);
+                        else
+                            ForEachRows.RunMasked<TJob, T1, T2, T3, T4, T5, T6>(ref Job, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, p6, s6, mask, first, last, world);
                         uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
                         versions[col1] = Version;
                         versions[col2] = Version;
@@ -624,13 +606,10 @@ namespace Frent.Native
                         int s1 = a->Sizes[col1];
                         int* pe = (int*)(cb + a->EntityOffset);
                         EntityRecord* table = world->Entities;
-                        int pos = first, runStart = first, runEnd = last;
-                        bool more = !masked || EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
-                        while (more)
-                        {
-                            ForEachRows.RunWithEntity<TJob, T1>(ref Job, pe, table, p1, s1, runStart, runEnd, world);
-                            more = masked && EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
-                        }
+                        if (!masked)
+                            ForEachRows.RunWithEntity<TJob, T1>(ref Job, pe, table, p1, s1, first, last, world);
+                        else
+                            ForEachRows.RunMaskedWithEntity<TJob, T1>(ref Job, pe, table, p1, s1, mask, first, last, world);
                         uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
                         versions[col1] = Version;
                     }
@@ -710,13 +689,10 @@ namespace Frent.Native
                         int s2 = a->Sizes[col2];
                         int* pe = (int*)(cb + a->EntityOffset);
                         EntityRecord* table = world->Entities;
-                        int pos = first, runStart = first, runEnd = last;
-                        bool more = !masked || EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
-                        while (more)
-                        {
-                            ForEachRows.RunWithEntity<TJob, T1, T2>(ref Job, pe, table, p1, s1, p2, s2, runStart, runEnd, world);
-                            more = masked && EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
-                        }
+                        if (!masked)
+                            ForEachRows.RunWithEntity<TJob, T1, T2>(ref Job, pe, table, p1, s1, p2, s2, first, last, world);
+                        else
+                            ForEachRows.RunMaskedWithEntity<TJob, T1, T2>(ref Job, pe, table, p1, s1, p2, s2, mask, first, last, world);
                         uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
                         versions[col1] = Version;
                         versions[col2] = Version;
@@ -801,13 +777,10 @@ namespace Frent.Native
                         int s3 = a->Sizes[col3];
                         int* pe = (int*)(cb + a->EntityOffset);
                         EntityRecord* table = world->Entities;
-                        int pos = first, runStart = first, runEnd = last;
-                        bool more = !masked || EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
-                        while (more)
-                        {
-                            ForEachRows.RunWithEntity<TJob, T1, T2, T3>(ref Job, pe, table, p1, s1, p2, s2, p3, s3, runStart, runEnd, world);
-                            more = masked && EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
-                        }
+                        if (!masked)
+                            ForEachRows.RunWithEntity<TJob, T1, T2, T3>(ref Job, pe, table, p1, s1, p2, s2, p3, s3, first, last, world);
+                        else
+                            ForEachRows.RunMaskedWithEntity<TJob, T1, T2, T3>(ref Job, pe, table, p1, s1, p2, s2, p3, s3, mask, first, last, world);
                         uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
                         versions[col1] = Version;
                         versions[col2] = Version;
@@ -897,13 +870,10 @@ namespace Frent.Native
                         int s4 = a->Sizes[col4];
                         int* pe = (int*)(cb + a->EntityOffset);
                         EntityRecord* table = world->Entities;
-                        int pos = first, runStart = first, runEnd = last;
-                        bool more = !masked || EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
-                        while (more)
-                        {
-                            ForEachRows.RunWithEntity<TJob, T1, T2, T3, T4>(ref Job, pe, table, p1, s1, p2, s2, p3, s3, p4, s4, runStart, runEnd, world);
-                            more = masked && EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
-                        }
+                        if (!masked)
+                            ForEachRows.RunWithEntity<TJob, T1, T2, T3, T4>(ref Job, pe, table, p1, s1, p2, s2, p3, s3, p4, s4, first, last, world);
+                        else
+                            ForEachRows.RunMaskedWithEntity<TJob, T1, T2, T3, T4>(ref Job, pe, table, p1, s1, p2, s2, p3, s3, p4, s4, mask, first, last, world);
                         uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
                         versions[col1] = Version;
                         versions[col2] = Version;
@@ -998,13 +968,10 @@ namespace Frent.Native
                         int s5 = a->Sizes[col5];
                         int* pe = (int*)(cb + a->EntityOffset);
                         EntityRecord* table = world->Entities;
-                        int pos = first, runStart = first, runEnd = last;
-                        bool more = !masked || EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
-                        while (more)
-                        {
-                            ForEachRows.RunWithEntity<TJob, T1, T2, T3, T4, T5>(ref Job, pe, table, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, runStart, runEnd, world);
-                            more = masked && EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
-                        }
+                        if (!masked)
+                            ForEachRows.RunWithEntity<TJob, T1, T2, T3, T4, T5>(ref Job, pe, table, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, first, last, world);
+                        else
+                            ForEachRows.RunMaskedWithEntity<TJob, T1, T2, T3, T4, T5>(ref Job, pe, table, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, mask, first, last, world);
                         uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
                         versions[col1] = Version;
                         versions[col2] = Version;
@@ -1104,13 +1071,10 @@ namespace Frent.Native
                         int s6 = a->Sizes[col6];
                         int* pe = (int*)(cb + a->EntityOffset);
                         EntityRecord* table = world->Entities;
-                        int pos = first, runStart = first, runEnd = last;
-                        bool more = !masked || EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
-                        while (more)
-                        {
-                            ForEachRows.RunWithEntity<TJob, T1, T2, T3, T4, T5, T6>(ref Job, pe, table, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, p6, s6, runStart, runEnd, world);
-                            more = masked && EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
-                        }
+                        if (!masked)
+                            ForEachRows.RunWithEntity<TJob, T1, T2, T3, T4, T5, T6>(ref Job, pe, table, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, p6, s6, first, last, world);
+                        else
+                            ForEachRows.RunMaskedWithEntity<TJob, T1, T2, T3, T4, T5, T6>(ref Job, pe, table, p1, s1, p2, s2, p3, s3, p4, s4, p5, s5, p6, s6, mask, first, last, world);
                         uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
                         versions[col1] = Version;
                         versions[col2] = Version;

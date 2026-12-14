@@ -432,34 +432,42 @@ namespace Frent.Native
             => throw new InvalidOperationException("The entity is dead or has no such buffer.");
 
         // ------------------------------------------------------------------ CreateEntity<T1..T4>
+        // Each ComponentType<T>.Value is read once into a local: under IL2CPP every read of a generic class's static is a
+        // class-initialization check (and, with full generic sharing, a runtime generic-context lookup); the JIT folds the
+        // repeated reads, IL2CPP does not.
 
         /// <summary>Creates an entity with one component.</summary>
         public readonly Entity CreateEntity<T1>(in T1 c1) where T1 : unmanaged
         {
+            ComponentType t1 = ComponentType<T1>.Value;
             ComponentType* types = stackalloc ComponentType[1];
-            types[0] = ComponentType<T1>.Value;
-            if (types[0].IsBuffer) WorldOps.ThrowBufferValue();
+            types[0] = t1;
+            if (t1.IsBuffer) WorldOps.ThrowBufferValue();
             ArchetypeData* a = WorldOps.GetCreateArchetype(_data, types, 1);
             Entity e = WorldOps.CreateEntity(_data, a, zero: false, out ChunkHeader* c, out int row);
             byte* cb = (byte*)c;
-            if (types[0].Size > 0) ((T1*)(cb + a->OffsetByType[types[0].TypeIndex]))[row] = c1;
-            if (ComponentType<T1>.Value.IsShared) SharedOps.SetCreated(_data, e, types, c1); // shared components: move to the value's archetype
+            int* offsetByType = a->OffsetByType;
+            if (t1.Size > 0) ((T1*)(cb + offsetByType[t1.TypeIndex]))[row] = c1;
+            if (t1.IsShared) SharedOps.SetCreated(_data, e, types, c1); // shared components: move to the value's archetype
             return e;
         }
 
         /// <summary>Creates an entity with two components.</summary>
         public readonly Entity CreateEntity<T1, T2>(in T1 c1, in T2 c2) where T1 : unmanaged where T2 : unmanaged
         {
+            ComponentType t1 = ComponentType<T1>.Value;
+            ComponentType t2 = ComponentType<T2>.Value;
             ComponentType* types = stackalloc ComponentType[2];
-            types[0] = ComponentType<T1>.Value;
-            types[1] = ComponentType<T2>.Value;
-            if (types[0].IsBuffer || types[1].IsBuffer) WorldOps.ThrowBufferValue();
+            types[0] = t1;
+            types[1] = t2;
+            if (t1.IsBuffer || t2.IsBuffer) WorldOps.ThrowBufferValue();
             ArchetypeData* a = WorldOps.GetCreateArchetype(_data, types, 2);
             Entity e = WorldOps.CreateEntity(_data, a, zero: false, out ChunkHeader* c, out int row);
             byte* cb = (byte*)c;
-            if (types[0].Size > 0) ((T1*)(cb + a->OffsetByType[types[0].TypeIndex]))[row] = c1;
-            if (types[1].Size > 0) ((T2*)(cb + a->OffsetByType[types[1].TypeIndex]))[row] = c2;
-            if (ComponentType<T1>.Value.IsShared | ComponentType<T2>.Value.IsShared) SharedOps.SetCreated(_data, e, types, c1, c2); // shared components: move to the value's archetype
+            int* offsetByType = a->OffsetByType;
+            if (t1.Size > 0) ((T1*)(cb + offsetByType[t1.TypeIndex]))[row] = c1;
+            if (t2.Size > 0) ((T2*)(cb + offsetByType[t2.TypeIndex]))[row] = c2;
+            if (t1.IsShared | t2.IsShared) SharedOps.SetCreated(_data, e, types, c1, c2); // shared components: move to the value's archetype
             return e;
         }
 
@@ -467,18 +475,22 @@ namespace Frent.Native
         public readonly Entity CreateEntity<T1, T2, T3>(in T1 c1, in T2 c2, in T3 c3)
             where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged
         {
+            ComponentType t1 = ComponentType<T1>.Value;
+            ComponentType t2 = ComponentType<T2>.Value;
+            ComponentType t3 = ComponentType<T3>.Value;
             ComponentType* types = stackalloc ComponentType[3];
-            types[0] = ComponentType<T1>.Value;
-            types[1] = ComponentType<T2>.Value;
-            types[2] = ComponentType<T3>.Value;
-            if (types[0].IsBuffer || types[1].IsBuffer || types[2].IsBuffer) WorldOps.ThrowBufferValue();
+            types[0] = t1;
+            types[1] = t2;
+            types[2] = t3;
+            if (t1.IsBuffer || t2.IsBuffer || t3.IsBuffer) WorldOps.ThrowBufferValue();
             ArchetypeData* a = WorldOps.GetCreateArchetype(_data, types, 3);
             Entity e = WorldOps.CreateEntity(_data, a, zero: false, out ChunkHeader* c, out int row);
             byte* cb = (byte*)c;
-            if (types[0].Size > 0) ((T1*)(cb + a->OffsetByType[types[0].TypeIndex]))[row] = c1;
-            if (types[1].Size > 0) ((T2*)(cb + a->OffsetByType[types[1].TypeIndex]))[row] = c2;
-            if (types[2].Size > 0) ((T3*)(cb + a->OffsetByType[types[2].TypeIndex]))[row] = c3;
-            if (ComponentType<T1>.Value.IsShared | ComponentType<T2>.Value.IsShared | ComponentType<T3>.Value.IsShared) SharedOps.SetCreated(_data, e, types, c1, c2, c3); // shared components: move to the value's archetype
+            int* offsetByType = a->OffsetByType;
+            if (t1.Size > 0) ((T1*)(cb + offsetByType[t1.TypeIndex]))[row] = c1;
+            if (t2.Size > 0) ((T2*)(cb + offsetByType[t2.TypeIndex]))[row] = c2;
+            if (t3.Size > 0) ((T3*)(cb + offsetByType[t3.TypeIndex]))[row] = c3;
+            if (t1.IsShared | t2.IsShared | t3.IsShared) SharedOps.SetCreated(_data, e, types, c1, c2, c3); // shared components: move to the value's archetype
             return e;
         }
 
@@ -486,20 +498,25 @@ namespace Frent.Native
         public readonly Entity CreateEntity<T1, T2, T3, T4>(in T1 c1, in T2 c2, in T3 c3, in T4 c4)
             where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged
         {
+            ComponentType t1 = ComponentType<T1>.Value;
+            ComponentType t2 = ComponentType<T2>.Value;
+            ComponentType t3 = ComponentType<T3>.Value;
+            ComponentType t4 = ComponentType<T4>.Value;
             ComponentType* types = stackalloc ComponentType[4];
-            types[0] = ComponentType<T1>.Value;
-            types[1] = ComponentType<T2>.Value;
-            types[2] = ComponentType<T3>.Value;
-            types[3] = ComponentType<T4>.Value;
-            if (types[0].IsBuffer || types[1].IsBuffer || types[2].IsBuffer || types[3].IsBuffer) WorldOps.ThrowBufferValue();
+            types[0] = t1;
+            types[1] = t2;
+            types[2] = t3;
+            types[3] = t4;
+            if (t1.IsBuffer || t2.IsBuffer || t3.IsBuffer || t4.IsBuffer) WorldOps.ThrowBufferValue();
             ArchetypeData* a = WorldOps.GetCreateArchetype(_data, types, 4);
             Entity e = WorldOps.CreateEntity(_data, a, zero: false, out ChunkHeader* c, out int row);
             byte* cb = (byte*)c;
-            if (types[0].Size > 0) ((T1*)(cb + a->OffsetByType[types[0].TypeIndex]))[row] = c1;
-            if (types[1].Size > 0) ((T2*)(cb + a->OffsetByType[types[1].TypeIndex]))[row] = c2;
-            if (types[2].Size > 0) ((T3*)(cb + a->OffsetByType[types[2].TypeIndex]))[row] = c3;
-            if (types[3].Size > 0) ((T4*)(cb + a->OffsetByType[types[3].TypeIndex]))[row] = c4;
-            if (ComponentType<T1>.Value.IsShared | ComponentType<T2>.Value.IsShared | ComponentType<T3>.Value.IsShared | ComponentType<T4>.Value.IsShared) SharedOps.SetCreated(_data, e, types, c1, c2, c3, c4); // shared components: move to the value's archetype
+            int* offsetByType = a->OffsetByType;
+            if (t1.Size > 0) ((T1*)(cb + offsetByType[t1.TypeIndex]))[row] = c1;
+            if (t2.Size > 0) ((T2*)(cb + offsetByType[t2.TypeIndex]))[row] = c2;
+            if (t3.Size > 0) ((T3*)(cb + offsetByType[t3.TypeIndex]))[row] = c3;
+            if (t4.Size > 0) ((T4*)(cb + offsetByType[t4.TypeIndex]))[row] = c4;
+            if (t1.IsShared | t2.IsShared | t3.IsShared | t4.IsShared) SharedOps.SetCreated(_data, e, types, c1, c2, c3, c4); // shared components: move to the value's archetype
             return e;
         }
 

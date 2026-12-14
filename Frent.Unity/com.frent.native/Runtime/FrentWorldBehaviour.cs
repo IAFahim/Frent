@@ -50,6 +50,10 @@ namespace Frent.Native.UnityBridge
         [Tooltip("Where the frame's jobs are completed and the command buffers are played back.")]
         FrentSyncPoint syncPoint = FrentSyncPoint.StartOfNextFrame;
 
+        [SerializeField]
+        [Tooltip("Where the world's 2 MiB chunk slabs come from. Auto: 2 MiB-aligned transparent huge pages on Linux, UnsafeUtility.Malloc elsewhere.")]
+        FrentHugePages hugePages = FrentHugePages.Auto;
+
         FrentUnityAllocator allocatorKeptAliveForWorld;
         NativeWorld world;
         FrentSystemGroup systems;
@@ -121,7 +125,7 @@ namespace Frent.Native.UnityBridge
 
         void Awake()
         {
-            allocatorKeptAliveForWorld = new FrentUnityAllocator();
+            allocatorKeptAliveForWorld = new FrentUnityAllocator(hugePages);
             world = allocatorKeptAliveForWorld.CreateWorld(initialEntityCapacity);
             systems = new FrentSystemGroup(in world);
         }

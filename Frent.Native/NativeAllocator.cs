@@ -44,16 +44,27 @@ namespace Frent.Native
         private const int HugePage = 2 * 1024 * 1024;
         private const int MADV_HUGEPAGE = 14;
         private static readonly bool s_linux = RuntimeInformation.IsOSPlatform(OSPlatform.Linux);
-        private static int s_madviseBroken;
+        // 0: try "libc" (.NET and Mono's dllmap resolve it); 1: "libc" did not resolve, try "libc.so.6", glibc's soname (a
+        // runtime that probes "libc" and "libc.so" as given, as an IL2CPP player may, fails on glibc systems, where
+        // "libc.so" is a linker script); 2: neither resolved, no hint.
+        private static int s_madviseState;
 
         [DllImport("libc", EntryPoint = "madvise")]
         private static extern int madvise(void* addr, nuint length, int advice);
 
+        [DllImport("libc.so.6", EntryPoint = "madvise")]
+        private static extern int madviseGlibc(void* addr, nuint length, int advice);
+
         private static void AdviseHuge(void* p, nuint size, nuint alignment)
         {
-            if (!s_linux || alignment < HugePage || size < HugePage || s_madviseBroken != 0) return;
-            try { madvise(p, size, MADV_HUGEPAGE); }
-            catch (Exception) { s_madviseBroken = 1; } // libc missing (e.g. musl naming): just skip the hint
+            if (!s_linux || alignment < HugePage || size < HugePage || s_madviseState == 2) return;
+            if (s_madviseState == 0)
+            {
+                try { madvise(p, size, MADV_HUGEPAGE); return; }
+                catch (Exception) { s_madviseState = 1; }
+            }
+            try { madviseGlibc(p, size, MADV_HUGEPAGE); }
+            catch (Exception) { s_madviseState = 2; } // no libc by either name (e.g. musl): just skip the hint
         }
 
         internal static readonly NativeAllocator Instance = Create();
@@ -107,6 +118,7 @@ namespace Frent.Native
             return a;
         }
 
+        [AOT.MonoPInvokeCallback(typeof(AllocFn))]
         private static void* Alloc(nuint size, nuint alignment)
         {
             if (alignment < 16) alignment = 16;
@@ -121,6 +133,7 @@ namespace Frent.Native
             return (void*)addr;
         }
 
+        [AOT.MonoPInvokeCallback(typeof(FreeFn))]
         private static void FreeImpl(void* ptr, nuint size, nuint alignment)
         {
             if (ptr == null) return;
@@ -131,3 +144,14 @@ namespace Frent.Native
 #endif
     }
 }
+
+#if !NET5_0_OR_GREATER
+namespace AOT
+{
+    [System.AttributeUsage(System.AttributeTargets.Method)]
+    internal sealed class MonoPInvokeCallbackAttribute : System.Attribute
+    {
+        public MonoPInvokeCallbackAttribute(System.Type delegateType) { }
+    }
+}
+#endif

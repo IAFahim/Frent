@@ -91,13 +91,11 @@ for withEntity in (False, True):
         ent = "pe, table, " if withEntity else ""
         run = ("ForEachRows.RunWithEntity" if withEntity else "ForEachRows.Run") + f"<TJob, {tps}>"
         # row loops are shared with ForEach (ForEach.g.cs); one call site so the job is inlined once
-        w("                        int pos = first, runStart = first, runEnd = last;")
-        w("                        bool more = !masked || EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);")
-        w("                        while (more)")
-        w("                        {")
-        w(f"                            {run}(ref Job, {ent}{cols}, runStart, runEnd, world);")
-        w("                            more = masked && EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);")
-        w("                        }")
+        mrun = ("ForEachRows.RunMaskedWithEntity" if withEntity else "ForEachRows.RunMasked") + f"<TJob, {tps}>"
+        w("                        if (!masked)")
+        w(f"                            {run}(ref Job, {ent}{cols}, first, last, world);")
+        w("                        else")
+        w(f"                            {mrun}(ref Job, {ent}{cols}, mask, first, last, world);")
         w("                        uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);")
         for i in range(1, n+1):
             w(f"                        versions[col{i}] = Version;")

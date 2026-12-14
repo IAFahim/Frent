@@ -55,6 +55,67 @@ public unsafe class MemoryTests
         Assert.That(NativeAllocator.DefaultLiveBytes, Is.EqualTo(before));
         Assert.Throws<ArgumentException>(() => NativeWorld.Create(64, default));
     }
+
+    // A custom allocator may route blocks by (size, alignment), as the Unity glue's huge-page allocator routes 2 MiB-aligned
+    // requests to another allocator; that only works if the core frees every block with the size and alignment it
+    // allocated it with. NativeMemory.AlignedFree and UnsafeUtility.Free ignore both, so nothing else catches a mismatch.
+    private static readonly Dictionary<nint, (nuint Size, nuint Align)> s_tracked = new();
+    private static readonly List<string> s_mismatches = new();
+    private static int s_hugeAligned;
+
+    [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvCdecl) })]
+    private static void* TrackedAlloc(nuint size, nuint align)
+    {
+        void* p = NativeAllocator.Default.Allocate(size, align);
+        lock (s_tracked)
+        {
+            s_tracked[(nint)p] = (size, align);
+            if (align >= 2 * 1024 * 1024) s_hugeAligned++;
+        }
+        return p;
+    }
+
+    [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvCdecl) })]
+    private static void TrackedFree(void* p, nuint size, nuint align)
+    {
+        lock (s_tracked)
+        {
+            if (!s_tracked.Remove((nint)p, out var allocated))
+                s_mismatches.Add($"free of an unknown block ({size} bytes, alignment {align})");
+            else if (allocated.Size != size || allocated.Align != align)
+                s_mismatches.Add($"allocated {allocated.Size} bytes aligned {allocated.Align}, freed as {size} aligned {align}");
+        }
+        NativeAllocator.Default.Free(p, size, align);
+    }
+
+    [Test]
+    public void EveryFreeMatchesTheSizeAndAlignmentOfItsAllocation()
+    {
+        lock (s_tracked) { s_tracked.Clear(); s_mismatches.Clear(); s_hugeAligned = 0; }
+        NativeAllocator tracking;
+        tracking.Allocate = &TrackedAlloc;
+        tracking.Free = &TrackedFree;
+        var w = NativeWorld.Create(16, tracking);
+        var arch = w.GetOrCreateArchetype(ComponentType<Position>.Value);
+        // 700,000 rows: 2 MiB chunk slabs, an entity table and a free stack of more than 2 MiB (both 2 MiB aligned).
+        w.CreateEntities(arch, 700_000);
+        var all = w.Query().Build();
+        for (int i = 0; i < 1000; i++) w.CreateEntity(new Position(i, 0, 0), new Velocity());
+        w.DestroyEntities(all);
+        w.TrimFreeChunks();
+        w.CreateEntities(arch, 50_000);
+        var ecb = w.CreateCommandBuffer();
+        for (int i = 0; i < 1000; i++) ecb.CreateEntity(arch);
+        ecb.Playback(ref w);
+        ecb.Dispose();
+        w.Dispose();
+        lock (s_tracked)
+        {
+            Assert.That(s_hugeAligned, Is.GreaterThan(2), "the test reaches the 2 MiB-aligned slabs and tables");
+            Assert.That(s_mismatches, Is.Empty);
+            Assert.That(s_tracked, Is.Empty, "every block was freed");
+        }
+    }
 }
 
 public unsafe class AllocationTests : WorldTest

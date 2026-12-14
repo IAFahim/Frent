@@ -3,7 +3,8 @@
 `com.frent.native` is a Unity package that runs Frent.Native, the fully unmanaged archetype ECS core in `../Frent.Native`,
 on Unity's job system with Burst. It gives you:
 
-- `ChunkJobParallel<TJob>`: an `IJobParallelFor` that runs your `IChunkJob` once per chunk of a `NativeQuery`.
+- `ChunkJobParallel<TJob>`: an `IJobParallelFor` that runs your `IChunkJob` once per chunk of a `NativeQuery`, one batch
+  of chunks per work item (`FrentJobBatching`, see Performance).
 - `ForEachJob<TJob, T1..T3>` and `ForEachWithEntityJob<TJob, T1..T2>`: per-row wrappers for `IForEach<...>` and
   `IForEachWithEntity<...>`. They mark the written columns changed with the world version read when you schedule.
 - `ChunkJob<TJob>`: an `IJob` that runs your `IChunkJob` over every chunk in order on one thread, with one copy of your
@@ -16,7 +17,9 @@ on Unity's job system with Burst. It gives you:
 - `FrentSystemGroup` and `IFrentJobSystem`: systems that schedule Unity jobs, chained with `JobHandle` dependencies from
   Frent.Native's `SystemDesc` dependency graph, each with a command buffer played back at the sync point.
 - `FrentUnityAllocator`: Burst function pointers over `UnsafeUtility.Malloc/Free(Persistent)`, passed to
-  `NativeWorld.Create(int, NativeAllocator)`, so that the core never calls a .NET allocator from a job.
+  `NativeWorld.Create(int, NativeAllocator)`, so that the core never calls a .NET allocator from a job. With
+  `FrentHugePages.On` (the default on Linux) the 2 MiB chunk slabs come from `NativeAllocator.Default` as 2 MiB-aligned
+  transparent huge pages instead (see Performance).
 - `FrentWorldBehaviour`: a MonoBehaviour that owns one `NativeWorld` and a `FrentSystemGroup`, schedules the systems in
   `LateUpdate`, runs the sync point (complete the jobs, play the command buffers back) either at the start of the next
   frame or at the end of this one (`FrentPlayerLoop` adds a step at the end of `PostLateUpdate`), and disposes
@@ -233,6 +236,10 @@ SystemId despawn  = frentWorld.Systems.Add(new DespawnSystem(), DespawnSystem.Ac
 while at least one behaviour uses it, and removes it when the last one unregisters (disable or destroy). Exceptions in it
 are logged with `Debug.LogException`, one behaviour at a time.
 
+Unity runs a player loop that is set during a frame from the next frame on (verified on Unity 7000.0.0a23). So when a
+behaviour switches to `EndOfFrame`, or is enabled with it, during a frame, that frame still syncs at the next frame's
+`Update`, and the end-of-frame entry runs from the next frame. Nothing is lost; the sync is one frame later than asked.
+
 ## Single-threaded chunk jobs
 
 `ScheduleBurstSingleThreaded(job, world[, access][, dependsOn])` schedules one `ChunkJob<TJob>`, an `IJob` that calls
@@ -244,7 +251,8 @@ final state back into `job`, so an `IChunkJob` can count, sum or find something 
 - Use it when chunks must be seen in order, when the job carries state from chunk to chunk, or when the query is small
   enough that one job beats a parallel-for's scheduling cost. Otherwise use `ScheduleBurst`.
 - The job safety rules are the parallel path's: the same `Begin*Access`, `EndAccess`, `Scheduled`/`Abandon` steps, the
-  same access sets (all All/Any types written unless you pass a `SystemDesc`) and the same `TempJob` block.
+  same access sets (all All/Any types written unless you pass a `SystemDesc`) and the same payload (inline, or a
+  `TempJob` block for a large job struct; `RunBurstSingleThreaded` always uses a block, to copy the job back from).
 - `chunk.ThreadIndex` is the worker's index (`[NativeSetThreadIndex]`), so `ParallelWriter.ForThread` works as in the
   parallel path. Register it like the other wrappers:
   `[assembly: RegisterGenericJobType(typeof(ChunkJob<MyChunkJob>))]`.
@@ -278,11 +286,82 @@ final state back into `job`, so an `IChunkJob` can count, sum or find something 
   debugger reports it at the second schedule (see Safety); in a player nothing does.
 - A wrapper copies your job struct once per chunk. Fields you change in `Execute` do not carry over to other chunks
   and are not visible after the job.
-- Each schedule allocates one `TempJob` block (your job struct and the query) and frees it in a small job that runs after
-  yours. Complete the handle within 4 frames, for example with `CompleteAtSyncPoint`, or Unity reports a `TempJob` leak.
+- Your job struct and the query travel inside the wrapper struct when your job struct is at most 224 bytes
+  (`JobPayload.FitsInline<TJob>()`): nothing is allocated and no extra job runs. A larger job struct goes to one
+  `TempJob` block that a small job frees after yours; then complete the handle within 4 frames, for example with
+  `CompleteAtSyncPoint`, or Unity reports a `TempJob` leak.
+- `ScheduleForEach` hands the columns to the row loop as `[NoAlias]` pointers, so its type arguments must be distinct
+  (it throws otherwise), and your `Execute` must not reach those columns through another pointer as well (for example a
+  `ComponentLookup` of one of its types).
 - Your job struct may hold a `ComponentLookup<T>` or a `ParallelWriter` when it runs through these wrappers. It may not
   when you write your own Unity `IJob` around them: Unity refuses pointer fields it did not mark
   (`REQUIRED_CORE_API.md` C1).
+
+## Performance
+
+Measured by the owner in a Unity 7 Editor and an IL2CPP player with Burst on, before the changes below, at 1M entities
+with a 12-byte `Position` and a 12-byte `Velocity`, one thread, in ns per entity: `ScheduleBurst` and `ScheduleForEach`
+over chunk jobs 1.83 to 1.87, `com.frent.views`' `ViewForEachJob` (16,384-row batches) 0.48; the same chunk jobs over a
+world on `NativeAllocator.Default` (2 MiB huge-page slabs) 1.39 to 1.49, on `FrentUnityAllocator` 1.82 to 1.87; a
+single `CreateEntity` 32 ns under IL2CPP against 13 ns on .NET.
+
+What 0.2 changes:
+
+- Batches. 0.1 scheduled one parallel-for index per 16 KiB chunk with `innerloopBatchCount` 1: about 1,700 work items at
+  1M such entities. Now each index is a batch of consecutive chunks, about `FrentJobBatching.BatchesPerWorker` (default
+  4) batches per job thread (`JobsUtility.JobWorkerCount + 1`), so 4 batches on one thread and 68 with 16 workers. Your
+  job still runs once per chunk, with its own copy and its own `chunkIndexInQuery`, so command buffer sort keys and
+  playback are unchanged. `FrentJobBatching.ChunksPerBatch = n` fixes the batch size for every schedule (1 is 0.1's
+  behaviour); raise `BatchesPerWorker` when chunks cost very different amounts of work.
+- No allocation per schedule. The query copy and your job struct travel inside the wrapper struct (`JobPayload`, 256
+  bytes inline) when your job struct is at most 224 bytes, so a schedule no longer mallocs a `TempJob` block or schedules
+  a second job that frees it, and the handle you get back is the work's own. Larger job structs keep the block and its
+  free job. The safety steps (`EndAccess`, `Scheduled`, `Abandon`) and their `AtomicSafetyHandle`s are unchanged.
+- ForEach row loops. Chunks with no rows are skipped (no job copy, no change-version bump), the column pointers reach
+  the row loop as `[NoAlias]` parameters, so Burst needs no runtime overlap check before it vectorizes, and the schedule
+  refuses repeated type arguments, which would make that promise false. The per-chunk lookups (`GetChunk`, one
+  `GetComponents` and one `MarkChanged` per column) stay per chunk: they are a few loads from the archetype that is
+  already in L1, against hundreds of rows per chunk, and amortizing them needs core API the glue does not have.
+- Huge pages. `FrentUnityAllocator(FrentHugePages)` and `FrentWorldBehaviour`'s Huge Pages field: with `On`, every
+  request aligned to 2 MiB (the core's 2 MiB chunk slabs, and its entity table and free stack once they reach 2 MiB)
+  goes to `NativeAllocator.Default`, which returns 2 MiB-aligned memory and on Linux advises it with
+  `madvise(MADV_HUGEPAGE)`; everything else, including all command buffer growth inside jobs, stays on
+  `UnsafeUtility.Malloc(Persistent)`. `Auto` (the default) is `On` in the Linux Editor and Linux players and `Off`
+  elsewhere (no `madvise` on Windows, macOS, Android or consoles). These blocks are counted in
+  `NativeAllocator.DefaultLiveBytes`, not in Unity's memory profiler. `Off` is 0.1's behaviour.
+- `CreateEntity<T1..T4>` reads each `ComponentType<T>.Value` once. IL2CPP checks class initialization on every read of a
+  generic class's static (and looks the class up at run time with full generic sharing); 0.1 read each twice.
+
+Measured here on .NET 8 (a 4-core Linux VM with THP in `madvise` mode, the Smoke fakes, which run every job inline on
+the calling thread, RyuJIT and not Burst; a throwaway bench, not committed):
+
+| What, ns per entity | before | after |
+|---|---|---|
+| `ScheduleForEach` over 1M Position+Velocity (0.1 against 0.2, tiered JIT off) | 1.51 to 1.61 | 1.55 batched, 1.55 to 1.57 one chunk per batch |
+| `ScheduleBurst`, same | 1.63 to 1.70 | 1.60 to 1.70 |
+| 1M `CreateEntity<P,V>` into a new `FrentUnityAllocator` world (`Off`, 0.1's allocator, against `On`) | 36 to 37 | 28.5 to 29 |
+| `ScheduleForEach` over that world (`Off` against `On`) | 1.62 to 1.64 | 1.58 |
+| `CreateEntity<P,V>` into a reused `NativeAllocator.Default` world (0.1 against 0.2 core) | 22 to 24 | 23 to 24 |
+
+The bulk loop is bound by this VM's memory bandwidth and RyuJIT does not vectorize it, so batching and `[NoAlias]` show
+no change here; the fakes have no work-stealing scheduler, so what batching and the missing `TempJob` block save per
+work item and per schedule cannot be seen either. `madvise` was confirmed with `strace` (one
+`madvise(..., 2097152, MADV_HUGEPAGE) = 0` per slab with `On`, none with `Off`).
+
+Measure again in Unity (Editor with Burst, and an IL2CPP player; the numbers above cannot stand in for them):
+
+1. `ScheduleForEach` and `ScheduleBurst` at 1M Position+Velocity on 1 thread and on all workers, with
+   `FrentJobBatching.ChunksPerBatch` 1 (0.1) and 0 (default), and `BatchesPerWorker` 1, 4 and 16; compare with
+   `ViewForEachJob`.
+2. The same with `FrentHugePages.Off` and `On` (Linux), and on Windows or macOS that `Auto` leaves `Off`.
+3. The cost of one schedule plus `Complete` on a small query (a few chunks), 0.1 against 0.2, in the Profiler's timeline:
+   no `FreeJobBlockJob` should appear for a job struct of 224 bytes or less.
+4. Burst Inspector for `ForEachJob<…, Position, Velocity>.Execute`: the row loop vectorized, with no runtime overlap
+   check between the two columns.
+5. `CreateEntity<Position, Velocity>` per call under IL2CPP (0.1: 32 ns), with "IL2CPP Code Generation" set to Faster
+   runtime and to Faster (smaller) builds.
+6. In an IL2CPP Linux player, that `madvise` succeeds (`strace -f -e trace=madvise`), since the 2 MiB alignment alone
+   helps only where THP is `always`.
 
 ## Safety
 
@@ -341,14 +420,14 @@ Frent.Native's API. It does not prove any of the following, which need a Unity r
    `RegisterGenericJobType`.
 3. `BurstCompiler.CompileFunctionPointer` accepts the allocator delegates with `nuint` parameters, and Frent.Native's
    `delegate* unmanaged[Cdecl]` calls reach them from Burst jobs and from managed code.
-4. `UnsafeUtility.Malloc` honours the alignments the core asks for (up to 64 bytes).
+4. `UnsafeUtility.Malloc` honours the alignments the core asks for: up to 64 bytes, and 2 MiB for slabs and big tables
+   with `FrentHugePages.Off` (with `On` those go to `NativeAllocator.Default`).
 5. Unity's job reflection accepts the wrapper structs: pointer fields marked, no nested pointer fields, `Allocator` and
    `ComponentType` fields.
 6. IL2CPP and CoreCLR players: the registered generic jobs exist in the player, and the reverse P/Invoke allocator
    fallback works when Burst is off.
 7. No `TempJob` leak warnings and no native leaks after Play mode ends.
-8. Real performance: the per-chunk job copy, `innerloopBatchCount` 1 (one 16 KiB chunk per work item) and the per-schedule
-   `TempJob` block are the right trade-offs.
+8. Real performance: see "Performance" for what to measure again in the Editor and in an IL2CPP player.
 9. Unity's job reflection finds the `[NativeContainer]` tokens nested in `FrentJobSafetySlots` (a struct field of the
    wrapper), honours `[ReadOnly]` and `[NativeDisableParallelForRestriction]` on them, accepts a token type that holds
    only `m_Safety`, and accepts a handle released right after `Schedule` (the spare write slots), as
@@ -366,6 +445,14 @@ Frent.Native's API. It does not prove any of the following, which need a Unity r
     it copies back is the state Burst left in the job block.
 15. `Frent.Unity/build-plugins.sh` output loads in the Editor: Unity resolves `Frent.dll`'s netstandard2.1 dependencies
     next to its own copies (see `com.frent.views/Runtime/Plugins/README.md`).
+16. Unity's job reflection and Burst accept `JobPayload` in a wrapper struct: a C# fixed-size buffer
+    (`fixed ulong Inline[32]`) and a marked pointer field inside a struct field, read through `fixed` in `Execute`.
+17. Burst reads `FrentHugePageSlabs.Allocator` (a `SharedStatic<NativeAllocator>`) inside the allocator function pointers,
+    and the call from that Burst code into `NativeAllocator.Default`'s managed reverse P/Invoke functions works in the
+    Editor (Mono) and in IL2CPP and CoreCLR players, with Burst on and off.
+18. `madvise` resolves in each runtime on Linux: through `"libc"` in the Editor (Mono's dllmap) and on .NET, and through
+    the `"libc.so.6"` fallback where `"libc"` does not resolve (check an IL2CPP player with
+    `strace -f -e trace=madvise`: expect `madvise(..., 2097152, MADV_HUGEPAGE) = 0` per slab).
 
 `CompileCheck/build.sh smoke` runs the EditMode tests of both packages on .NET against the real core with working fakes
 of the Unity API and a small model of the safety rules (`CompileCheck/Smoke/UnityFakes.cs`). It checks the glue's own logic (job blocks
@@ -412,12 +499,14 @@ The commands use `scripts/unity-batch.sh` from the owner's unity-cli-skill repo
    unity-batch.sh /abs/scratch EditMode
    ```
 
-   Expect `total="24" passed="24"`: 4 chunk-job tests (ForEach movement over 5000 entities, parallel destroy through a
-   command buffer, every chunk index visited, empty query), 4 single-threaded chunk-job tests (one job copy numbers
+   Expect `total="29" passed="29"`: 9 chunk-job tests (ForEach movement over 5000 entities, parallel destroy through a
+   command buffer, every chunk index visited, empty query, every batch size visits every chunk once across archetypes,
+   the default batch count, a job struct too large for the inline payload, a ForEach with a repeated type refused,
+   `FrentHugePages.On` puts slabs on the default allocator and frees them), 4 single-threaded chunk-job tests (one job copy numbers
    every row, chunks in order with the state copied back, empty query, the same safety registration as the parallel
    path), 12 job-safety tests and 4 system-group tests. The 14 safety tests (12, plus one single-threaded and one
    system-group test) need Jobs > Burst > Safety Checks on; with it off they report as ignored, not passed. Then switch
-   Safety Checks off and run EditMode again: expect `passed="10"` and 14 skipped, which proves the no-checks build
+   Safety Checks off and run EditMode again: expect `passed="15"` and 14 skipped, which proves the no-checks build
    schedules and runs the same jobs.
 
 5. PlayMode tests:
@@ -549,7 +638,7 @@ five EditMode tests in `com.frent.views/Tests/Editor` (expect `passed="5"`).
 - Both are built twice by `build.sh`, with `ENABLE_UNITY_COLLECTIONS_CHECKS` (as the Editor compiles them) and without
   (as a player does): `-p:UnityCollectionsChecks=true|false`.
 - `Smoke/Smoke.csproj` (net8.0 console, `build.sh smoke` only): the Runtime sources and EditMode tests with working Unity
-  fakes, run against a copy of the real core, with and without the define. Expect `passed 24` and `passed 10, ignored 14`,
+  fakes, run against a copy of the real core, with and without the define. Expect `passed 29` and `passed 15, ignored 14`,
   and 0 `UnsafeUtility` blocks left.
 - `ViewsSmoke/ViewsSmoke.csproj` (net8.0 console, `build.sh smoke` only): the `com.frent.views` Runtime sources and
   EditMode tests on the same fakes and runner (linked from `Smoke/`), against the `Frent` project (net8.0). Expect
