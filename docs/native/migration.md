@@ -1,5 +1,19 @@
 # Moving from Frent to Frent.Native
 
+<!-- on-this-page -->
+**On this page:**
+
+- [What changes first](#what-changes-first)
+- [Namespaces](#namespaces)
+- [Components and update logic](#components-and-update-logic)
+- [World and entities](#world-and-entities)
+- [Updating](#updating)
+- [Queries](#queries)
+- [Deferred changes](#deferred-changes)
+- [Name by name](#name-by-name)
+- [Frent features with no counterpart](#frent-features-with-no-counterpart)
+<!-- /on-this-page -->
+
 Frent.Native is a separate library with its own API, not a newer version of Frent. Both can live in one solution. This
 page shows the same small program in each and lists what changes. The Frent side of each pair builds and runs in
 `Frent.Native.Docs/ManagedSamples`, the Frent.Native side in `Frent.Native.Docs/Samples`.
@@ -220,3 +234,9 @@ stays the same on every run ([Command buffers](command-buffers.md)).
 Frent.Native has no component or entity events, no uniforms, no sparse components and no components that hold managed
 references. Where you used events to react to changes, use change filters on queries ([Queries](queries.md)) or cleanup
 components to react to destruction ([Components](components.md#cleanup-components)).
+
+<!-- pager -->
+
+---
+
+Previous: [Performance](performance.md) · [All pages](index.md) · Next: [Frent.Native API reference](api-reference.md)

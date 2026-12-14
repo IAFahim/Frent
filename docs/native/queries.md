@@ -1,5 +1,18 @@
 # Queries
 
+<!-- on-this-page -->
+**On this page:**
+
+- [Building a query](#building-a-query)
+- [Iterating](#iterating)
+- [Change filters](#change-filters)
+- [Shared component filters](#shared-component-filters)
+- [Singletons](#singletons)
+- [Bulk operations](#bulk-operations)
+- [Typed queries](#typed-queries)
+- [Entities of a query](#entities-of-a-query)
+<!-- /on-this-page -->
+
 A `NativeQuery` describes which entities you want, by component type, and finds every chunk that holds them. It keeps
 its list of matching archetypes up to date as new archetypes appear.
 
@@ -246,3 +259,9 @@ int written = alive.CopyEntitiesTo(copy);
 // A ref you mean to write: marks the column changed and, in Debug builds, is checked as a write.
 world.GetComponentForWrite<Position>(copy[0]).X = 42;
 ```
+
+<!-- pager -->
+
+---
+
+Previous: [Components](components.md) · [All pages](index.md) · Next: [Jobs](jobs.md)

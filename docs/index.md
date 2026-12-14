@@ -23,4 +23,5 @@ While Frent's implementation is a hybrid archetype and sparse-set ECS, that's no
 
 <div style="font-size: 1rem; padding: 1rem; max-width: fit-content; margin-left: auto; margin-right: auto;">
     <div style="font-size: 1.3rem"><a href="api/Frent.html">API Reference</a></div>
+    <div style="font-size: 1.3rem"><a href="native/index.md">Frent.Native documentation</a></div>
 </div>

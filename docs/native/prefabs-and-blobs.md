@@ -1,5 +1,14 @@
 # Prefabs and blob assets
 
+<!-- on-this-page -->
+**On this page:**
+
+- [Prefabs](#prefabs)
+- [Groups of entities](#groups-of-entities)
+- [Singletons](#singletons)
+- [Blob assets](#blob-assets)
+<!-- /on-this-page -->
+
 ## Prefabs
 
 A prefab is an ordinary entity with the `Prefab` tag. Queries leave it out, so it never takes part in your systems, and
@@ -117,3 +126,9 @@ BlobAssetReference<Curve> copy = BlobAssetReference<Curve>.Deserialize(bytes);
 blob.Dispose();
 copy.Dispose();
 ```
+
+<!-- pager -->
+
+---
+
+Previous: [Job safety](job-safety.md) · [All pages](index.md) · Next: [Transforms](transforms.md)

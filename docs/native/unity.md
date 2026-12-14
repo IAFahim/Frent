@@ -1,5 +1,22 @@
 # Unity
 
+<!-- on-this-page -->
+**On this page:**
+
+- [The pieces](#the-pieces)
+- [A world in a scene](#a-world-in-a-scene)
+- [Scheduling jobs by hand](#scheduling-jobs-by-hand)
+- [Single-threaded chunk jobs](#single-threaded-chunk-jobs)
+- [Systems](#systems)
+- [Rules for job structs under Burst](#rules-for-job-structs-under-burst)
+- [Job safety in the Editor](#job-safety-in-the-editor)
+- [Work items](#work-items)
+- [Memory](#memory)
+- [The IJobEntity generator in Unity](#the-ijobentity-generator-in-unity)
+- [What still needs a Unity run](#what-still-needs-a-unity-run)
+- [Managed Frent in Unity](#managed-frent-in-unity)
+<!-- /on-this-page -->
+
 `com.frent.native` runs Frent.Native on Unity's job system with Burst. Your jobs are the same `IChunkJob` and
 `IForEach<...>` structs as on .NET; the package wraps them in Unity jobs, chains them with Unity `JobHandle`s and hooks
 Frent.Native worlds into the Editor's job safety checks. Everything is in the namespace `Frent.Native.UnityBridge`.
@@ -432,3 +449,9 @@ real Unity editor and player:
 
 `Frent.Unity/com.frent.views` is a separate package that runs Burst jobs over a managed Frent `World`. Install it only
 if you use managed Frent. It has no safety integration yet.
+
+<!-- pager -->
+
+---
+
+Previous: [Saving and loading](serialization.md) · [All pages](index.md) · Next: [Performance](performance.md)

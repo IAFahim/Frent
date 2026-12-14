@@ -1,5 +1,14 @@
 # Frent.Native
 
+<!-- on-this-page -->
+**On this page:**
+
+- [What you get](#what-you-get)
+- [Frent.Native or managed Frent?](#frentnative-or-managed-frent)
+- [Status](#status)
+- [Pages](#pages)
+<!-- /on-this-page -->
+
 Frent.Native is an entity component system (ECS) whose data lives entirely in unmanaged memory. It is a separate
 library with a separate API, next to managed Frent, and it does not depend on it.
 
@@ -81,19 +90,43 @@ other.
 
 ## Pages
 
-- [Installation](installation.md): reference the library on .NET or install the Unity package.
-- [Getting started](getting-started.md): a world, entities, a query and a job.
-- [Core concepts](concepts.md): archetypes, chunks, entity handles, versions, threads, limits.
-- [Components](components.md): tags, enableable components, buffers, shared, chunk and cleanup components.
-- [Queries](queries.md): building, iterating, change filters, singletons, bulk operations.
-- [Jobs](jobs.md): `IForEach`, `IChunkJob`, parallel and async jobs, lookups, the `IJobEntity` generator.
-- [Command buffers](command-buffers.md): deferred structural changes from the main thread and from jobs.
-- [Systems](systems.md): `ISystem`, the scheduler, groups, ordering and playback points.
-- [Job safety](job-safety.md): the checks in Debug builds and what they miss.
-- [Prefabs and blob assets](prefabs-and-blobs.md)
-- [Transforms](transforms.md)
-- [Saving and loading](serialization.md)
-- [Unity](unity.md): `com.frent.native`.
-- [Performance](performance.md): measured numbers.
-- [API reference](api-reference.md): every public type and member.
-- [Migrating from managed Frent](migration.md)
+Read them in this order, or jump to what you need.
+
+<!-- native-doc-pages -->
+
+**Start here**
+
+- [Overview](index.md): what Frent.Native is, when to use it, and its status
+- [Installation](installation.md): reference the library on .NET, or install the Unity package
+- [Getting started](getting-started.md): a world, entities, a query and a job, step by step
+- [Core concepts](concepts.md): archetypes, chunks, entity handles, versions, threads and limits
+
+**Guides**
+
+- [Components](components.md): tags, enableable components, buffers, shared, chunk and cleanup components
+- [Queries](queries.md): building queries, typed queries, change filters, singletons and bulk changes
+- [Jobs](jobs.md): per-entity and per-chunk jobs, parallel and async jobs, lookups, the IJobEntity generator
+- [Command buffers](command-buffers.md): deferred structural changes from the main thread and from jobs
+- [Systems](systems.md): systems, the scheduler, groups, ordering and playback points
+- [Job safety](job-safety.md): the checks a Debug build makes, and what they miss
+- [Prefabs and blob assets](prefabs-and-blobs.md): prefabs, linked entity groups and read-only blob assets
+- [Transforms](transforms.md): the transform hierarchy and its math types
+- [Saving and loading](serialization.md): saving and loading a world or part of one
+
+**Unity**
+
+- [Unity](unity.md): the com.frent.native package: scheduling, systems, Burst rules, Editor safety
+
+**Reference**
+
+- [Performance](performance.md): measured numbers from the result files in the repository
+- [Moving from Frent to Frent.Native](migration.md): moving code from managed Frent to Frent.Native
+- [Frent.Native API reference](api-reference.md): every public type and member
+
+<!-- /native-doc-pages -->
+
+<!-- pager -->
+
+---
+
+Next: [Installation](installation.md)

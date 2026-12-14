@@ -3267,3 +3267,8 @@ public struct WideTransformNode
 
 A parent whose children the walk handed to the wide pass (`WideChildLocalToWorldJob`) because its Child buffer is long: the children, the parent's world matrix and whether it was recomputed. 32 bytes.
 
+<!-- pager -->
+
+---
+
+Previous: [Moving from Frent to Frent.Native](migration.md) · [All pages](index.md)

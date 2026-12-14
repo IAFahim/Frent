@@ -1,5 +1,15 @@
 # Command buffers
 
+<!-- on-this-page -->
+**On this page:**
+
+- [On the main thread](#on-the-main-thread)
+- [From jobs](#from-jobs)
+- [What playback does](#what-playback-does)
+- [By query and whole buffers](#by-query-and-whole-buffers)
+- [Playback cost](#playback-cost)
+<!-- /on-this-page -->
+
 An `EntityCommandBuffer` records structural changes (create, destroy, add, remove, set, enable, append, instantiate) and
 applies them later, on the main thread, with `Playback`. Use one whenever the change is decided inside a loop over a
 query or inside a job, where changing the world directly is not allowed.
@@ -121,3 +131,9 @@ Commands written with a sort key from the parallel writer are stored in runs tha
 so playback jumps from run to run, and a buffer of only `SetComponent` commands applies them straight from the runs. On
 the benchmark machine, recording and playing back took 10.0 ns per command through per-thread writers and 18.7 ns
 through one shared writer ([Performance](performance.md#hardware-level-speedups)).
+
+<!-- pager -->
+
+---
+
+Previous: [Jobs](jobs.md) · [All pages](index.md) · Next: [Systems](systems.md)

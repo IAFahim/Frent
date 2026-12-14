@@ -1,5 +1,12 @@
 # Installation
 
+<!-- on-this-page -->
+**On this page:**
+
+- [.NET](#net)
+- [Unity](#unity)
+<!-- /on-this-page -->
+
 Frent.Native is not published as a NuGet package yet. Use it from a clone of the repository, on the `unmanaged-core`
 branch.
 
@@ -86,3 +93,9 @@ The IJobEntity generator can run in Unity too; [Unity](unity.md#the-ijobentity-g
 
 `Frent.Unity/com.frent.views` is a different package, for Burst jobs over a managed Frent `World`. You do not need it
 for Frent.Native.
+
+<!-- pager -->
+
+---
+
+Previous: [Overview](index.md) · [All pages](index.md) · Next: [Getting started](getting-started.md)

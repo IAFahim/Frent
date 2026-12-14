@@ -1,5 +1,18 @@
 # Core concepts
 
+<!-- on-this-page -->
+**On this page:**
+
+- [Archetypes and chunks](#archetypes-and-chunks)
+- [Entities](#entities)
+- [Handles and ownership](#handles-and-ownership)
+- [Component types](#component-types)
+- [Versions and change tracking](#versions-and-change-tracking)
+- [Main thread and jobs](#main-thread-and-jobs)
+- [Limits](#limits)
+- [Known gaps](#known-gaps)
+<!-- /on-this-page -->
+
 ## Archetypes and chunks
 
 An *archetype* is a set of component types. Every entity belongs to exactly one archetype: the set of components it has
@@ -112,3 +125,9 @@ These come from the library's own list of what is not done yet.
 - `Entity` values inside ordinary components are remapped by `Instantiate` only for types registered with
   `EntityReferences`. Blob assets are not reference counted.
 - A save uses the machine's byte order; a mismatch is detected, not converted.
+
+<!-- pager -->
+
+---
+
+Previous: [Getting started](getting-started.md) · [All pages](index.md) · Next: [Components](components.md)

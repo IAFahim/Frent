@@ -1,5 +1,14 @@
 # Saving and loading
 
+<!-- on-this-page -->
+**On this page:**
+
+- [Saving](#saving)
+- [Loading](#loading)
+- [Loading in sections](#loading-in-sections)
+- [Limits](#limits)
+<!-- /on-this-page -->
+
 `WorldSerializer` writes the entities of a world, or of a query, to a binary stream, and loads them into an empty or a
 live world. It runs on the main thread.
 
@@ -68,3 +77,9 @@ other.DestroyEntities(other.Query().With<Section3>().Build());
   jobs per archetype like any other create.
 
 [Performance](performance.md#saving-and-loading) has the measured costs.
+
+<!-- pager -->
+
+---
+
+Previous: [Transforms](transforms.md) · [All pages](index.md) · Next: [Unity](unity.md)

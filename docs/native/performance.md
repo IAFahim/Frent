@@ -1,5 +1,22 @@
 # Performance
 
+<!-- on-this-page -->
+**On this page:**
+
+- [Core operations](#core-operations)
+- [Threads](#threads)
+- [Async jobs](#async-jobs)
+- [Enableable components and buffers](#enableable-components-and-buffers)
+- [Shared and chunk components](#shared-and-chunk-components)
+- [Systems](#systems)
+- [Prefabs and singletons](#prefabs-and-singletons)
+- [Generated jobs](#generated-jobs)
+- [Transforms](#transforms)
+- [Saving and loading](#saving-and-loading)
+- [Hardware-level speedups](#hardware-level-speedups)
+- [In Unity](#in-unity)
+<!-- /on-this-page -->
+
 Every number on this page comes from the result files in the repository; the file is named under each table. Unless a
 table says otherwise they were measured on a 4-core Intel Xeon virtual machine at 2.1 GHz with .NET 10.0.16, with a
 Release build of Frent.Native (no checks). The machine is noisy, so treat differences under about 20% as noise, and
@@ -209,3 +226,9 @@ Command buffer record and playback, nanoseconds per command:
 Version 0.2 batches chunks per work item, drops the per-schedule allocation for job structs up to 224 bytes, passes
 ForEach columns as `[NoAlias]` pointers and puts chunk slabs on huge pages on Linux by default. Those changes have not
 been measured in Unity yet; [Unity](unity.md#what-still-needs-a-unity-run) lists what to measure.
+
+<!-- pager -->
+
+---
+
+Previous: [Unity](unity.md) · [All pages](index.md) · Next: [Moving from Frent to Frent.Native](migration.md)

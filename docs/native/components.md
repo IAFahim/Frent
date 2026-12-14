@@ -1,5 +1,16 @@
 # Components
 
+<!-- on-this-page -->
+**On this page:**
+
+- [Tags](#tags)
+- [Enableable components](#enableable-components)
+- [Dynamic buffers](#dynamic-buffers)
+- [Shared components](#shared-components)
+- [Chunk components](#chunk-components)
+- [Cleanup components](#cleanup-components)
+<!-- /on-this-page -->
+
 A component is an `unmanaged` struct. Beyond plain data components, Frent.Native has six kinds, each picked by an
 interface on the struct or by how you add it.
 
@@ -262,3 +273,9 @@ bool stillExists = world.Exists(e);                  // false
 ```
 
 A buffer element type can be a cleanup type too, by implementing `ICleanupComponent`.
+
+<!-- pager -->
+
+---
+
+Previous: [Core concepts](concepts.md) · [All pages](index.md) · Next: [Queries](queries.md)

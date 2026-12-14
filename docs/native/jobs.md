@@ -1,5 +1,17 @@
 # Jobs
 
+<!-- on-this-page -->
+**On this page:**
+
+- [Per-entity jobs](#per-entity-jobs)
+- [Chunk jobs](#chunk-jobs)
+- [Random access: lookups](#random-access-lookups)
+- [Async jobs and dependencies](#async-jobs-and-dependencies)
+- [Parallel for over plain data](#parallel-for-over-plain-data)
+- [Generated per-entity jobs](#generated-per-entity-jobs)
+- [Typed chunk jobs](#typed-chunk-jobs)
+<!-- /on-this-page -->
+
 A job is a struct with an `Execute` method. You hand it to a query, and the query calls `Execute` for each entity or for
 each chunk, on the calling thread, on several threads, or on the thread pool while you go on.
 
@@ -359,3 +371,9 @@ h.Complete();
 
 `ReadOnly<T>()` on the builder declares a type as read-only: chunk runs do not mark its column changed, and
 `ScheduleChunks` declares it as a read, so jobs that only read it can run side by side.
+
+<!-- pager -->
+
+---
+
+Previous: [Queries](queries.md) · [All pages](index.md) · Next: [Command buffers](command-buffers.md)

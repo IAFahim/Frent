@@ -1,5 +1,15 @@
 # Job safety
 
+<!-- on-this-page -->
+**On this page:**
+
+- [A job holds its access until it is completed](#a-job-holds-its-access-until-it-is-completed)
+- [What throws](#what-throws)
+- [Systems](#systems)
+- [What it does not see](#what-it-does-not-see)
+- [Checks that are always on in Debug](#checks-that-are-always-on-in-debug)
+<!-- /on-this-page -->
+
 A Debug build of Frent.Native (`FRENT_SAFETY` defined) watches what every scheduled job reads and writes, per world and
 per component type, until the job is completed. When code would race with such a job, it throws an
 `InvalidOperationException` that names the job, the system and the component type. A Release build compiles all of it
@@ -96,3 +106,9 @@ allocates nothing after warm-up.
 `FRENT_NATIVE_CHECKS`, also defined in Debug builds, adds index and bounds checks, checks that an entity is alive before
 it is used, and the read-only checks of lookups. Release builds have none of these: a dead entity or a missing component
 there is undefined behaviour, so run your tests against a Debug build.
+
+<!-- pager -->
+
+---
+
+Previous: [Systems](systems.md) · [All pages](index.md) · Next: [Prefabs and blob assets](prefabs-and-blobs.md)

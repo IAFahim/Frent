@@ -1,24 +1,43 @@
-- name: Frent.Native
-- href: index.md
-- href: installation.md
-- href: getting-started.md
-- href: concepts.md
-
-- name: Using it
-- href: components.md
-- href: queries.md
-- href: jobs.md
-- href: command-buffers.md
-- href: systems.md
-- href: job-safety.md
-- href: prefabs-and-blobs.md
-- href: transforms.md
-- href: serialization.md
-
+# Written by Frent.Native.Docs/Samples/DocNavigationTests.cs. Change the page list there.
+- name: Start here
+  items:
+  - name: Overview
+    href: index.md
+  - name: Installation
+    href: installation.md
+  - name: Getting started
+    href: getting-started.md
+  - name: Core concepts
+    href: concepts.md
+- name: Guides
+  items:
+  - name: Components
+    href: components.md
+  - name: Queries
+    href: queries.md
+  - name: Jobs
+    href: jobs.md
+  - name: Command buffers
+    href: command-buffers.md
+  - name: Systems
+    href: systems.md
+  - name: Job safety
+    href: job-safety.md
+  - name: Prefabs and blob assets
+    href: prefabs-and-blobs.md
+  - name: Transforms
+    href: transforms.md
+  - name: Saving and loading
+    href: serialization.md
 - name: Unity
-- href: unity.md
-
+  items:
+  - name: Unity
+    href: unity.md
 - name: Reference
-- href: performance.md
-- href: api-reference.md
-- href: migration.md
+  items:
+  - name: Performance
+    href: performance.md
+  - name: Moving from Frent to Frent.Native
+    href: migration.md
+  - name: Frent.Native API reference
+    href: api-reference.md

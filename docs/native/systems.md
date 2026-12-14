@@ -1,5 +1,16 @@
 # Systems
 
+<!-- on-this-page -->
+**On this page:**
+
+- [Writing systems](#writing-systems)
+- [Running systems with SystemScheduler](#running-systems-with-systemscheduler)
+- [Reacting to changes](#reacting-to-changes)
+- [Groups and ordering](#groups-and-ordering)
+- [Playback points](#playback-points)
+- [Cost](#cost)
+<!-- /on-this-page -->
+
 A system is a struct that implements `ISystem`. You register it with a `SystemDesc` that says which component types it
 reads and writes. The scheduler runs systems that do not conflict at the same time, and the rest in the order you
 registered them.
@@ -179,3 +190,9 @@ string[] order = pipeline.GetExecutionOrder();
 The scheduler and the pipeline are .NET-side orchestration, not job code. A run costs about 17 ns per empty system on
 one thread, and a few microseconds per run when helper threads join. It decides whether a system is worth a helper
 thread from how long it took in earlier runs. See [Performance](performance.md#systems).
+
+<!-- pager -->
+
+---
+
+Previous: [Command buffers](command-buffers.md) · [All pages](index.md) · Next: [Job safety](job-safety.md)

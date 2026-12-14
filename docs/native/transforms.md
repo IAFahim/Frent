@@ -1,5 +1,15 @@
 # Transforms
 
+<!-- on-this-page -->
+**On this page:**
+
+- [With a scheduler](#with-a-scheduler)
+- [By hand](#by-hand)
+- [Parents and children](#parents-and-children)
+- [What gets recomputed](#what-gets-recomputed)
+- [Math](#math)
+<!-- /on-this-page -->
+
 `Frent.Native.Transforms` is a transform hierarchy built on Frent.Native: positions, rotations and scales, parents and
 children, and a world matrix per entity that two systems keep up to date. Its math types are in
 `Frent.Native.Mathematics`.
@@ -96,3 +106,9 @@ not a full math library. Do not import `Frent.Native.Mathematics` in a file that
 same type names; use an alias.
 
 [Performance](performance.md#transforms) has the measured costs.
+
+<!-- pager -->
+
+---
+
+Previous: [Prefabs and blob assets](prefabs-and-blobs.md) · [All pages](index.md) · Next: [Saving and loading](serialization.md)

@@ -1,5 +1,16 @@
 # Getting started
 
+<!-- on-this-page -->
+**On this page:**
+
+- [Components](#components)
+- [A job](#a-job)
+- [A world, entities and a query](#a-world-entities-and-a-query)
+- [Changing one entity](#changing-one-entity)
+- [Parallel jobs and deferred changes](#parallel-jobs-and-deferred-changes)
+- [Next](#next)
+<!-- /on-this-page -->
+
 This page builds a small program: a world, a few entities, a query and a job that moves them. Every sample on these
 pages compiles and runs in `Frent.Native.Docs/Samples`.
 
@@ -124,3 +135,9 @@ all. Record the change into an `EntityCommandBuffer` instead and play it back on
 - [Core concepts](concepts.md) explains what happens underneath.
 - [Jobs](jobs.md) covers chunk jobs and jobs that run while the main thread goes on.
 - [Systems](systems.md) organises jobs into a frame.
+
+<!-- pager -->
+
+---
+
+Previous: [Installation](installation.md) · [All pages](index.md) · Next: [Core concepts](concepts.md)
