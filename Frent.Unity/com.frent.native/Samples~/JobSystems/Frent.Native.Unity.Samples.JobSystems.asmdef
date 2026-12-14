@@ -1,0 +1,20 @@
+{
+    "name": "Frent.Native.Unity.Samples.JobSystems",
+    "rootNamespace": "Frent.Native.UnityBridge.Samples",
+    "references": [
+        "Frent.Native.Unity",
+        "Unity.Burst",
+        "Unity.Collections"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": true,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "Frent.Native.dll"
+    ],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

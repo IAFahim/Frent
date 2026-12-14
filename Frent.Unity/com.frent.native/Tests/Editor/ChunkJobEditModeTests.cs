@@ -81,7 +81,7 @@ namespace Frent.Native.UnityBridge.EditorTests
             }
             finally
             {
-                world.Dispose();
+                FrentJobSafety.DisposeWorld(ref world);
             }
         }
 
@@ -103,7 +103,7 @@ namespace Frent.Native.UnityBridge.EditorTests
                 {
                     HealthColumn = ComponentType<EditorTestHealth>.Value,
                     Commands = commands.AsParallelWriter(),
-                }).Complete();
+                }, world).Complete();
 
                 Assert.AreEqual(entityCountSpanningManyChunks, world.EntityCount, "commands must not apply before playback");
                 commands.Playback(ref world);
@@ -115,7 +115,7 @@ namespace Frent.Native.UnityBridge.EditorTests
             }
             finally
             {
-                world.Dispose();
+                FrentJobSafety.DisposeWorld(ref world);
             }
         }
 
@@ -133,7 +133,7 @@ namespace Frent.Native.UnityBridge.EditorTests
 
                 NativeQuery stamped = world.Query().With<EditorTestChunkStamp>().Build();
                 int chunkCountBeforeRun = stamped.CalculateChunkCount();
-                stamped.RunBurst(new WriteChunkIndexIntoEveryRow { StampColumn = ComponentType<EditorTestChunkStamp>.Value });
+                stamped.RunBurst(new WriteChunkIndexIntoEveryRow { StampColumn = ComponentType<EditorTestChunkStamp>.Value }, world);
 
                 bool[] chunkIndexSeen = new bool[chunkCountBeforeRun];
                 for (int i = 0; i < spawned.Length; i++)
@@ -147,7 +147,7 @@ namespace Frent.Native.UnityBridge.EditorTests
             }
             finally
             {
-                world.Dispose();
+                FrentJobSafety.DisposeWorld(ref world);
             }
         }
 
@@ -160,13 +160,13 @@ namespace Frent.Native.UnityBridge.EditorTests
             {
                 NativeQuery nothingMatches = world.Query().With<EditorTestChunkStamp>().Build();
                 JobHandle dependency = default;
-                JobHandle returned = nothingMatches.ScheduleBurst(new WriteChunkIndexIntoEveryRow { StampColumn = ComponentType<EditorTestChunkStamp>.Value }, dependency);
+                JobHandle returned = nothingMatches.ScheduleBurst(new WriteChunkIndexIntoEveryRow { StampColumn = ComponentType<EditorTestChunkStamp>.Value }, world, dependency);
                 returned.Complete();
                 Assert.AreEqual(0, nothingMatches.CalculateChunkCount());
             }
             finally
             {
-                world.Dispose();
+                FrentJobSafety.DisposeWorld(ref world);
             }
         }
     }
