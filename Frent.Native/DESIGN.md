@@ -198,6 +198,54 @@ public unsafe struct DynamicBuffer<T> where T : unmanaged   // 32-byte handle; p
 // BufferLookup<E>: HasBuffer(e), TryGetBuffer(e, out buf), this[e], IsBufferEnabled(e), SetBufferEnabled(e, bool)
 // ChunkView.GetBufferAccessor<E>(type) -> BufferAccessor<E> { Length, this[row] }
 // ForEach: pass a buffer as DynamicBuffer<E>: IForEach<Position, DynamicBuffer<Waypoint>>
+
+// ---- Prefabs and instantiation (Unity: Prefab, LinkedEntityGroup, EntityManager.Instantiate)
+public struct Prefab { }                                  // tag: queries skip it unless they mention it or ask for it
+[InternalBufferCapacity(8)] public struct LinkedEntityGroup : IBufferElementData { public Entity Value; }  // root first
+public static class EntityReferences                      // main thread: where a component holds Entity fields
+{
+    public static void Register<T>() where T : unmanaged;                 // finds Entity fields by reflection (nested too)
+    public static void Register<T>(params int[] byteOffsets) where T : unmanaged;
+    public static void Register(ComponentType type, int* byteOffsets, int count);
+    public static int[] GetOffsets(ComponentType type);   // buffer element types are discovered without registering
+}
+// NativeWorld: Entity Instantiate(Entity prefab); Instantiate(prefab, Entity* output, int count);
+//              Instantiate(prefab, int count); Instantiate(prefab, Span<Entity> output)
+//   Copies every component, enabled bits and buffers (heap blocks deep-copied); the copy loses Prefab. A root with a
+//   LinkedEntityGroup instantiates the whole group and remaps Entity values that point inside the group.
+//   DestroyEntity(root) also destroys the live members of its group.
+// EntityCommandBuffer.Instantiate(Entity prefab) / ParallelWriter.Instantiate(int sortKey, Entity prefab) -> deferred entity
+// QueryOptions.IncludePrefab: match prefab entities too
+
+// ---- Singletons (Unity: GetSingleton, SetSingleton, GetSingletonEntity, GetSingletonBuffer)
+// NativeQuery and NativeWorld (by type): HasSingleton, GetSingletonEntity, TryGetSingletonEntity, GetSingleton<T>,
+//   GetSingletonRW<T> (ref; bumps the change version), SetSingleton<T>, TryGetSingleton<T>, GetSingletonBuffer<E>(readOnly),
+//   TryGetSingletonBuffer<E>. Get* throws InvalidOperationException with a constant message unless exactly one entity
+//   matches (enabled-state filtering applies). NativeQuery also has ComponentType overloads.
+
+// ---- Blob assets (Unity: BlobBuilder, BlobAssetReference<T>, BlobArray<T>, BlobPtr<T>, BlobString)
+public struct BlobArray<T> { int Length; ref T this[int]; void* GetUnsafePtr(); T[] ToArray(); }   // relative offset
+public struct BlobPtr<T>   { bool IsValid; ref T Value; T* GetUnsafePtr(); }                       // relative offset
+public struct BlobString   { int Length; byte* GetUnsafePtr(); string ToString(); }                // UTF-8, 0-terminated
+public struct BlobAssetReference<T> : IEquatable<...>     // 8 bytes (pointer to the root); a valid component field
+{
+    public bool IsCreated; public ref T Value; public int Length; public ulong Hash; public void Dispose();
+    public static BlobAssetReference<T> Create(in T value, NativeAllocator allocator);
+    public int SerializedSize; public void Serialize(byte* destination); public byte[] Serialize();
+    public static bool TryDeserialize(byte* data, int length, NativeAllocator allocator, out BlobAssetReference<T> blob);
+    public static BlobAssetReference<T> Deserialize(byte* data, int length, NativeAllocator allocator);
+    public static BlobAssetReference<T> Deserialize(byte[] data [, NativeAllocator allocator]);
+}
+public struct BlobBuilder : IDisposable                   // BlobBuilder(NativeAllocator allocator, int chunkSize = 64 KiB)
+{
+    public ref T ConstructRoot<T>();
+    public BlobBuilderArray<T> Allocate<T>(ref BlobArray<T> array, int length);
+    public BlobBuilderArray<T> Construct<T>(ref BlobArray<T> array, T* values, int length);   // also ReadOnlySpan<T>
+    public ref T Allocate<T>(ref BlobPtr<T> ptr);
+    public void AllocateString(ref BlobString str, byte* utf8, int byteLength);              // also string
+    public BlobAssetReference<T> CreateBlobAssetReference<T>(NativeAllocator allocator);
+}
+public static class BlobHash { public static ulong Compute(void* data, long length); }
 ```
 
 ## Storage model
@@ -393,3 +441,47 @@ This section records the choices made while implementing the contract above. See
   the scheduler refreshes every query's chunk cache, so systems running at the same time only read shared queries.
   A system exception stops dispatch (systems already running finish), clears the command buffers and is rethrown as
   `AggregateException` from `Run`/`Complete`.
+* **Prefabs and Instantiate** (`Prefabs.cs`, `Internal/PrefabOps.cs`): the world registers `Prefab` and
+  `LinkedEntityGroup` at creation and keeps their type indices in three new `WorldData` fields (`PrefabTypeIndex`,
+  `LinkedGroupTypeIndex`, `Extras`). `Extras` is a lazily created `WorldExtras` block that holds one `InstantiatePlan`
+  per source archetype and the singleton query cache; it is freed with the world. A plan stores the destination
+  archetype (the source minus `Prefab`, found through the remove edge), the edge's column copy list, the buffer columns
+  and the columns that hold `Entity` values (with their byte offsets). Plans are rebuilt when `EntityReferences`
+  changes. Single instantiate creates a row without clearing it, copies each column, copies the enabled bits and
+  deep-copies spilled buffers. A copy whose length fits the inline capacity goes back inline; a longer one gets a heap
+  block sized to its length. Batch instantiate creates the rows without clearing and fills each column range with a
+  doubling memcpy. It clears the enabled bits that are off in the source and updates the disabled counts per chunk.
+* **Entity remapping**: after copying a group, every `Entity` value whose version is above 0 and that equals a group
+  member is replaced by that member's copy. Values that point outside the group are kept. The values that are remapped
+  are the elements of buffers whose element type contains `Entity` fields (found by reflection, nothing to register) and
+  the fields of components registered with `EntityReferences`. An unregistered component keeps its original values. A
+  single instantiate without a group still remaps references to itself. Remap uses a linear search for up to 16 members
+  and an open-addressing map above that. Members are read from the root's `LinkedEntityGroup` (root first, duplicates
+  dropped); every member must be alive, otherwise instantiate throws. Up to 32 members use stack memory; a group of one
+  copy takes a row-by-row path, and a batch copies each member as a batch and remaps per member.
+* **Group destroy**: `DestroyEntity` on an entity whose archetype has the `LinkedEntityGroup` column destroys the root and
+  every live member, one level deep (a member's own group is not followed). Destroy by query and ECB destroy do the
+  same; ECB and query destroy skip members that were already destroyed. Other archetypes take the old path unchanged.
+* **Prefab exclusion**: `GetOrCreateQuery` adds the `Prefab` bit to the query's None mask unless the description has
+  `QueryOptions.IncludePrefab` or mentions `Prefab` in any list. Because the mask is per archetype, the exclusion costs
+  nothing per entity. Queries built before this change behave the same, apart from no longer matching prefabs.
+* **Command buffer Instantiate**: op 14 (chosen to stay clear of numbers other branches may add), 17 bytes:
+  `[op][deferred Entity][source Entity]`. The source must be a real entity, not a deferred one. The copy is taken when
+  its command group plays, so it reflects the source as it is at playback, after earlier commands for other entities.
+  Later commands for the deferred entity in the same buffer apply to the copy (it is handled like `CreateEntity`, and a
+  buffer that contains it skips the unique-entity fast path). Deferred entities stored inside component values are not
+  remapped.
+* **Singletons**: the world-level methods use one cached query per type (`With<T>()`), found through an `IntMap` in
+  `WorldExtras`, so a lookup is a hash probe plus a walk over the matching archetypes. The query-level methods walk the
+  query's archetypes with the enabled-state filter and stop at the second match. Errors use constant messages.
+* **Blob assets** (`Blob.cs`): a blob is one allocation: a 32-byte `BlobHeader` (hash, payload length, root size,
+  allocator), then the root, then the other allocations in creation order, each aligned (at most 16). `BlobArray`,
+  `BlobPtr` and `BlobString` store an `int` offset relative to the offset field itself, so a blob works at any address
+  and can be copied or loaded with one memcpy. Because the offset is relative, these structs must be read by `ref`
+  through `Value` (never copied to a local). The builder allocates zeroed memory in 64 KiB chunks (larger requests get
+  their own chunk) and records each offset field as a patch. `CreateBlobAssetReference` lays out the allocations, writes
+  the relative offsets and computes the content hash (`BlobHash.Compute`, a 64-bit multiply-xorshift hash over the
+  payload). Serialized form: magic `FBLB`, format version 1, hash, length and root size (24 bytes), then the payload, in
+  native byte order. Deserialize checks the magic, version, root size, length and hash. `BlobAssetReference<T>` is a
+  pointer, so it can be a component field and read from jobs; it is not reference counted, and the owner calls
+  `Dispose` once.

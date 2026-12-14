@@ -21,6 +21,7 @@ Burst compiler. It sits beside managed Frent and does not depend on it.
   `Frent.Native.Perf/results-storage-before-after.md` compares the storage rework with the previous layout.
   `results-mt.md` holds the multithreading, command buffer and system numbers (`-- --mt <label>`).
   `results-parity.md` holds the enableable-component and buffer numbers (`-- <label> --parity`).
+  `results-prefab.md` holds the instantiate, linked-group, singleton and blob numbers (`-- <label> --prefab`).
 
 ## Quick start
 
@@ -208,6 +209,76 @@ systems.Run(world);   // the two run at the same time; then each system's comman
 * Create queries before the run. Make structural changes through the command buffer, or directly only in an exclusive
   system. The scheduler refreshes query caches before the run and after each exclusive system.
 
+## Prefabs, singletons and blob assets
+
+```csharp
+// Prefab: a template entity. Queries skip entities with the Prefab tag unless they mention Prefab
+// or use .WithOptions(QueryOptions.IncludePrefab).
+Entity prefab = world.CreateEntity(new Position(), new Velocity(), new Health { Value = 100 });
+world.AddComponent<Prefab>(prefab);
+
+Entity one = world.Instantiate(prefab);               // copy without the Prefab tag
+Entity* many = stackalloc Entity[256];
+world.Instantiate(prefab, many, 256);                 // batch: fills chunk ranges with one memcpy per column
+world.Instantiate(prefab, 1000);                      // batch, handles not needed
+
+// LinkedEntityGroup: instantiating the root copies the whole group; destroying the root destroys it.
+DynamicBuffer<LinkedEntityGroup> group = world.AddBuffer<LinkedEntityGroup>(root);
+group.Add(root); group.Add(turret); group.Add(wheel);  // root first
+EntityReferences.Register<Parent>();                  // components with Entity fields that should be remapped
+
+Entity ship = ecb.Instantiate(prefab);                // deferred; usable by later commands in the same buffer
+ecb.SetComponent(ship, new Position { X = 5 });
+```
+
+* Instantiate copies every component, the enabled bits and dynamic buffers. A buffer stored on the heap is copied
+  into a new heap block, or back into the chunk when it fits the inline capacity.
+* Inside a group copy, `Entity` values that point at a group member are replaced by that member's copy. Values that
+  point outside the group are kept. This happens in buffer elements (the `Entity` fields are found automatically) and
+  in components registered with `EntityReferences.Register<T>()` (fields found by reflection) or
+  `Register<T>(byteOffsets)`. A component that is not registered is copied as is.
+* Every member of a group must be alive when the root is instantiated. Destroying the root destroys its members one
+  level deep.
+* An ECB `Instantiate` copies the source when its commands play back, so the copy shows the source as it is then.
+
+Singletons work on a query or on the world (by type):
+
+```csharp
+world.CreateEntity(new GameConfig { Gravity = -9.8f });
+GameConfig cfg = world.GetSingleton<GameConfig>();
+world.GetSingletonRW<GameConfig>().Gravity = -1;     // ref; marks the chunk column changed
+world.SetSingleton(new GameConfig { Gravity = 0 });
+if (world.TryGetSingleton(out GameConfig c)) { }
+Entity cfgEntity = world.GetSingletonEntity<GameConfig>();
+DynamicBuffer<ScoreEntry> scores = query.GetSingletonBuffer<ScoreEntry>();
+```
+
+The `Get` methods throw an `InvalidOperationException` with a constant message unless exactly one entity matches.
+`world.GetSingleton<T>()` caches one query per type, so a lookup costs about 10 ns.
+
+Blob assets hold read-only data in one position-independent allocation:
+
+```csharp
+struct Curve { public BlobArray<float> Keys; public BlobString Name; public BlobPtr<CurveMeta> Meta; }
+
+var builder = new BlobBuilder(NativeAllocator.Default);
+ref Curve root = ref builder.ConstructRoot<Curve>();
+BlobBuilderArray<float> keys = builder.Allocate(ref root.Keys, 3);
+keys[0] = 0; keys[1] = 0.5f; keys[2] = 1;
+builder.AllocateString(ref root.Name, "fade");
+builder.Allocate(ref root.Meta).Loop = true;
+BlobAssetReference<Curve> blob = builder.CreateBlobAssetReference<Curve>(NativeAllocator.Default);
+builder.Dispose();
+
+float k = blob.Value.Keys[1];                          // readable from jobs; the reference is a component field
+byte[] bytes = blob.Serialize();                       // header + payload, native byte order, content hash checked on load
+var copy = BlobAssetReference<Curve>.Deserialize(bytes);
+blob.Dispose(); copy.Dispose();
+```
+
+`BlobArray`, `BlobPtr` and `BlobString` store offsets relative to themselves, so read them through `ref`
+(`blob.Value.Keys`) and never copy them into a local. A blob is not reference counted: its owner disposes it once.
+
 ## How it maps to Unity Entities
 
 | Unity Entities | Frent.Native |
@@ -233,7 +304,10 @@ systems.Run(world);   // the two run at the same time; then each system's comman
 | `IJobChunk` arguments `useEnabledMask` / `chunkEnabledMask`, `ChunkEntityEnumerator` | `ChunkView.GetEnabledMask(ulong*)` (returns useMask), `ChunkEntityEnumerator` |
 | `IBufferElementData`, `DynamicBuffer<T>`, `[InternalBufferCapacity]` | same names |
 | `BufferLookup<T>`, `BufferAccessor<T>`, `ecb.AppendToBuffer` | `BufferLookup<T>`, `ChunkView.GetBufferAccessor<T>`, `ecb.AppendToBuffer` |
-| Shared components, blob assets, cleanup components | not implemented |
+| `Prefab`, `LinkedEntityGroup`, `EntityManager.Instantiate`, `ecb.Instantiate` | same names (`world.Instantiate`) |
+| `GetSingleton`, `GetSingletonRW`, `SetSingleton`, `GetSingletonEntity`, `GetSingletonBuffer` | same names, on `NativeQuery` and `NativeWorld` |
+| `BlobBuilder`, `BlobAssetReference<T>`, `BlobArray<T>`, `BlobPtr<T>`, `BlobString` | same names |
+| Shared components, cleanup components | not implemented |
 
 Some behaviour differs from Unity:
 
@@ -319,7 +393,7 @@ by reading `ComponentType<T>.Value` once on the main thread.
 ## Not done yet
 
 * It has not been compiled or run under Unity or Burst. Burst compatibility follows the rules above but is unverified.
-* Shared components, cleanup components, blob assets and safety handles (job conflict detection) are not implemented.
+* Shared components, cleanup components and safety handles (job conflict detection) are not implemented.
   The system scheduler trusts each `SystemDesc`.
 * Enableable components: at most 48 enabled-state constraints per query (16 per list). Bulk add, remove and destroy
   on a query that filters rows move the passing entities one at a time; only queries whose chunks pass whole use the
@@ -334,6 +408,9 @@ by reading `ComponentType<T>.Value` once on the main thread.
 * `SystemScheduler` is .NET-side orchestration, not a Burst path: it allocates a small work item each time it wakes a
   pool thread, and a run costs about 4 microseconds for 8 empty systems on the test machine (mostly per-system command
   buffer bookkeeping), so it suits tens of systems per frame, not thousands.
+* Prefabs: `Entity` values inside ordinary components are remapped only for types registered with
+  `EntityReferences` (buffer elements are found automatically). Deferred entities stored inside component values in a
+  command buffer are not remapped. Group destroy follows one level. Blob assets are not reference counted.
 * At most 128 components per archetype, 16 types per query list and 65,535 registered component types.
 * At most 1,048,576 chunks (16 GiB of chunk memory) per world, because an entity's location packs the chunk id into
   20 bits.

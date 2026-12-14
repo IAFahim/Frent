@@ -1,7 +1,7 @@
 // Frent.Native.Perf - Stopwatch harness for Frent.Native, mirroring Frent.Perf (same scenarios, warmup, output format)
 // so numbers are directly comparable with Frent.Perf/results-baseline.md.
 // Usage: dotnet run -c Release --project Frent.Native.Perf -- [label] [--quick] [--parity]     (label defaults to "native";
-//        --parity runs only b. iteration and i. enableable/buffer scenarios)
+//        --parity runs only b. iteration and i. enableable/buffer scenarios; --prefab runs only j. prefab scenarios)
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime;
@@ -89,6 +89,7 @@ public static unsafe partial class Program
         string label = args.Length > 0 && !args[0].StartsWith("--") ? args[0] : "native";
         bool quick = args.Contains("--quick");
         bool parityOnly = args.Contains("--parity");
+        bool prefabOnly = args.Contains("--prefab");
         if (quick) { N = 100_000; AddRemoveN = 10_000; }
 
         var total = Stopwatch.StartNew();
@@ -96,6 +97,13 @@ public static unsafe partial class Program
         var memRows = new List<MemRow>();
 
         Console.Error.WriteLine($"Frent.Native.Perf '{label}' N={N:N0} GC={(GCSettings.IsServerGC ? "server" : "workstation")} {RuntimeInformationString()}");
+
+        if (prefabOnly)
+        {
+            // j. prefabs, linked groups and singletons only
+            rows.AddRange(Prefabs());
+            goto done;
+        }
 
         if (parityOnly)
         {
@@ -134,6 +142,9 @@ public static unsafe partial class Program
 
         // i. enableable components and dynamic buffers
         rows.AddRange(Parity());
+
+        // j. prefabs, linked groups and singletons
+        rows.AddRange(Prefabs());
 
     done:
         total.Stop();
