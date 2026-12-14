@@ -250,8 +250,41 @@ public class QueryWideBenchmarks : StructuralBase
     protected override void Prepare() { L.NewWorld(); L.CreateStored(N); L.PrepareQueryWide(); }
     protected override int Run() { L.TagByQuery(); L.UntagByQuery(); return L.EntityCount; }
 
+    private FrentBranchImpl.FrentBench? _bulk;
+
+    /// <summary>Branch only: same scenario through query.Tag&lt;Tag&gt;() / query.Untag&lt;Tag&gt;() (whole-archetype moves).</summary>
+    [GlobalSetup(Target = nameof(FrentBranch_Bulk))]
+    public void SetupBulk()
+    {
+        _bulk = new FrentBranchImpl.FrentBench();
+        L = _bulk;
+        L.Reserve(N);
+        L.NewWorld();
+        L.CreateStored(N);
+        L.PrepareQueryWide();
+        _bulk.TagByQueryBulk();
+        Check(N, L.CountTagged(), "tagged entities after query.Tag<Tag>()");
+        _bulk.UntagByQueryBulk();
+        Check(0, L.CountTagged(), "tagged entities after query.Untag<Tag>()");
+        Check(N, L.EntityCount, "entity count after bulk tag/untag");
+        Check(Verify.ExpectedChecksum(N, 0), L.Checksum(), "checksum after bulk tag/untag");
+        L.DisposeWorld();
+        if (Program.Quick) return;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        for (int rounds = 0; (sw.ElapsedMilliseconds < 1500 || rounds < 5) && rounds < 1000; rounds++)
+        {
+            Prepare();
+            _bulk.TagByQueryBulk();
+            _bulk.UntagByQueryBulk();
+            L.DisposeWorld();
+        }
+        Thread.Sleep(500);
+    }
+
     [Benchmark(Baseline = true)] public int FrentMaster() => Run();
     [Benchmark] public int FrentBranch() => Run();
+    /// <summary>Branch only: query.Tag&lt;Tag&gt;() then query.Untag&lt;Tag&gt;().</summary>
+    [Benchmark] public int FrentBranch_Bulk() { _bulk!.TagByQueryBulk(); _bulk.UntagByQueryBulk(); return L.EntityCount; }
     [Benchmark] public int FrentNative() => Run();
     [Benchmark] public int Arch() => Run();
     [Benchmark] public int Friflo() => Run();
