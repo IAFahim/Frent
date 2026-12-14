@@ -23,7 +23,6 @@ namespace Frent.Native
                 filter = &scratch.Filter;
                 mask = scratch.Mask;
             }
-            T1 tmp1 = default;
             int c = Space.FindChunk(start);
             while (start < end)
             {
@@ -50,19 +49,12 @@ namespace Frent.Native
                         byte* p1 = cb + a->Offsets[col1];
                         int s1 = a->Sizes[col1];
                         int last = stop - cs, first = start - cs;
-                        if (!masked)
+                        int pos = first, runStart = first, runEnd = last;
+                        bool more = !masked || EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
+                        while (more)
                         {
-                            for (int i = first; i < last; i++)
-                                Job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world));
-                        }
-                        else
-                        {
-                            int pos = first;
-                            while (EnableOps.NextRun(mask, ref pos, last, out int runStart, out int runEnd))
-                            {
-                                for (int i = runStart, e = runEnd; i < e; i++)
-                                    Job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world));
-                            }
+                            ForEachRows.Run<TJob, T1>(ref Job, p1, s1, runStart, runEnd, world);
+                            more = masked && EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
                         }
                         uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
                         versions[col1] = Version;
@@ -95,8 +87,6 @@ namespace Frent.Native
                 filter = &scratch.Filter;
                 mask = scratch.Mask;
             }
-            T1 tmp1 = default;
-            T2 tmp2 = default;
             int c = Space.FindChunk(start);
             while (start < end)
             {
@@ -126,19 +116,12 @@ namespace Frent.Native
                         byte* p2 = cb + a->Offsets[col2];
                         int s2 = a->Sizes[col2];
                         int last = stop - cs, first = start - cs;
-                        if (!masked)
+                        int pos = first, runStart = first, runEnd = last;
+                        bool more = !masked || EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
+                        while (more)
                         {
-                            for (int i = first; i < last; i++)
-                                Job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world));
-                        }
-                        else
-                        {
-                            int pos = first;
-                            while (EnableOps.NextRun(mask, ref pos, last, out int runStart, out int runEnd))
-                            {
-                                for (int i = runStart, e = runEnd; i < e; i++)
-                                    Job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world));
-                            }
+                            ForEachRows.Run<TJob, T1, T2>(ref Job, p1, s1, p2, s2, runStart, runEnd, world);
+                            more = masked && EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
                         }
                         uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
                         versions[col1] = Version;
@@ -173,9 +156,6 @@ namespace Frent.Native
                 filter = &scratch.Filter;
                 mask = scratch.Mask;
             }
-            T1 tmp1 = default;
-            T2 tmp2 = default;
-            T3 tmp3 = default;
             int c = Space.FindChunk(start);
             while (start < end)
             {
@@ -208,19 +188,12 @@ namespace Frent.Native
                         byte* p3 = cb + a->Offsets[col3];
                         int s3 = a->Sizes[col3];
                         int last = stop - cs, first = start - cs;
-                        if (!masked)
+                        int pos = first, runStart = first, runEnd = last;
+                        bool more = !masked || EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
+                        while (more)
                         {
-                            for (int i = first; i < last; i++)
-                                Job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world));
-                        }
-                        else
-                        {
-                            int pos = first;
-                            while (EnableOps.NextRun(mask, ref pos, last, out int runStart, out int runEnd))
-                            {
-                                for (int i = runStart, e = runEnd; i < e; i++)
-                                    Job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world));
-                            }
+                            ForEachRows.Run<TJob, T1, T2, T3>(ref Job, p1, s1, p2, s2, p3, s3, runStart, runEnd, world);
+                            more = masked && EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
                         }
                         uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
                         versions[col1] = Version;
@@ -257,10 +230,6 @@ namespace Frent.Native
                 filter = &scratch.Filter;
                 mask = scratch.Mask;
             }
-            T1 tmp1 = default;
-            T2 tmp2 = default;
-            T3 tmp3 = default;
-            T4 tmp4 = default;
             int c = Space.FindChunk(start);
             while (start < end)
             {
@@ -296,19 +265,12 @@ namespace Frent.Native
                         byte* p4 = cb + a->Offsets[col4];
                         int s4 = a->Sizes[col4];
                         int last = stop - cs, first = start - cs;
-                        if (!masked)
+                        int pos = first, runStart = first, runEnd = last;
+                        bool more = !masked || EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
+                        while (more)
                         {
-                            for (int i = first; i < last; i++)
-                                Job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world), ref ForEachArg.Get<T4>(p4, i, s4, &tmp4, world));
-                        }
-                        else
-                        {
-                            int pos = first;
-                            while (EnableOps.NextRun(mask, ref pos, last, out int runStart, out int runEnd))
-                            {
-                                for (int i = runStart, e = runEnd; i < e; i++)
-                                    Job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world), ref ForEachArg.Get<T4>(p4, i, s4, &tmp4, world));
-                            }
+                            ForEachRows.Run<TJob, T1, T2, T3, T4>(ref Job, p1, s1, p2, s2, p3, s3, p4, s4, runStart, runEnd, world);
+                            more = masked && EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
                         }
                         uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
                         versions[col1] = Version;
@@ -343,7 +305,6 @@ namespace Frent.Native
                 filter = &scratch.Filter;
                 mask = scratch.Mask;
             }
-            T1 tmp1 = default;
             int c = Space.FindChunk(start);
             while (start < end)
             {
@@ -372,19 +333,12 @@ namespace Frent.Native
                         int* pe = (int*)(cb + a->EntityOffset);
                         EntityRecord* table = world->Entities;
                         int last = stop - cs, first = start - cs;
-                        if (!masked)
+                        int pos = first, runStart = first, runEnd = last;
+                        bool more = !masked || EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
+                        while (more)
                         {
-                            for (int i = first; i < last; i++)
-                                Job.Execute(new Entity(pe[i], table[pe[i]].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world));
-                        }
-                        else
-                        {
-                            int pos = first;
-                            while (EnableOps.NextRun(mask, ref pos, last, out int runStart, out int runEnd))
-                            {
-                                for (int i = runStart, e = runEnd; i < e; i++)
-                                    Job.Execute(new Entity(pe[i], table[pe[i]].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world));
-                            }
+                            ForEachRows.RunWithEntity<TJob, T1>(ref Job, pe, table, p1, s1, runStart, runEnd, world);
+                            more = masked && EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
                         }
                         uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
                         versions[col1] = Version;
@@ -417,8 +371,6 @@ namespace Frent.Native
                 filter = &scratch.Filter;
                 mask = scratch.Mask;
             }
-            T1 tmp1 = default;
-            T2 tmp2 = default;
             int c = Space.FindChunk(start);
             while (start < end)
             {
@@ -450,19 +402,12 @@ namespace Frent.Native
                         int* pe = (int*)(cb + a->EntityOffset);
                         EntityRecord* table = world->Entities;
                         int last = stop - cs, first = start - cs;
-                        if (!masked)
+                        int pos = first, runStart = first, runEnd = last;
+                        bool more = !masked || EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
+                        while (more)
                         {
-                            for (int i = first; i < last; i++)
-                                Job.Execute(new Entity(pe[i], table[pe[i]].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world));
-                        }
-                        else
-                        {
-                            int pos = first;
-                            while (EnableOps.NextRun(mask, ref pos, last, out int runStart, out int runEnd))
-                            {
-                                for (int i = runStart, e = runEnd; i < e; i++)
-                                    Job.Execute(new Entity(pe[i], table[pe[i]].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world));
-                            }
+                            ForEachRows.RunWithEntity<TJob, T1, T2>(ref Job, pe, table, p1, s1, p2, s2, runStart, runEnd, world);
+                            more = masked && EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
                         }
                         uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
                         versions[col1] = Version;
@@ -497,9 +442,6 @@ namespace Frent.Native
                 filter = &scratch.Filter;
                 mask = scratch.Mask;
             }
-            T1 tmp1 = default;
-            T2 tmp2 = default;
-            T3 tmp3 = default;
             int c = Space.FindChunk(start);
             while (start < end)
             {
@@ -534,19 +476,12 @@ namespace Frent.Native
                         int* pe = (int*)(cb + a->EntityOffset);
                         EntityRecord* table = world->Entities;
                         int last = stop - cs, first = start - cs;
-                        if (!masked)
+                        int pos = first, runStart = first, runEnd = last;
+                        bool more = !masked || EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
+                        while (more)
                         {
-                            for (int i = first; i < last; i++)
-                                Job.Execute(new Entity(pe[i], table[pe[i]].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world));
-                        }
-                        else
-                        {
-                            int pos = first;
-                            while (EnableOps.NextRun(mask, ref pos, last, out int runStart, out int runEnd))
-                            {
-                                for (int i = runStart, e = runEnd; i < e; i++)
-                                    Job.Execute(new Entity(pe[i], table[pe[i]].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world));
-                            }
+                            ForEachRows.RunWithEntity<TJob, T1, T2, T3>(ref Job, pe, table, p1, s1, p2, s2, p3, s3, runStart, runEnd, world);
+                            more = masked && EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
                         }
                         uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
                         versions[col1] = Version;
@@ -583,10 +518,6 @@ namespace Frent.Native
                 filter = &scratch.Filter;
                 mask = scratch.Mask;
             }
-            T1 tmp1 = default;
-            T2 tmp2 = default;
-            T3 tmp3 = default;
-            T4 tmp4 = default;
             int c = Space.FindChunk(start);
             while (start < end)
             {
@@ -624,19 +555,12 @@ namespace Frent.Native
                         int* pe = (int*)(cb + a->EntityOffset);
                         EntityRecord* table = world->Entities;
                         int last = stop - cs, first = start - cs;
-                        if (!masked)
+                        int pos = first, runStart = first, runEnd = last;
+                        bool more = !masked || EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
+                        while (more)
                         {
-                            for (int i = first; i < last; i++)
-                                Job.Execute(new Entity(pe[i], table[pe[i]].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world), ref ForEachArg.Get<T4>(p4, i, s4, &tmp4, world));
-                        }
-                        else
-                        {
-                            int pos = first;
-                            while (EnableOps.NextRun(mask, ref pos, last, out int runStart, out int runEnd))
-                            {
-                                for (int i = runStart, e = runEnd; i < e; i++)
-                                    Job.Execute(new Entity(pe[i], table[pe[i]].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world), ref ForEachArg.Get<T4>(p4, i, s4, &tmp4, world));
-                            }
+                            ForEachRows.RunWithEntity<TJob, T1, T2, T3, T4>(ref Job, pe, table, p1, s1, p2, s2, p3, s3, p4, s4, runStart, runEnd, world);
+                            more = masked && EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
                         }
                         uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
                         versions[col1] = Version;

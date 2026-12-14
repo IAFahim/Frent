@@ -25,6 +25,65 @@ for n in range(1, 5):
     w("    }")
     w("")
 
+# Row loops shared by ForEach (this file) and ScheduleParallelForEach (ForEachParallel.g.cs). For plain component
+# columns the loop walks pointers and calls the job four rows per iteration (the same calls in the same order), which
+# halves the loop overhead against an indexed loop that recomputes row * size per column; DynamicBuffer columns take
+# the indexed path through ForEachArg.Get.
+w("    /// <summary>Row loops of the generated ForEach and ScheduleParallelForEach bodies: rows [first, last) of one chunk.</summary>")
+w("    internal static unsafe class ForEachRows")
+w("    {")
+for withEntity in (False, True):
+    for n in range(1, 5):
+        tps = ", ".join(f"T{i}" for i in range(1, n+1))
+        cons = " ".join(f"where T{i} : unmanaged" for i in range(1, n+1))
+        iface = ("IForEachWithEntity" if withEntity else "IForEach") + f"<{tps}>"
+        name = "RunWithEntity" if withEntity else "Run"
+        cols = ", ".join(f"byte* p{i}, int s{i}" for i in range(1, n+1))
+        ent = "int* pe, EntityRecord* table, " if withEntity else ""
+        w("        [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]")
+        w(f"        public static void {name}<TJob, {tps}>(ref TJob job, {ent}{cols}, int first, int last, WorldData* world)")
+        w(f"            where TJob : struct, {iface} {cons}")
+        w("        {")
+        plain = " && ".join(f"!ParamKind<T{i}>.IsBuffer" for i in range(1, n+1))
+        w(f"            if ({plain})")
+        w("            {")
+        for i in range(1, n+1):
+            w(f"                T{i}* r{i} = (T{i}*)p{i} + first;")
+        if withEntity:
+            w("                int* re = pe + first;")
+        w("                T1* end = (T1*)p1 + last;")
+        w("                T1* end4 = r1 + ((last - first) & ~3);")
+        bumps4 = ", ".join([f"r{i} += 4" for i in range(1, n+1)] + (["re += 4"] if withEntity else []))
+        bumps1 = ", ".join([f"r{i}++" for i in range(1, n+1)] + (["re++"] if withEntity else []))
+        def call(k):
+            refs = ", ".join(f"ref r{i}[{k}]" for i in range(1, n+1))
+            if withEntity:
+                return f"job.Execute(new Entity(re[{k}], table[re[{k}]].Version), {refs});"
+            return f"job.Execute({refs});"
+        w(f"                for (; r1 < end4; {bumps4})")
+        w("                {")
+        for k in range(4):
+            w("                    " + call(k))
+        w("                }")
+        w(f"                for (; r1 < end; {bumps1})")
+        w("                    " + call(0))
+        w("            }")
+        w("            else")
+        w("            {")
+        for i in range(1, n+1):
+            w(f"                T{i} tmp{i} = default;")
+        refs = ", ".join(f"ref ForEachArg.Get<T{i}>(p{i}, i, s{i}, &tmp{i}, world)" for i in range(1, n+1))
+        w("                for (int i = first; i < last; i++)")
+        if withEntity:
+            w(f"                    job.Execute(new Entity(pe[i], table[pe[i]].Version), {refs});")
+        else:
+            w(f"                    job.Execute({refs});")
+        w("            }")
+        w("        }")
+        w("")
+w("    }")
+w("")
+
 w("    public unsafe partial struct NativeQuery")
 w("    {")
 for withEntity in (False, True):
@@ -58,8 +117,6 @@ for withEntity in (False, True):
         w("            uint version = world->GlobalVersion;")
         if withEntity:
             w("            EntityRecord* table = world->Entities;")
-        for i in range(1, n+1):
-            w(f"            T{i} tmp{i} = default;")
         w("            FilterScratch scratch;")
         w("            ArchFilter* filter = null;")
         w("            ulong* mask = null;")
@@ -102,30 +159,17 @@ for withEntity in (False, True):
             w(f"                    byte* p{i} = chunk + off{i};")
         if withEntity:
             w("                    int* pe = (int*)(chunk + offE);")
-        refs = ", ".join(f"ref ForEachArg.Get<T{i}>(p{i}, i, s{i}, &tmp{i}, world)" for i in range(1, n+1))
-        # Two loops: the unmasked one is the plain pre-enableable loop; the masked one walks runs of enabled rows.
-        # Run bounds are copied out of the `out` locals so the inner loop bound stays in a register.
-        def body(ind):
-            if withEntity:
-                w(ind + "{")
-                w(ind + "    int idx = pe[i];")
-                w(ind + f"    job.Execute(new Entity(idx, table[idx].Version), {refs});")
-                w(ind + "}")
-            else:
-                w(ind + f"job.Execute({refs});")
-        w("                    if (!masked)")
+        cols = ", ".join(f"p{i}, s{i}" for i in range(1, n+1))
+        ent = "pe, table, " if withEntity else ""
+        run = ("ForEachRows.RunWithEntity" if withEntity else "ForEachRows.Run") + f"<TJob, {tps}>"
+        # The unmasked path runs the whole chunk as one run, the masked one each run of enabled rows; one call site, so the
+        # job body is inlined once (four times unrolled) per ForEach.
+        w("                    int pos = 0, runStart = 0, runEnd = count;")
+        w("                    bool more = !masked || EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);")
+        w("                    while (more)")
         w("                    {")
-        w("                        for (int i = 0; i < count; i++)")
-        body("                            ")
-        w("                    }")
-        w("                    else")
-        w("                    {")
-        w("                        int pos = 0;")
-        w("                        while (EnableOps.NextRun(mask, ref pos, count, out int runStart, out int runEnd))")
-        w("                        {")
-        w("                            for (int i = runStart, e = runEnd; i < e; i++)")
-        body("                                ")
-        w("                        }")
+        w(f"                        {run}(ref job, {ent}{cols}, runStart, runEnd, world);")
+        w("                        more = masked && EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);")
         w("                    }")
         w("                    uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);")
         for i in range(1, n+1):

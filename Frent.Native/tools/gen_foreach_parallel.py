@@ -35,8 +35,6 @@ for withEntity in (False, True):
         w("                filter = &scratch.Filter;")
         w("                mask = scratch.Mask;")
         w("            }")
-        for i in range(1, n+1):
-            w(f"            T{i} tmp{i} = default;")
         w("            int c = Space.FindChunk(start);")
         w("            while (start < end)")
         w("            {")
@@ -68,22 +66,17 @@ for withEntity in (False, True):
         if withEntity:
             w("                        int* pe = (int*)(cb + a->EntityOffset);")
             w("                        EntityRecord* table = world->Entities;")
-        refs = ", ".join(f"ref ForEachArg.Get<T{i}>(p{i}, i, s{i}, &tmp{i}, world)" for i in range(1, n+1))
-        call = (f"Job.Execute(new Entity(pe[i], table[pe[i]].Version), {refs});" if withEntity else f"Job.Execute({refs});")
+        cols = ", ".join(f"p{i}, s{i}" for i in range(1, n+1))
+        ent = "pe, table, " if withEntity else ""
+        run = ("ForEachRows.RunWithEntity" if withEntity else "ForEachRows.Run") + f"<TJob, {tps}>"
+        # row loops are shared with ForEach (ForEach.g.cs); one call site so the job is inlined once
         w("                        int last = stop - cs, first = start - cs;")
-        w("                        if (!masked)")
+        w("                        int pos = first, runStart = first, runEnd = last;")
+        w("                        bool more = !masked || EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);")
+        w("                        while (more)")
         w("                        {")
-        w("                            for (int i = first; i < last; i++)")
-        w("                                " + call)
-        w("                        }")
-        w("                        else")
-        w("                        {")
-        w("                            int pos = first;")
-        w("                            while (EnableOps.NextRun(mask, ref pos, last, out int runStart, out int runEnd))")
-        w("                            {")
-        w("                                for (int i = runStart, e = runEnd; i < e; i++)")
-        w("                                    " + call)
-        w("                            }")
+        w(f"                            {run}(ref Job, {ent}{cols}, runStart, runEnd, world);")
+        w("                            more = masked && EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);")
         w("                        }")
         w("                        uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);")
         for i in range(1, n+1):

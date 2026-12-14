@@ -59,6 +59,255 @@ namespace Frent.Native
         void Execute(Entity entity, ref T1 c1, ref T2 c2, ref T3 c3, ref T4 c4);
     }
 
+    /// <summary>Row loops of the generated ForEach and ScheduleParallelForEach bodies: rows [first, last) of one chunk.</summary>
+    internal static unsafe class ForEachRows
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
+        public static void Run<TJob, T1>(ref TJob job, byte* p1, int s1, int first, int last, WorldData* world)
+            where TJob : struct, IForEach<T1> where T1 : unmanaged
+        {
+            if (!ParamKind<T1>.IsBuffer)
+            {
+                T1* r1 = (T1*)p1 + first;
+                T1* end = (T1*)p1 + last;
+                T1* end4 = r1 + ((last - first) & ~3);
+                for (; r1 < end4; r1 += 4)
+                {
+                    job.Execute(ref r1[0]);
+                    job.Execute(ref r1[1]);
+                    job.Execute(ref r1[2]);
+                    job.Execute(ref r1[3]);
+                }
+                for (; r1 < end; r1++)
+                    job.Execute(ref r1[0]);
+            }
+            else
+            {
+                T1 tmp1 = default;
+                for (int i = first; i < last; i++)
+                    job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world));
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
+        public static void Run<TJob, T1, T2>(ref TJob job, byte* p1, int s1, byte* p2, int s2, int first, int last, WorldData* world)
+            where TJob : struct, IForEach<T1, T2> where T1 : unmanaged where T2 : unmanaged
+        {
+            if (!ParamKind<T1>.IsBuffer && !ParamKind<T2>.IsBuffer)
+            {
+                T1* r1 = (T1*)p1 + first;
+                T2* r2 = (T2*)p2 + first;
+                T1* end = (T1*)p1 + last;
+                T1* end4 = r1 + ((last - first) & ~3);
+                for (; r1 < end4; r1 += 4, r2 += 4)
+                {
+                    job.Execute(ref r1[0], ref r2[0]);
+                    job.Execute(ref r1[1], ref r2[1]);
+                    job.Execute(ref r1[2], ref r2[2]);
+                    job.Execute(ref r1[3], ref r2[3]);
+                }
+                for (; r1 < end; r1++, r2++)
+                    job.Execute(ref r1[0], ref r2[0]);
+            }
+            else
+            {
+                T1 tmp1 = default;
+                T2 tmp2 = default;
+                for (int i = first; i < last; i++)
+                    job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world));
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
+        public static void Run<TJob, T1, T2, T3>(ref TJob job, byte* p1, int s1, byte* p2, int s2, byte* p3, int s3, int first, int last, WorldData* world)
+            where TJob : struct, IForEach<T1, T2, T3> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged
+        {
+            if (!ParamKind<T1>.IsBuffer && !ParamKind<T2>.IsBuffer && !ParamKind<T3>.IsBuffer)
+            {
+                T1* r1 = (T1*)p1 + first;
+                T2* r2 = (T2*)p2 + first;
+                T3* r3 = (T3*)p3 + first;
+                T1* end = (T1*)p1 + last;
+                T1* end4 = r1 + ((last - first) & ~3);
+                for (; r1 < end4; r1 += 4, r2 += 4, r3 += 4)
+                {
+                    job.Execute(ref r1[0], ref r2[0], ref r3[0]);
+                    job.Execute(ref r1[1], ref r2[1], ref r3[1]);
+                    job.Execute(ref r1[2], ref r2[2], ref r3[2]);
+                    job.Execute(ref r1[3], ref r2[3], ref r3[3]);
+                }
+                for (; r1 < end; r1++, r2++, r3++)
+                    job.Execute(ref r1[0], ref r2[0], ref r3[0]);
+            }
+            else
+            {
+                T1 tmp1 = default;
+                T2 tmp2 = default;
+                T3 tmp3 = default;
+                for (int i = first; i < last; i++)
+                    job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world));
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
+        public static void Run<TJob, T1, T2, T3, T4>(ref TJob job, byte* p1, int s1, byte* p2, int s2, byte* p3, int s3, byte* p4, int s4, int first, int last, WorldData* world)
+            where TJob : struct, IForEach<T1, T2, T3, T4> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged
+        {
+            if (!ParamKind<T1>.IsBuffer && !ParamKind<T2>.IsBuffer && !ParamKind<T3>.IsBuffer && !ParamKind<T4>.IsBuffer)
+            {
+                T1* r1 = (T1*)p1 + first;
+                T2* r2 = (T2*)p2 + first;
+                T3* r3 = (T3*)p3 + first;
+                T4* r4 = (T4*)p4 + first;
+                T1* end = (T1*)p1 + last;
+                T1* end4 = r1 + ((last - first) & ~3);
+                for (; r1 < end4; r1 += 4, r2 += 4, r3 += 4, r4 += 4)
+                {
+                    job.Execute(ref r1[0], ref r2[0], ref r3[0], ref r4[0]);
+                    job.Execute(ref r1[1], ref r2[1], ref r3[1], ref r4[1]);
+                    job.Execute(ref r1[2], ref r2[2], ref r3[2], ref r4[2]);
+                    job.Execute(ref r1[3], ref r2[3], ref r3[3], ref r4[3]);
+                }
+                for (; r1 < end; r1++, r2++, r3++, r4++)
+                    job.Execute(ref r1[0], ref r2[0], ref r3[0], ref r4[0]);
+            }
+            else
+            {
+                T1 tmp1 = default;
+                T2 tmp2 = default;
+                T3 tmp3 = default;
+                T4 tmp4 = default;
+                for (int i = first; i < last; i++)
+                    job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world), ref ForEachArg.Get<T4>(p4, i, s4, &tmp4, world));
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
+        public static void RunWithEntity<TJob, T1>(ref TJob job, int* pe, EntityRecord* table, byte* p1, int s1, int first, int last, WorldData* world)
+            where TJob : struct, IForEachWithEntity<T1> where T1 : unmanaged
+        {
+            if (!ParamKind<T1>.IsBuffer)
+            {
+                T1* r1 = (T1*)p1 + first;
+                int* re = pe + first;
+                T1* end = (T1*)p1 + last;
+                T1* end4 = r1 + ((last - first) & ~3);
+                for (; r1 < end4; r1 += 4, re += 4)
+                {
+                    job.Execute(new Entity(re[0], table[re[0]].Version), ref r1[0]);
+                    job.Execute(new Entity(re[1], table[re[1]].Version), ref r1[1]);
+                    job.Execute(new Entity(re[2], table[re[2]].Version), ref r1[2]);
+                    job.Execute(new Entity(re[3], table[re[3]].Version), ref r1[3]);
+                }
+                for (; r1 < end; r1++, re++)
+                    job.Execute(new Entity(re[0], table[re[0]].Version), ref r1[0]);
+            }
+            else
+            {
+                T1 tmp1 = default;
+                for (int i = first; i < last; i++)
+                    job.Execute(new Entity(pe[i], table[pe[i]].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world));
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
+        public static void RunWithEntity<TJob, T1, T2>(ref TJob job, int* pe, EntityRecord* table, byte* p1, int s1, byte* p2, int s2, int first, int last, WorldData* world)
+            where TJob : struct, IForEachWithEntity<T1, T2> where T1 : unmanaged where T2 : unmanaged
+        {
+            if (!ParamKind<T1>.IsBuffer && !ParamKind<T2>.IsBuffer)
+            {
+                T1* r1 = (T1*)p1 + first;
+                T2* r2 = (T2*)p2 + first;
+                int* re = pe + first;
+                T1* end = (T1*)p1 + last;
+                T1* end4 = r1 + ((last - first) & ~3);
+                for (; r1 < end4; r1 += 4, r2 += 4, re += 4)
+                {
+                    job.Execute(new Entity(re[0], table[re[0]].Version), ref r1[0], ref r2[0]);
+                    job.Execute(new Entity(re[1], table[re[1]].Version), ref r1[1], ref r2[1]);
+                    job.Execute(new Entity(re[2], table[re[2]].Version), ref r1[2], ref r2[2]);
+                    job.Execute(new Entity(re[3], table[re[3]].Version), ref r1[3], ref r2[3]);
+                }
+                for (; r1 < end; r1++, r2++, re++)
+                    job.Execute(new Entity(re[0], table[re[0]].Version), ref r1[0], ref r2[0]);
+            }
+            else
+            {
+                T1 tmp1 = default;
+                T2 tmp2 = default;
+                for (int i = first; i < last; i++)
+                    job.Execute(new Entity(pe[i], table[pe[i]].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world));
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
+        public static void RunWithEntity<TJob, T1, T2, T3>(ref TJob job, int* pe, EntityRecord* table, byte* p1, int s1, byte* p2, int s2, byte* p3, int s3, int first, int last, WorldData* world)
+            where TJob : struct, IForEachWithEntity<T1, T2, T3> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged
+        {
+            if (!ParamKind<T1>.IsBuffer && !ParamKind<T2>.IsBuffer && !ParamKind<T3>.IsBuffer)
+            {
+                T1* r1 = (T1*)p1 + first;
+                T2* r2 = (T2*)p2 + first;
+                T3* r3 = (T3*)p3 + first;
+                int* re = pe + first;
+                T1* end = (T1*)p1 + last;
+                T1* end4 = r1 + ((last - first) & ~3);
+                for (; r1 < end4; r1 += 4, r2 += 4, r3 += 4, re += 4)
+                {
+                    job.Execute(new Entity(re[0], table[re[0]].Version), ref r1[0], ref r2[0], ref r3[0]);
+                    job.Execute(new Entity(re[1], table[re[1]].Version), ref r1[1], ref r2[1], ref r3[1]);
+                    job.Execute(new Entity(re[2], table[re[2]].Version), ref r1[2], ref r2[2], ref r3[2]);
+                    job.Execute(new Entity(re[3], table[re[3]].Version), ref r1[3], ref r2[3], ref r3[3]);
+                }
+                for (; r1 < end; r1++, r2++, r3++, re++)
+                    job.Execute(new Entity(re[0], table[re[0]].Version), ref r1[0], ref r2[0], ref r3[0]);
+            }
+            else
+            {
+                T1 tmp1 = default;
+                T2 tmp2 = default;
+                T3 tmp3 = default;
+                for (int i = first; i < last; i++)
+                    job.Execute(new Entity(pe[i], table[pe[i]].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world));
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
+        public static void RunWithEntity<TJob, T1, T2, T3, T4>(ref TJob job, int* pe, EntityRecord* table, byte* p1, int s1, byte* p2, int s2, byte* p3, int s3, byte* p4, int s4, int first, int last, WorldData* world)
+            where TJob : struct, IForEachWithEntity<T1, T2, T3, T4> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged
+        {
+            if (!ParamKind<T1>.IsBuffer && !ParamKind<T2>.IsBuffer && !ParamKind<T3>.IsBuffer && !ParamKind<T4>.IsBuffer)
+            {
+                T1* r1 = (T1*)p1 + first;
+                T2* r2 = (T2*)p2 + first;
+                T3* r3 = (T3*)p3 + first;
+                T4* r4 = (T4*)p4 + first;
+                int* re = pe + first;
+                T1* end = (T1*)p1 + last;
+                T1* end4 = r1 + ((last - first) & ~3);
+                for (; r1 < end4; r1 += 4, r2 += 4, r3 += 4, r4 += 4, re += 4)
+                {
+                    job.Execute(new Entity(re[0], table[re[0]].Version), ref r1[0], ref r2[0], ref r3[0], ref r4[0]);
+                    job.Execute(new Entity(re[1], table[re[1]].Version), ref r1[1], ref r2[1], ref r3[1], ref r4[1]);
+                    job.Execute(new Entity(re[2], table[re[2]].Version), ref r1[2], ref r2[2], ref r3[2], ref r4[2]);
+                    job.Execute(new Entity(re[3], table[re[3]].Version), ref r1[3], ref r2[3], ref r3[3], ref r4[3]);
+                }
+                for (; r1 < end; r1++, r2++, r3++, r4++, re++)
+                    job.Execute(new Entity(re[0], table[re[0]].Version), ref r1[0], ref r2[0], ref r3[0], ref r4[0]);
+            }
+            else
+            {
+                T1 tmp1 = default;
+                T2 tmp2 = default;
+                T3 tmp3 = default;
+                T4 tmp4 = default;
+                for (int i = first; i < last; i++)
+                    job.Execute(new Entity(pe[i], table[pe[i]].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world), ref ForEachArg.Get<T4>(p4, i, s4, &tmp4, world));
+            }
+        }
+
+    }
+
     public unsafe partial struct NativeQuery
     {
         /// <summary>
@@ -78,7 +327,6 @@ namespace Frent.Native
             QueryData* q = _query;
             WorldData* world = _world;
             uint version = world->GlobalVersion;
-            T1 tmp1 = default;
             FilterScratch scratch;
             ArchFilter* filter = null;
             ulong* mask = null;
@@ -113,19 +361,12 @@ namespace Frent.Native
                         masked = r > 0;
                     }
                     byte* p1 = chunk + off1;
-                    if (!masked)
+                    int pos = 0, runStart = 0, runEnd = count;
+                    bool more = !masked || EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);
+                    while (more)
                     {
-                        for (int i = 0; i < count; i++)
-                            job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world));
-                    }
-                    else
-                    {
-                        int pos = 0;
-                        while (EnableOps.NextRun(mask, ref pos, count, out int runStart, out int runEnd))
-                        {
-                            for (int i = runStart, e = runEnd; i < e; i++)
-                                job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world));
-                        }
+                        ForEachRows.Run<TJob, T1>(ref job, p1, s1, runStart, runEnd, world);
+                        more = masked && EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);
                     }
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
@@ -153,8 +394,6 @@ namespace Frent.Native
             QueryData* q = _query;
             WorldData* world = _world;
             uint version = world->GlobalVersion;
-            T1 tmp1 = default;
-            T2 tmp2 = default;
             FilterScratch scratch;
             ArchFilter* filter = null;
             ulong* mask = null;
@@ -193,19 +432,12 @@ namespace Frent.Native
                     }
                     byte* p1 = chunk + off1;
                     byte* p2 = chunk + off2;
-                    if (!masked)
+                    int pos = 0, runStart = 0, runEnd = count;
+                    bool more = !masked || EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);
+                    while (more)
                     {
-                        for (int i = 0; i < count; i++)
-                            job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world));
-                    }
-                    else
-                    {
-                        int pos = 0;
-                        while (EnableOps.NextRun(mask, ref pos, count, out int runStart, out int runEnd))
-                        {
-                            for (int i = runStart, e = runEnd; i < e; i++)
-                                job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world));
-                        }
+                        ForEachRows.Run<TJob, T1, T2>(ref job, p1, s1, p2, s2, runStart, runEnd, world);
+                        more = masked && EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);
                     }
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
@@ -236,9 +468,6 @@ namespace Frent.Native
             QueryData* q = _query;
             WorldData* world = _world;
             uint version = world->GlobalVersion;
-            T1 tmp1 = default;
-            T2 tmp2 = default;
-            T3 tmp3 = default;
             FilterScratch scratch;
             ArchFilter* filter = null;
             ulong* mask = null;
@@ -281,19 +510,12 @@ namespace Frent.Native
                     byte* p1 = chunk + off1;
                     byte* p2 = chunk + off2;
                     byte* p3 = chunk + off3;
-                    if (!masked)
+                    int pos = 0, runStart = 0, runEnd = count;
+                    bool more = !masked || EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);
+                    while (more)
                     {
-                        for (int i = 0; i < count; i++)
-                            job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world));
-                    }
-                    else
-                    {
-                        int pos = 0;
-                        while (EnableOps.NextRun(mask, ref pos, count, out int runStart, out int runEnd))
-                        {
-                            for (int i = runStart, e = runEnd; i < e; i++)
-                                job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world));
-                        }
+                        ForEachRows.Run<TJob, T1, T2, T3>(ref job, p1, s1, p2, s2, p3, s3, runStart, runEnd, world);
+                        more = masked && EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);
                     }
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
@@ -327,10 +549,6 @@ namespace Frent.Native
             QueryData* q = _query;
             WorldData* world = _world;
             uint version = world->GlobalVersion;
-            T1 tmp1 = default;
-            T2 tmp2 = default;
-            T3 tmp3 = default;
-            T4 tmp4 = default;
             FilterScratch scratch;
             ArchFilter* filter = null;
             ulong* mask = null;
@@ -377,19 +595,12 @@ namespace Frent.Native
                     byte* p2 = chunk + off2;
                     byte* p3 = chunk + off3;
                     byte* p4 = chunk + off4;
-                    if (!masked)
+                    int pos = 0, runStart = 0, runEnd = count;
+                    bool more = !masked || EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);
+                    while (more)
                     {
-                        for (int i = 0; i < count; i++)
-                            job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world), ref ForEachArg.Get<T4>(p4, i, s4, &tmp4, world));
-                    }
-                    else
-                    {
-                        int pos = 0;
-                        while (EnableOps.NextRun(mask, ref pos, count, out int runStart, out int runEnd))
-                        {
-                            for (int i = runStart, e = runEnd; i < e; i++)
-                                job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world), ref ForEachArg.Get<T4>(p4, i, s4, &tmp4, world));
-                        }
+                        ForEachRows.Run<TJob, T1, T2, T3, T4>(ref job, p1, s1, p2, s2, p3, s3, p4, s4, runStart, runEnd, world);
+                        more = masked && EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);
                     }
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
@@ -418,7 +629,6 @@ namespace Frent.Native
             WorldData* world = _world;
             uint version = world->GlobalVersion;
             EntityRecord* table = world->Entities;
-            T1 tmp1 = default;
             FilterScratch scratch;
             ArchFilter* filter = null;
             ulong* mask = null;
@@ -455,25 +665,12 @@ namespace Frent.Native
                     }
                     byte* p1 = chunk + off1;
                     int* pe = (int*)(chunk + offE);
-                    if (!masked)
+                    int pos = 0, runStart = 0, runEnd = count;
+                    bool more = !masked || EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);
+                    while (more)
                     {
-                        for (int i = 0; i < count; i++)
-                            {
-                                int idx = pe[i];
-                                job.Execute(new Entity(idx, table[idx].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world));
-                            }
-                    }
-                    else
-                    {
-                        int pos = 0;
-                        while (EnableOps.NextRun(mask, ref pos, count, out int runStart, out int runEnd))
-                        {
-                            for (int i = runStart, e = runEnd; i < e; i++)
-                                {
-                                    int idx = pe[i];
-                                    job.Execute(new Entity(idx, table[idx].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world));
-                                }
-                        }
+                        ForEachRows.RunWithEntity<TJob, T1>(ref job, pe, table, p1, s1, runStart, runEnd, world);
+                        more = masked && EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);
                     }
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
@@ -502,8 +699,6 @@ namespace Frent.Native
             WorldData* world = _world;
             uint version = world->GlobalVersion;
             EntityRecord* table = world->Entities;
-            T1 tmp1 = default;
-            T2 tmp2 = default;
             FilterScratch scratch;
             ArchFilter* filter = null;
             ulong* mask = null;
@@ -544,25 +739,12 @@ namespace Frent.Native
                     byte* p1 = chunk + off1;
                     byte* p2 = chunk + off2;
                     int* pe = (int*)(chunk + offE);
-                    if (!masked)
+                    int pos = 0, runStart = 0, runEnd = count;
+                    bool more = !masked || EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);
+                    while (more)
                     {
-                        for (int i = 0; i < count; i++)
-                            {
-                                int idx = pe[i];
-                                job.Execute(new Entity(idx, table[idx].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world));
-                            }
-                    }
-                    else
-                    {
-                        int pos = 0;
-                        while (EnableOps.NextRun(mask, ref pos, count, out int runStart, out int runEnd))
-                        {
-                            for (int i = runStart, e = runEnd; i < e; i++)
-                                {
-                                    int idx = pe[i];
-                                    job.Execute(new Entity(idx, table[idx].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world));
-                                }
-                        }
+                        ForEachRows.RunWithEntity<TJob, T1, T2>(ref job, pe, table, p1, s1, p2, s2, runStart, runEnd, world);
+                        more = masked && EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);
                     }
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
@@ -594,9 +776,6 @@ namespace Frent.Native
             WorldData* world = _world;
             uint version = world->GlobalVersion;
             EntityRecord* table = world->Entities;
-            T1 tmp1 = default;
-            T2 tmp2 = default;
-            T3 tmp3 = default;
             FilterScratch scratch;
             ArchFilter* filter = null;
             ulong* mask = null;
@@ -641,25 +820,12 @@ namespace Frent.Native
                     byte* p2 = chunk + off2;
                     byte* p3 = chunk + off3;
                     int* pe = (int*)(chunk + offE);
-                    if (!masked)
+                    int pos = 0, runStart = 0, runEnd = count;
+                    bool more = !masked || EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);
+                    while (more)
                     {
-                        for (int i = 0; i < count; i++)
-                            {
-                                int idx = pe[i];
-                                job.Execute(new Entity(idx, table[idx].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world));
-                            }
-                    }
-                    else
-                    {
-                        int pos = 0;
-                        while (EnableOps.NextRun(mask, ref pos, count, out int runStart, out int runEnd))
-                        {
-                            for (int i = runStart, e = runEnd; i < e; i++)
-                                {
-                                    int idx = pe[i];
-                                    job.Execute(new Entity(idx, table[idx].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world));
-                                }
-                        }
+                        ForEachRows.RunWithEntity<TJob, T1, T2, T3>(ref job, pe, table, p1, s1, p2, s2, p3, s3, runStart, runEnd, world);
+                        more = masked && EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);
                     }
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
@@ -694,10 +860,6 @@ namespace Frent.Native
             WorldData* world = _world;
             uint version = world->GlobalVersion;
             EntityRecord* table = world->Entities;
-            T1 tmp1 = default;
-            T2 tmp2 = default;
-            T3 tmp3 = default;
-            T4 tmp4 = default;
             FilterScratch scratch;
             ArchFilter* filter = null;
             ulong* mask = null;
@@ -746,25 +908,12 @@ namespace Frent.Native
                     byte* p3 = chunk + off3;
                     byte* p4 = chunk + off4;
                     int* pe = (int*)(chunk + offE);
-                    if (!masked)
+                    int pos = 0, runStart = 0, runEnd = count;
+                    bool more = !masked || EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);
+                    while (more)
                     {
-                        for (int i = 0; i < count; i++)
-                            {
-                                int idx = pe[i];
-                                job.Execute(new Entity(idx, table[idx].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world), ref ForEachArg.Get<T4>(p4, i, s4, &tmp4, world));
-                            }
-                    }
-                    else
-                    {
-                        int pos = 0;
-                        while (EnableOps.NextRun(mask, ref pos, count, out int runStart, out int runEnd))
-                        {
-                            for (int i = runStart, e = runEnd; i < e; i++)
-                                {
-                                    int idx = pe[i];
-                                    job.Execute(new Entity(idx, table[idx].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world), ref ForEachArg.Get<T4>(p4, i, s4, &tmp4, world));
-                                }
-                        }
+                        ForEachRows.RunWithEntity<TJob, T1, T2, T3, T4>(ref job, pe, table, p1, s1, p2, s2, p3, s3, p4, s4, runStart, runEnd, world);
+                        more = masked && EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);
                     }
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
