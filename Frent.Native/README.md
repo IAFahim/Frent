@@ -16,12 +16,15 @@ Burst compiler. It sits beside managed Frent and does not depend on it.
 * Enableable components (`IEnableableComponent`) and dynamic buffers (`IBufferElementData`, `DynamicBuffer<T>`) follow
   Unity's model: per-row enabled bits that queries filter on, and per-entity arrays stored inline in the chunk that
   spill to the native heap. See "Enableable components and dynamic buffers" below.
+* A transform hierarchy in the style of Unity's (`LocalTransform`, `PostTransformMatrix`, `Parent`, `Child`,
+  `LocalToWorld`) with its own blittable math types laid out like Unity.Mathematics. See "Transforms" below.
 * `DESIGN.md` is the API contract. Its "As built" section lists the implementation choices and the small deviations.
 * `Frent.Native.Perf/results-native.md` holds the benchmark numbers. The harness mirrors `Frent.Perf`.
   `Frent.Native.Perf/results-storage-before-after.md` compares the storage rework with the previous layout.
   `results-mt.md` holds the multithreading, command buffer and system numbers (`-- --mt <label>`).
   `results-parity.md` holds the enableable-component and buffer numbers (`-- <label> --parity`).
   `results-prefab.md` holds the instantiate, linked-group, singleton and blob numbers (`-- <label> --prefab`).
+  `results-transforms.md` holds the transform hierarchy numbers (`-- --transforms <label>`).
 
 ## Quick start
 
@@ -279,6 +282,59 @@ blob.Dispose(); copy.Dispose();
 `BlobArray`, `BlobPtr` and `BlobString` store offsets relative to themselves, so read them through `ref`
 (`blob.Value.Keys`) and never copy them into a local. A blob is not reference counted: its owner disposes it once.
 
+## Transforms
+
+Namespace `Frent.Native.Transforms`, math in `Frent.Native.Mathematics`. The math types (`float3`, `float4`, `quaternion`,
+`float3x3`, `float4x4`, static class `math`) have the names, field order and sizes of Unity.Mathematics, so Unity code can
+reinterpret them with a pointer cast. Do not import both math namespaces in one file; use an alias.
+
+```csharp
+using Frent.Native.Mathematics;
+using Frent.Native.Transforms;
+
+Entity ship = world.CreateEntity(LocalTransform.FromPosition(0, 0, 10), new LocalToWorld());
+Entity turret = world.CreateEntity(LocalTransform.FromPositionRotation(new float3(0, 1, 0), quaternion.RotateY(0.5f)),
+    new LocalToWorld(), new Parent { Value = ship });
+world.AddComponent(turret, PostTransformMatrix.Scale(new float3(1, 2, 1)));   // non-uniform scale
+
+// as scheduler systems, registered after the systems that move things
+TransformSystemIds ids = TransformSystems.Add(systems, world);   // ParentSystem (exclusive), then LocalToWorldSystem
+world.IncrementVersion();                                         // once per frame: change detection uses versions
+systems.Run(world);
+float3 p = world.GetComponent<LocalToWorld>(turret).Position;
+TransformSystems.Dispose(systems, ids);
+
+// or by hand
+var parents = ParentSystem.Create(world);
+var localToWorld = LocalToWorldSystem.Create(world);
+parents.Run(world);                       // main thread: structural changes
+localToWorld.Run(world);                  // parallel chunk jobs (optional ScheduleOptions), blocks until done
+parents.Dispose(); localToWorld.Dispose();
+```
+
+* `LocalToWorld(child) = LocalToWorld(parent) * TRS(LocalTransform) * PostTransformMatrix`. A root without
+  `LocalTransform` keeps the `LocalToWorld` you write (bump its version: `SetComponent` or `MarkChanged`).
+* `Parent` is yours: add, set or remove it, directly or through a command buffer. `ParentSystem` keeps the `Child`
+  buffers in step (children in the order they were attached), adds a buffer to a new parent and removes it when the last
+  child leaves. `PreviousParent` is its bookkeeping; leave it alone.
+* Destroying a child removes it from its parent's buffer. Destroying a parent turns its children into roots: they lose
+  `Parent`, keep their `LocalTransform` (now read as a world transform) and keep their own children. Set
+  `parents.KeepWorldTransformOfOrphans = true` to have their `LocalTransform` set from their last world matrix instead.
+  A `Parent` that is `Entity.Null`, dead or the entity itself is removed the same way. Cycles are not detected.
+* `LocalToWorldSystem` recomputes only what changed since its previous update: roots in chunks whose `LocalTransform`
+  or `PostTransformMatrix` changed, and children whose parent was recomputed or whose own chunk's `LocalTransform`,
+  `PostTransformMatrix` or `Parent` changed. A mark pass flags the ancestors of changed children, so the depth-first walk
+  skips subtrees in which nothing changed. Detection is per chunk, as everywhere in Frent.Native. A change is seen by the
+  update that follows it and once more by the next one, so writes made after an update at the same global version
+  (later systems, command buffer playback) are never missed.
+* The three passes are Burst-compatible `IChunkJob`s. To schedule them yourself (for example as Unity jobs), call
+  `localToWorld.BeginUpdate(world)`, run `pass.MarkJob` over `pass.ChildrenQuery` (when `pass.RunMark`), then
+  `pass.RootJob` over `pass.RootsQuery`, then `pass.ChildJob` over `pass.RootsWithChildrenQuery`, each to completion,
+  and call `localToWorld.EndUpdate(pass)`.
+* Cost on the 4-core test VM (`Frent.Native.Perf/results-transforms.md`, noisy): a quiet frame with 110k entities about
+  40 us; 10k roots x 10 children all changed about 1.7 ms on one thread and 0.9 ms on four; 100k changed roots 0.7 ms /
+  0.3 ms; a chain of 1000 about 22 us (serial). Attaching 100k children in one update costs about 9 ms once.
+
 ## How it maps to Unity Entities
 
 | Unity Entities | Frent.Native |
@@ -307,6 +363,9 @@ blob.Dispose(); copy.Dispose();
 | `Prefab`, `LinkedEntityGroup`, `EntityManager.Instantiate`, `ecb.Instantiate` | same names (`world.Instantiate`) |
 | `GetSingleton`, `GetSingletonRW`, `SetSingleton`, `GetSingletonEntity`, `GetSingletonBuffer` | same names, on `NativeQuery` and `NativeWorld` |
 | `BlobBuilder`, `BlobAssetReference<T>`, `BlobArray<T>`, `BlobPtr<T>`, `BlobString` | same names |
+| `LocalTransform`, `PostTransformMatrix`, `LocalToWorld`, `Parent`, `Child`, `PreviousParent` | same names in `Frent.Native.Transforms` |
+| `ParentSystem`, `LocalToWorldSystem` (TransformSystemGroup) | `ParentSystem`, `LocalToWorldSystem`, `TransformSystems.Add` |
+| `Unity.Mathematics` `float3`, `quaternion`, `float4x4`, `math` | same names and layouts in `Frent.Native.Mathematics` (a small subset) |
 | Shared components, cleanup components | not implemented |
 
 Some behaviour differs from Unity:
@@ -509,5 +568,10 @@ by reading `ComponentType<T>.Value` once on the main thread.
 * At most 128 components per archetype, 16 types per query list and 65,535 registered component types.
 * At most 1,048,576 chunks (16 GiB of chunk memory) per world, because an entity's location packs the chunk id into
   20 bits.
+* Transforms: `PreviousParent` is an ordinary component (no cleanup components here), so destroyed children and parents
+  are found from entity counts and chunk versions; after a destroy the next update validates every `Child` buffer or
+  checks every child (linear in the hierarchy size, on the main thread). There is no helper to reparent while keeping the
+  world position, no `TransformAspect`-style helper and no static-transform optimization. A deep chain is walked by one
+  thread. The math library covers what the transforms need, not all of Unity.Mathematics.
 * Bulk add, remove and destroy by query run on the main thread. The command buffer has no query-level commands.
 * The tag fast path needs both archetypes to have at most 16 component types. Above that a tag change copies rows.
