@@ -46,6 +46,29 @@ internal class QueryEnumerationTests
         That(found, Is.EqualTo(new[] { (3, 4) }));
     }
 
+    [Test]
+    public static void RegisteredQueriesTrackArchetypesCreatedAfterRegistration()
+    {
+        using World world = new();
+        Entity first = world.Create(new Struct1(1));
+        var matching = Rule.HasComponent(Component<Struct1>.ID);
+        var queries = Enumerable.Range(0, 9)
+            .Select(_ => world.CreateQuery([matching])).ToArray();
+        Query typed = world.Query<Struct1>();
+        Entity second = world.Create(new Struct1(2), new Struct2(3));
+        Entity unrelated = world.Create(new Struct2(4));
+
+        foreach (Query query in queries.Append(typed))
+        {
+            List<Entity> rows = [];
+            foreach (Entity entity in query.Entities)
+                rows.Add(entity);
+
+            That(rows, Is.EquivalentTo(new[] { first, second }));
+            That(rows, Does.Not.Contain(unrelated));
+        }
+    }
+
     [TestCase(false, false)]
     [TestCase(false, true)]
     [TestCase(true, false)]
