@@ -254,6 +254,28 @@ namespace Frent.Native
             return ref *(T*)((byte*)slot->Chunk + off + (nint)(loc & WorldOps.RowMask) * sizeof(T));
         }
 
+        /// <summary>
+        /// A reference to the entity's <typeparamref name="T"/> for changing it in place: bumps the column's change version
+        /// now, and in Debug builds checks the access as a write (no uncompleted job may read or write the type), which
+        /// <see cref="GetComponent{T}(Entity)"/> cannot do because it may only be read through. Throws when absent.
+        /// </summary>
+        public readonly ref T GetComponentForWrite<T>(Entity entity) where T : unmanaged
+        {
+            WorldData* w = _data;
+            EntityRecord* r = WorldOps.GetRecordChecked(w, entity);
+            ChunkSlot slot = w->ChunkTable[r->ChunkId];
+            ComponentType t = ComponentType<T>.Value;
+            if (t.IsBuffer) ThrowBufferAccess();
+            if (t.IsShared) SharedOps.ThrowSharedAccess();
+#if FRENT_SAFETY
+            SafetyRegistry.MainWrite(w, t.TypeIndex);
+#endif
+            int col = WorldOps.ColumnOf(slot.Archetype, t.TypeIndex);
+            if (col < 0) WorldOps.ThrowMissing(entity, t.TypeIndex);
+            ((uint*)((byte*)slot.Chunk + ChunkHeader.VersionsOffset))[col] = w->GlobalVersion;
+            return ref *(T*)((byte*)slot.Chunk + slot.Archetype->Offsets[col] + (nint)r->Row * sizeof(T));
+        }
+
         /// <summary>Gets the component when present.</summary>
         public readonly bool TryGetComponent<T>(Entity entity, out T value) where T : unmanaged
         {

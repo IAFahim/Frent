@@ -90,4 +90,20 @@ public unsafe class QueryEntitiesTests : WorldTest
         Assert.Throws<ArgumentException>(() => ecb.DestroyEntity(default(NativeQuery)));
         ecb.Dispose();
     }
+
+    [Test]
+    public void Get_component_for_write_marks_the_chunk_changed()
+    {
+        Entity e = World.CreateEntity(new Health(1), new Position());
+        uint before = World.GlobalVersion;
+        World.IncrementVersion();
+        var q = World.Query().With<Health>().WithChangeFilter<Health>().Build().WithChangeVersion(before);
+        Assert.That(q.CalculateEntityCount(), Is.EqualTo(0));
+        _ = World.GetComponent<Health>(e).Value;
+        Assert.That(q.CalculateEntityCount(), Is.EqualTo(0));
+        World.GetComponentForWrite<Health>(e).Value = 5;
+        Assert.That(World.GetComponent<Health>(e).Value, Is.EqualTo(5));
+        Assert.That(q.CalculateEntityCount(), Is.EqualTo(1));
+        Assert.Throws<InvalidOperationException>(() => World.GetComponentForWrite<Velocity>(e));
+    }
 }

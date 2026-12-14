@@ -481,9 +481,11 @@ What throws:
 
 Gaps: a write through a `ref` from `GetComponent<T>`, `GetChunkComponent<T>` or a column pointer from
 `ChunkView.GetComponents` counts as a read (the `ComponentLookup<T>` indexer counts as a write unless the lookup is
-read-only). The job-callable `ComponentType` overloads on `NativeWorld` are not checked, and a system's direct use of a
-lookup it was handed (rather than created in its `Update`, or put in a job it schedules) is not recorded.
-Shared-component changes and `WorldSerializer` do not take part. A job struct is scanned for lookups and command
+read-only). Use `GetComponentForWrite<T>`, which is checked as a write and marks the column changed, or `SetComponent`.
+The job-callable `ComponentType` overloads on `NativeWorld` are not checked, because nothing tells a call from a job
+thread apart from one on the main thread, and a system's direct use of a lookup it was handed (rather than created in
+its `Update`, or put in a job it schedules) is not recorded. Shared-component changes count as structural changes,
+and `WorldSerializer` checks the types it saves as reads; loading waits for jobs per archetype like other creates. A job struct is scanned for lookups and command
 buffers once per type by reflection (at most 16 lookups and 4 command buffers are checked). The bookkeeping is a
 process-wide registry under one lock, so Debug scheduling is slower than Release; it stays allocation-free after
 warm-up.

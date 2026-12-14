@@ -140,6 +140,11 @@ namespace Frent.Native
         {
             if (w->Jobs != null && w->Jobs->InFlight != 0) JobSync.CompleteAll(w); // a running job could change rows while they are copied
             List<Selection> sels = Select(w, q);
+#if FRENT_SAFETY
+            // the world waited for its own jobs; a job it does not track (NativeJobs with a lookup) must not write what is copied
+            foreach (Selection s in sels)
+                for (int i = 0; i < s.A->TypeCount; i++) SafetyRegistry.MainRead(w, s.A->Types[i]);
+#endif
 
             var typeIds = new Dictionary<int, int>();
             var types = new List<TypeIdentity>();
