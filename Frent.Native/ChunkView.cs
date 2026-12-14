@@ -3,7 +3,38 @@ using System.Runtime.CompilerServices;
 namespace Frent.Native
 {
     /// <summary>
-    /// What a job sees for one chunk: the entity count, the Entity column and typed column pointers. All members are
+    /// The entities of one chunk. A chunk stores only the 4-byte entity index per row; the indexer pairs it with the
+    /// version from the world's entity table. Job-callable (pointer arithmetic only). Valid until the next structural change.
+    /// </summary>
+    public readonly unsafe struct ChunkEntities
+    {
+        private readonly int* _indices;
+        private readonly EntityRecord* _table;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal ChunkEntities(int* indices, EntityRecord* table)
+        {
+            _indices = indices;
+            _table = table;
+        }
+
+        /// <summary>The entity in row <paramref name="row"/>. No bounds check.</summary>
+        public Entity this[int row]
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get
+            {
+                int idx = _indices[row];
+                return new Entity(idx, _table[idx].Version);
+            }
+        }
+
+        /// <summary>The raw entity index column (one <c>int</c> per row, 16-byte aligned).</summary>
+        public int* Indices => _indices;
+    }
+
+    /// <summary>
+    /// What a job sees for one chunk: the entity count, the entities and typed column pointers. All members are
     /// job-callable (pointer arithmetic only). Valid until the next structural change.
     /// </summary>
     public unsafe struct ChunkView
@@ -11,8 +42,8 @@ namespace Frent.Native
         /// <summary>Number of entities in the chunk.</summary>
         public int Count;
 
-        /// <summary>The Entity column (<see cref="Count"/> entries).</summary>
-        public Entity* Entities;
+        /// <summary>The entities of the chunk (<see cref="Count"/> rows); index with <c>Entities[row]</c>.</summary>
+        public ChunkEntities Entities;
 
         internal ChunkHeader* _chunk;
         internal ArchetypeData* _archetype;
@@ -24,7 +55,7 @@ namespace Frent.Native
             _chunk = chunk;
             _archetype = a;
             Count = chunk->Count;
-            Entities = (Entity*)((byte*)chunk + a->EntityOffset);
+            Entities = new ChunkEntities((int*)((byte*)chunk + a->EntityOffset), a->World->Entities);
         }
 
         /// <summary>Capacity of the chunk (entities).</summary>

@@ -95,7 +95,7 @@ namespace Frent.Native.UnityBridge
         public void Execute(int chunkIndexInQuery)
         {
             ChunkView chunk = Query->GetChunk(chunkIndexInQuery);
-            Entity* entities = chunk.Entities;
+            var entities = chunk.Entities;
             T1* rows1 = chunk.GetComponents<T1>(Column1);
             TJob jobForThisChunk = *JobData;
             int rowCount = chunk.Count;
@@ -120,7 +120,7 @@ namespace Frent.Native.UnityBridge
         public void Execute(int chunkIndexInQuery)
         {
             ChunkView chunk = Query->GetChunk(chunkIndexInQuery);
-            Entity* entities = chunk.Entities;
+            var entities = chunk.Entities;
             T1* rows1 = chunk.GetComponents<T1>(Column1);
             T2* rows2 = chunk.GetComponents<T2>(Column2);
             TJob jobForThisChunk = *JobData;

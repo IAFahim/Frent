@@ -123,6 +123,45 @@ namespace Frent.Native
         /// <summary>Destroys every entity matching <paramref name="query"/> without moving any component data.</summary>
         public readonly void DestroyEntities(NativeQuery query) => query.DestroyAll();
 
+        // ------------------------------------------------------------------ bulk structural changes by query
+
+        /// <summary>
+        /// Adds <paramref name="type"/> to every entity matching <paramref name="query"/>, one archetype at a time. When the
+        /// source and destination chunks have the same layout (adding a tag) whole chunks are relabelled without touching
+        /// any row; otherwise rows move in contiguous runs (one memcpy per column per run). The new column is filled from
+        /// <paramref name="value"/> (null = zeroed). Entities that already have the type keep their archetype; their value
+        /// is overwritten when <paramref name="value"/> is not null. Main thread.
+        /// </summary>
+        public readonly void AddComponent(NativeQuery query, ComponentType type, void* value)
+            => WorldOps.ChangeComponentForQuery(_data, QueryOf(query), type, value, add: true);
+
+        /// <summary>Removes <paramref name="type"/> from every entity matching <paramref name="query"/> (bulk; see
+        /// <see cref="AddComponent(NativeQuery, ComponentType, void*)"/>). Main thread.</summary>
+        public readonly void RemoveComponent(NativeQuery query, ComponentType type)
+            => WorldOps.ChangeComponentForQuery(_data, QueryOf(query), type, null, add: false);
+
+        /// <summary>Adds a zeroed <typeparamref name="T"/> (or a tag) to every entity matching <paramref name="query"/> (bulk).</summary>
+        public readonly void AddComponent<T>(NativeQuery query) where T : unmanaged
+            => WorldOps.ChangeComponentForQuery(_data, QueryOf(query), ComponentType<T>.Value, null, add: true);
+
+        /// <summary>Adds <typeparamref name="T"/> set to <paramref name="value"/> to every entity matching <paramref name="query"/> (bulk).</summary>
+        public readonly void AddComponent<T>(NativeQuery query, in T value) where T : unmanaged
+        {
+            T copy = value;
+            WorldOps.ChangeComponentForQuery(_data, QueryOf(query), ComponentType<T>.Value, &copy, add: true);
+        }
+
+        /// <summary>Removes <typeparamref name="T"/> from every entity matching <paramref name="query"/> (bulk).</summary>
+        public readonly void RemoveComponent<T>(NativeQuery query) where T : unmanaged
+            => WorldOps.ChangeComponentForQuery(_data, QueryOf(query), ComponentType<T>.Value, null, add: false);
+
+        private readonly QueryData* QueryOf(NativeQuery query)
+        {
+            if (query._query == null || query._world != _data)
+                throw new ArgumentException("The query was not created by this world.", nameof(query));
+            return query._query;
+        }
+
         /// <summary>True when <paramref name="entity"/> is alive. Job-callable.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public readonly bool Exists(Entity entity) => WorldOps.TryGetRecord(_data, entity) != null;
@@ -145,7 +184,7 @@ namespace Frent.Native
             if (r == null) return null;
             ChunkSlot slot = _data->ChunkTable[r->ChunkId];
             int off = WorldOps.OffsetOf(slot.Archetype, type.TypeIndex);
-            return off < 0 ? null : (byte*)slot.Chunk + off + r->IndexInChunk * type.Size;
+            return off < 0 ? null : (byte*)slot.Chunk + off + r->Row * type.Size;
         }
 
         /// <summary>Adds a component from raw bytes (copied; null = zeroed). Sets the value when already present.</summary>
@@ -189,13 +228,14 @@ namespace Frent.Native
             if ((uint)entity.Index >= (uint)w->EntityHighWater) WorldOps.ThrowDead(entity);
             EntityRecord* r = w->Entities + entity.Index;
             if (r->Version != entity.Version | entity.Version <= 0) WorldOps.ThrowDead(entity);
-            ChunkSlot* slot = w->ChunkTable + r->ChunkId;
+            uint loc = r->Location;
+            ChunkSlot* slot = w->ChunkTable + (loc >> WorldOps.RowBits);
             ArchetypeData* a = slot->Archetype;
             int ti = ComponentType<T>.Value.TypeIndex;
             if ((uint)ti >= (uint)a->TypeLookupLength) WorldOps.ThrowMissing(entity, ti);
             int off = a->OffsetByType[ti];
             if (off < 0) WorldOps.ThrowMissing(entity, ti);
-            return ref *(T*)((byte*)slot->Chunk + off + (nint)r->IndexInChunk * sizeof(T));
+            return ref *(T*)((byte*)slot->Chunk + off + (nint)(loc & WorldOps.RowMask) * sizeof(T));
         }
 
         /// <summary>Gets the component when present.</summary>
@@ -221,7 +261,7 @@ namespace Frent.Native
             int col = WorldOps.ColumnOf(slot.Archetype, t.TypeIndex);
             if (col < 0) WorldOps.ThrowMissing(entity, t.TypeIndex);
             if (t.Size > 0)
-                *(T*)((byte*)slot.Chunk + slot.Archetype->Offsets[col] + (nint)r->IndexInChunk * sizeof(T)) = value;
+                *(T*)((byte*)slot.Chunk + slot.Archetype->Offsets[col] + (nint)r->Row * sizeof(T)) = value;
             ((uint*)((byte*)slot.Chunk + ChunkHeader.VersionsOffset))[col] = w->GlobalVersion;
         }
 

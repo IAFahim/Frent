@@ -242,14 +242,18 @@ namespace Frent.Native
                 if (col1 < 0) continue;
                 int off1 = a->Offsets[col1];
                 int offE = a->EntityOffset;
+                EntityRecord* table = _world->Entities;
                 for (int ci = 0; ci < a->ChunkCount; ci++)
                 {
                     byte* chunk = (byte*)a->Chunks[ci];
                     int count = ((ChunkHeader*)chunk)->Count;
                     T1* p1 = (T1*)(chunk + off1);
-                    Entity* pe = (Entity*)(chunk + offE);
+                    int* pe = (int*)(chunk + offE);
                     for (int i = 0; i < count; i++)
-                        job.Execute(pe[i], ref p1[i]);
+                    {
+                        int idx = pe[i];
+                        job.Execute(new Entity(idx, table[idx].Version), ref p1[i]);
+                    }
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
                 }
@@ -280,15 +284,19 @@ namespace Frent.Native
                 int off1 = a->Offsets[col1];
                 int off2 = a->Offsets[col2];
                 int offE = a->EntityOffset;
+                EntityRecord* table = _world->Entities;
                 for (int ci = 0; ci < a->ChunkCount; ci++)
                 {
                     byte* chunk = (byte*)a->Chunks[ci];
                     int count = ((ChunkHeader*)chunk)->Count;
                     T1* p1 = (T1*)(chunk + off1);
                     T2* p2 = (T2*)(chunk + off2);
-                    Entity* pe = (Entity*)(chunk + offE);
+                    int* pe = (int*)(chunk + offE);
                     for (int i = 0; i < count; i++)
-                        job.Execute(pe[i], ref p1[i], ref p2[i]);
+                    {
+                        int idx = pe[i];
+                        job.Execute(new Entity(idx, table[idx].Version), ref p1[i], ref p2[i]);
+                    }
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
                     versions[col2] = version;
@@ -323,6 +331,7 @@ namespace Frent.Native
                 int off2 = a->Offsets[col2];
                 int off3 = a->Offsets[col3];
                 int offE = a->EntityOffset;
+                EntityRecord* table = _world->Entities;
                 for (int ci = 0; ci < a->ChunkCount; ci++)
                 {
                     byte* chunk = (byte*)a->Chunks[ci];
@@ -330,9 +339,12 @@ namespace Frent.Native
                     T1* p1 = (T1*)(chunk + off1);
                     T2* p2 = (T2*)(chunk + off2);
                     T3* p3 = (T3*)(chunk + off3);
-                    Entity* pe = (Entity*)(chunk + offE);
+                    int* pe = (int*)(chunk + offE);
                     for (int i = 0; i < count; i++)
-                        job.Execute(pe[i], ref p1[i], ref p2[i], ref p3[i]);
+                    {
+                        int idx = pe[i];
+                        job.Execute(new Entity(idx, table[idx].Version), ref p1[i], ref p2[i], ref p3[i]);
+                    }
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
                     versions[col2] = version;
@@ -371,6 +383,7 @@ namespace Frent.Native
                 int off3 = a->Offsets[col3];
                 int off4 = a->Offsets[col4];
                 int offE = a->EntityOffset;
+                EntityRecord* table = _world->Entities;
                 for (int ci = 0; ci < a->ChunkCount; ci++)
                 {
                     byte* chunk = (byte*)a->Chunks[ci];
@@ -379,9 +392,12 @@ namespace Frent.Native
                     T2* p2 = (T2*)(chunk + off2);
                     T3* p3 = (T3*)(chunk + off3);
                     T4* p4 = (T4*)(chunk + off4);
-                    Entity* pe = (Entity*)(chunk + offE);
+                    int* pe = (int*)(chunk + offE);
                     for (int i = 0; i < count; i++)
-                        job.Execute(pe[i], ref p1[i], ref p2[i], ref p3[i], ref p4[i]);
+                    {
+                        int idx = pe[i];
+                        job.Execute(new Entity(idx, table[idx].Version), ref p1[i], ref p2[i], ref p3[i], ref p4[i]);
+                    }
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
                     versions[col2] = version;

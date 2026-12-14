@@ -48,13 +48,14 @@ namespace Frent.Native
             if ((uint)e.Index >= (uint)w->EntityHighWater) return null;
             EntityRecord* r = w->Entities + e.Index;
             if (r->Version != e.Version) return null; // free slots hold negative versions; handles from this world are positive
-            ChunkSlot* slot = w->ChunkTable + r->ChunkId;
+            uint loc = r->Location;
+            ChunkSlot* slot = w->ChunkTable + (loc >> WorldOps.RowBits);
             ArchetypeData* a = slot->Archetype;
             int ti = _typeIndex;
             if ((uint)ti >= (uint)a->TypeLookupLength) return null;
             int off = a->OffsetByType[ti];
             if (off < 0) return null;
-            return (T*)((byte*)slot->Chunk + off) + r->IndexInChunk;
+            return (T*)((byte*)slot->Chunk + off) + (loc & WorldOps.RowMask);
         }
 
         /// <summary>True when the entity is alive and has the component.</summary>
@@ -90,9 +91,9 @@ namespace Frent.Native
                 return ref *p;
 #else
                 WorldData* w = _world;
-                EntityRecord* r = w->Entities + e.Index;
-                ChunkSlot* slot = w->ChunkTable + r->ChunkId;
-                return ref ((T*)((byte*)slot->Chunk + slot->Archetype->OffsetByType[_typeIndex]))[r->IndexInChunk];
+                uint loc = w->Entities[e.Index].Location;
+                ChunkSlot* slot = w->ChunkTable + (loc >> WorldOps.RowBits);
+                return ref ((T*)((byte*)slot->Chunk + slot->Archetype->OffsetByType[_typeIndex]))[loc & WorldOps.RowMask];
 #endif
             }
         }
@@ -104,10 +105,10 @@ namespace Frent.Native
             Checks.Assert(!_readOnly, "ComponentLookup is read-only.");
             WorldData* w = _world;
             Checks.Assert(Find(e) != null, "ComponentLookup: entity is dead or lacks the component.");
-            EntityRecord* r = w->Entities + e.Index;
-            ChunkSlot* slot = w->ChunkTable + r->ChunkId;
+            uint loc = w->Entities[e.Index].Location;
+            ChunkSlot* slot = w->ChunkTable + (loc >> WorldOps.RowBits);
             ArchetypeData* a = slot->Archetype;
-            ((T*)((byte*)slot->Chunk + a->OffsetByType[_typeIndex]))[r->IndexInChunk] = value;
+            ((T*)((byte*)slot->Chunk + a->OffsetByType[_typeIndex]))[loc & WorldOps.RowMask] = value;
             ((uint*)((byte*)slot->Chunk + ChunkHeader.VersionsOffset))[a->ColumnByType[_typeIndex]] = _version;
         }
     }

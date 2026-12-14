@@ -62,6 +62,7 @@ for withEntity in (False, True):
             w(f"                int off{i} = a->Offsets[col{i}];")
         if withEntity:
             w("                int offE = a->EntityOffset;")
+            w("                EntityRecord* table = _world->Entities;")
         w("                for (int ci = 0; ci < a->ChunkCount; ci++)")
         w("                {")
         w("                    byte* chunk = (byte*)a->Chunks[ci];")
@@ -69,11 +70,14 @@ for withEntity in (False, True):
         for i in range(1, n+1):
             w(f"                    T{i}* p{i} = (T{i}*)(chunk + off{i});")
         if withEntity:
-            w("                    Entity* pe = (Entity*)(chunk + offE);")
+            w("                    int* pe = (int*)(chunk + offE);")
         refs = ", ".join(f"ref p{i}[i]" for i in range(1, n+1))
         w("                    for (int i = 0; i < count; i++)")
         if withEntity:
-            w(f"                        job.Execute(pe[i], {refs});")
+            w("                    {")
+            w("                        int idx = pe[i];")
+            w(f"                        job.Execute(new Entity(idx, table[idx].Version), {refs});")
+            w("                    }")
         else:
             w(f"                        job.Execute({refs});")
         w("                    uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);")

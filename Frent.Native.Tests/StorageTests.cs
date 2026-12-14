@@ -6,11 +6,11 @@ public unsafe class StorageTests : WorldTest
     public void ChunkCapacityFitsIn16K()
     {
         var a = World.GetOrCreateArchetype(ComponentType<Position>.Value, ComponentType<Velocity>.Value);
-        // 24 B payload + 8 B entity per row
-        Assert.That(a.ChunkCapacity, Is.InRange(480, 512));
+        // 24 B payload + 4 B entity index per row; 64 B header + 64 B change versions
+        Assert.That(a.ChunkCapacity, Is.InRange(560, 581));
         var tags = World.GetOrCreateArchetype(ComponentType<TagA>.Value);
         Assert.That(ComponentType<TagA>.Value.Size, Is.EqualTo(0));
-        Assert.That(tags.ChunkCapacity, Is.InRange(2000, 2048));
+        Assert.That(tags.ChunkCapacity, Is.InRange(4000, 4064));
         var big = World.GetOrCreateArchetype(ComponentType<Mat4>.Value, ComponentType<Odd100>.Value);
         Assert.That(big.ChunkCapacity, Is.GreaterThan(80));
     }
@@ -24,7 +24,7 @@ public unsafe class StorageTests : WorldTest
         Assert.That((nint)chunk.GetComponents<DoubleComp>(ComponentType<DoubleComp>.Value) % 16, Is.EqualTo((nint)0));
         Assert.That((nint)chunk.GetComponents<Mat4>(ComponentType<Mat4>.Value) % 16, Is.EqualTo((nint)0));
         Assert.That((nint)chunk.GetComponents<ByteComp>(ComponentType<ByteComp>.Value) % 16, Is.EqualTo((nint)0));
-        Assert.That((nint)chunk.Entities % 16, Is.EqualTo((nint)0));
+        Assert.That((nint)chunk.Entities.Indices % 16, Is.EqualTo((nint)0));
         Assert.That(World.Exists(e));
     }
 
