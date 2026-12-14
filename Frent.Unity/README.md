@@ -6,6 +6,8 @@ on Unity's job system with Burst. It gives you:
 - `ChunkJobParallel<TJob>`: an `IJobParallelFor` that runs your `IChunkJob` once per chunk of a `NativeQuery`.
 - `ForEachJob<TJob, T1..T3>` and `ForEachWithEntityJob<TJob, T1..T2>`: per-row wrappers for `IForEach<...>` and
   `IForEachWithEntity<...>`. They mark the written columns changed with the world version read when you schedule.
+- `ChunkJob<TJob>`: an `IJob` that runs your `IChunkJob` over every chunk in order on one thread, with one copy of your
+  job struct (`ScheduleBurstSingleThreaded`, `RunBurstSingleThreaded`; see "Single-threaded chunk jobs").
 - Extension methods on `NativeQuery`: `ScheduleBurst`, `RunBurst`, `ScheduleForEach<TJob, T1..T3>`,
   `ScheduleForEachWithEntity<TJob, T1..T2>`. Each takes the query's `NativeWorld` and returns a `JobHandle`, except
   `RunBurst`, which runs at once on the calling thread. Chunk jobs see Unity's worker index in `ChunkView.ThreadIndex`.
@@ -29,7 +31,7 @@ Frent.Unity/
   README.md                    this file
   REQUIRED_CORE_API.md         what the glue needs from Frent.Native, with exact signatures and status
   com.frent.native/            the UPM package (package root)
-    package.json
+    package.json               plus README.md, CHANGELOG.md, LICENSE.md (also in com.frent.views)
     Runtime/                   Frent.Native.Unity.asmdef and the glue
     Runtime/Plugins/           put Frent.Native.dll here (see its README.md)
     Tests/Editor/              EditMode tests (asmdef Frent.Native.Unity.Tests.Editor)
@@ -42,6 +44,7 @@ Frent.Unity/
     Runtime/Plugins/           put Frent.dll and its dependencies here (see its README.md)
     Tests/Editor/              EditMode tests (asmdef Frent.Views.Unity.Tests.Editor)
   CompileCheck/                .NET projects that compile the package without Unity (outside the package on purpose)
+  build-plugins.sh             builds Frent.Native.dll and Frent.dll (netstandard2.1) into the Plugins folders
   .gitignore                   un-ignores the Samples~ folders (the root .gitignore ignores "*~")
 ```
 
@@ -71,6 +74,12 @@ Frent library, so that a project that uses only Frent.Native never needs `Frent.
    dotnet build Frent.Native/Frent.Native.csproj -c Release -f netstandard2.1
    cp Frent.Native/bin/Release/netstandard2.1/Frent.Native.dll Frent.Unity/com.frent.native/Runtime/Plugins/
    ```
+
+   Or let `Frent.Unity/build-plugins.sh` do it: `native` (Frent.Native.dll), `views` (Frent.dll and its dependencies for
+   `com.frent.views`), `all` (both, built side by side; the default) or `clean` (deletes the copied DLLs again).
+   `CONFIG=Debug` builds Frent.Native with `FRENT_NATIVE_CHECKS`. It builds temporary copies of the core projects, so no
+   `bin/` or `obj/` lands in `Frent.Native/` or `Frent/`, and the `views` step fails when Frent's publish output gains or
+   loses a DLL, so `com.frent.views/Runtime/Plugins/README.md` and the script stay in step.
 
    Only the netstandard2.1 build goes to Unity (`Runtime/Plugins/README.md` says why).
 
@@ -177,6 +186,25 @@ SystemId despawn  = frentWorld.Systems.Add(new DespawnSystem(), DespawnSystem.Ac
 `EndOfFrame` adds one entry, `FrentPlayerLoop.FrentEndOfFrameSync`, as the last step of the `PostLateUpdate` phase,
 while at least one behaviour uses it, and removes it when the last one unregisters (disable or destroy). Exceptions in it
 are logged with `Debug.LogException`, one behaviour at a time.
+
+## Single-threaded chunk jobs
+
+`ScheduleBurstSingleThreaded(job, world[, access][, dependsOn])` schedules one `ChunkJob<TJob>`, an `IJob` that calls
+one copy of your `IChunkJob` for every chunk of the query, in `chunkIndexInQuery` order, on one worker thread.
+`RunBurstSingleThreaded(ref job, world[, access])` runs it at once on the calling thread and copies the job struct's
+final state back into `job`, so an `IChunkJob` can count, sum or find something across the whole query without a
+`NativeReference`. An empty query schedules nothing and leaves `job` unchanged.
+
+- Use it when chunks must be seen in order, when the job carries state from chunk to chunk, or when the query is small
+  enough that one job beats a parallel-for's scheduling cost. Otherwise use `ScheduleBurst`.
+- The job safety rules are the parallel path's: the same `Begin*Access`, `EndAccess`, `Scheduled`/`Abandon` steps, the
+  same access sets (all All/Any types written unless you pass a `SystemDesc`) and the same `TempJob` block.
+- `chunk.ThreadIndex` is the worker's index (`[NativeSetThreadIndex]`), so `ParallelWriter.ForThread` works as in the
+  parallel path. Register it like the other wrappers:
+  `[assembly: RegisterGenericJobType(typeof(ChunkJob<MyChunkJob>))]`.
+
+`com.frent.views` has the same pair over a view: `ScheduleArchetypesSingleThreaded(job[, dependsOn])` and
+`RunArchetypesSingleThreaded(ref job)` run one `ArchetypeViewJob<TJob>` over every archetype in view order.
 
 ## Burst rules for your job structs
 
@@ -285,9 +313,16 @@ Frent.Native's API. It does not prove any of the following, which need a Unity r
     gives indices below 128 so that `ForThread` binds.
 12. The player-loop entry runs once per frame at the end of `PostLateUpdate`, also with Enter Play Mode Options (no
     domain reload), and leaves the player loop clean when the last behaviour goes.
+13. Burst compiles the single-threaded `ChunkJob<TJob>` and `ArchetypeViewJob<TJob>` (`IJob`) once registered, and
+    Unity's job reflection accepts `ChunkJob`'s `FrentJobSafetySlots` field on an `IJob` (writable tokens marked
+    `[NativeDisableParallelForRestriction]`, which only parallel-for jobs read) and its `[NativeSetThreadIndex]` field.
+14. Unity's `IJob.Run` applies the same safety checks as `Schedule` to `RunBurstSingleThreaded`, and the job struct state
+    it copies back is the state Burst left in the job block.
+15. `Frent.Unity/build-plugins.sh` output loads in the Editor: Unity resolves `Frent.dll`'s netstandard2.1 dependencies
+    next to its own copies (see `com.frent.views/Runtime/Plugins/README.md`).
 
-`CompileCheck/build.sh smoke` runs the EditMode tests on .NET against the real core with working fakes of the Unity API
-and a small model of the safety rules (`CompileCheck/Smoke/UnityFakes.cs`). It checks the glue's own logic (job blocks
+`CompileCheck/build.sh smoke` runs the EditMode tests of both packages on .NET against the real core with working fakes
+of the Unity API and a small model of the safety rules (`CompileCheck/Smoke/UnityFakes.cs`). It checks the glue's own logic (job blocks
 freed after refused schedules, access sets, exclusive slots, no aliasing writable tokens, the systems graph and
 playback). It is a model written from the documented rules, not Unity: items 9 to 12 still need the Editor.
 
@@ -331,11 +366,13 @@ The commands use `scripts/unity-batch.sh` from the owner's unity-cli-skill repo
    unity-batch.sh /abs/scratch EditMode
    ```
 
-   Expect `total="20" passed="20"`: 4 chunk-job tests (ForEach movement over 5000 entities, parallel destroy through a
-   command buffer, every chunk index visited, empty query), 12 job-safety tests and 4 system-group tests. The 13
-   safety tests (12 plus one system-group test) need Jobs > Burst > Safety Checks on; with it off they report as
-   ignored, not passed. Then switch Safety Checks off and run EditMode again: expect `passed="7"` and 13 skipped, which
-   proves the no-checks build schedules and runs the same jobs.
+   Expect `total="24" passed="24"`: 4 chunk-job tests (ForEach movement over 5000 entities, parallel destroy through a
+   command buffer, every chunk index visited, empty query), 4 single-threaded chunk-job tests (one job copy numbers
+   every row, chunks in order with the state copied back, empty query, the same safety registration as the parallel
+   path), 12 job-safety tests and 4 system-group tests. The 14 safety tests (12, plus one single-threaded and one
+   system-group test) need Jobs > Burst > Safety Checks on; with it off they report as ignored, not passed. Then switch
+   Safety Checks off and run EditMode again: expect `passed="10"` and 14 skipped, which proves the no-checks build
+   schedules and runs the same jobs.
 
 5. PlayMode tests:
 
@@ -343,8 +380,8 @@ The commands use `scripts/unity-batch.sh` from the owner's unity-cli-skill repo
    unity-batch.sh /abs/scratch PlayMode
    ```
 
-   Expect `total="4" passed="4"`: the sync point plays a command buffer back at the next frame and disposes the world
-   on destroy; the Burst witness; the end-of-frame sync point (a probe that runs before `FrentWorldBehaviour.Update` sees
+   Expect `total="5" passed="5"`: the sync point plays a command buffer back at the next frame and disposes the world
+   on destroy; the Burst witness, and the same witness for the single-threaded `ChunkJob`; the end-of-frame sync point (a probe that runs before `FrentWorldBehaviour.Update` sees
    the entity still alive with `StartOfNextFrame` and already destroyed with `EndOfFrame`, and the player-loop entry is
    gone after the behaviour); systems scheduled in `LateUpdate` whose command buffer applies at the sync point. The witness first runs the job managed through `RunChunks` and must read 1 (the
    negative control), then schedules it through `ChunkJobParallel` for up to 60 s of wall-clock time until it reads 0
@@ -417,6 +454,8 @@ Wrappers (namespace `Frent.Unmanaged.UnityBridge`):
 - `ScheduleArchetypes<TJob>`, `RunArchetypesBurst<TJob>` / `ArchetypeViewJobParallel<TJob>`: an `INativeArchetypeJob`
   once per archetype; it gets a `NativeArchetypeView` with `Count`, `GetComponents<T>(slot)`,
   `GetComponents<T>(ComponentID)`, `GetEntity(row)`.
+- `ScheduleArchetypesSingleThreaded<TJob>`, `RunArchetypesSingleThreaded<TJob>(ref job)` / `ArchetypeViewJob<TJob>`:
+  the same job over every archetype in view order as one `IJob`, one job copy for all archetypes (copied back by `Run`).
 - `NativeEntityLookup` (`world.CreateNativeEntityLookup()`) and `NativeComponentLookup<T>`
   (`lookup.GetComponentLookup<T>()`): random access by `Entity` from a job. The lookup is a main-thread snapshot of the
   entity table (12 bytes per entity id); component values are still read in place.
@@ -437,18 +476,18 @@ Rules, on top of "Burst rules for your job structs" above:
   change while a job runs.
 
 Install: build `Frent` for netstandard2.1 and copy `Frent.dll` and its dependencies into
-`com.frent.views/Runtime/Plugins` (its README.md lists them), then add the package as in "Install" above with
+`com.frent.views/Runtime/Plugins` (its README.md lists them; `Frent.Unity/build-plugins.sh views` does both), then add the package as in "Install" above with
 `file:.../Frent.Unity/com.frent.views` and `"testables": ["com.frent.views"]`.
 
 Only Unity can verify, beyond the list in "What only Unity can verify": that Burst compiles the view code from
 `Frent.dll` (it touches only pointers, `Entity` and constant-string throws, but `Frent.dll` is a larger assembly with
 dependencies Unity must resolve), that Unity accepts Frent's netstandard2.1 dependencies next to its own copies, and the
-four EditMode tests in `com.frent.views/Tests/Editor` (expect `passed="4"`).
+five EditMode tests in `com.frent.views/Tests/Editor` (expect `passed="5"`).
 
 ## Compile check details
 
 `CompileCheck/` has six .NET projects, all netstandard2.1 with `LangVersion` 9 (Unity's C# version) and
-`TreatWarningsAsErrors`, plus the `Smoke` runner:
+`TreatWarningsAsErrors`, plus the `Smoke` and `ViewsSmoke` runners:
 
 - `UnityStubs`: the Unity, Burst, Collections and NUnit types the glue uses, written from their public API shape with
   empty or throwing bodies.
@@ -462,8 +501,11 @@ four EditMode tests in `com.frent.views/Tests/Editor` (expect `passed="4"`).
 - Both are built twice by `build.sh`, with `ENABLE_UNITY_COLLECTIONS_CHECKS` (as the Editor compiles them) and without
   (as a player does): `-p:UnityCollectionsChecks=true|false`.
 - `Smoke/Smoke.csproj` (net8.0 console, `build.sh smoke` only): the Runtime sources and EditMode tests with working Unity
-  fakes, run against a copy of the real core, with and without the define. Expect `passed 20` and `passed 7, ignored 13`,
+  fakes, run against a copy of the real core, with and without the define. Expect `passed 24` and `passed 10, ignored 14`,
   and 0 `UnsafeUtility` blocks left.
+- `ViewsSmoke/ViewsSmoke.csproj` (net8.0 console, `build.sh smoke` only): the `com.frent.views` Runtime sources and
+  EditMode tests on the same fakes and runner (linked from `Smoke/`), against the `Frent` project (net8.0). Expect
+  `passed 5`.
 - `ViewsRuntime/CompileCheck.ViewsRuntime.csproj` (assembly name `Frent.Views.Unity`) and
   `ViewsTests/CompileCheck.ViewsTests.csproj`: compile `com.frent.views` against the `Frent` project itself
   (netstandard2.1), in both `stub` and `real` mode.

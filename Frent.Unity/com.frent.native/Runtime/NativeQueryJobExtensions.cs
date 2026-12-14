@@ -65,6 +65,59 @@ namespace Frent.Native.UnityBridge
             RunWrapper(new ChunkJobParallel<TJob> { JobData = block.JobData, Query = block.Query }, ref block, in world);
         }
 
+        // ---- single-threaded chunk jobs (IJob) ----
+
+        /// <summary>
+        /// Schedules <paramref name="job"/> as one <see cref="ChunkJob{TJob}"/>: one worker thread, every chunk in
+        /// <c>chunkIndexInQuery</c> order, one copy of the job struct for all chunks. Same access set as
+        /// <see cref="ScheduleBurst{TJob}(NativeQuery, TJob, in NativeWorld, JobHandle)"/>: the job writes every All/Any type
+        /// of the query; use the overload with a <see cref="SystemDesc"/> to declare less.
+        /// </summary>
+        public static JobHandle ScheduleBurstSingleThreaded<TJob>(this NativeQuery query, TJob job, in NativeWorld world, JobHandle dependsOn = default)
+            where TJob : unmanaged, IChunkJob
+        {
+            if (!JobBlock<TJob>.TryCreate(query, in job, Allocator.TempJob, out JobBlock<TJob> block))
+                return dependsOn;
+            BeginQueryAccess(in query, queryTypesAreWrites: true);
+            return ScheduleSingleThreadedWrapper(SingleThreaded(ref block), ref block, in world, dependsOn);
+        }
+
+        /// <summary>
+        /// Schedules <paramref name="job"/> as one <see cref="ChunkJob{TJob}"/> with the access the job declares (reads,
+        /// writes, exclusive), as <see cref="ScheduleBurst{TJob}(NativeQuery, TJob, in NativeWorld, in SystemDesc, JobHandle)"/>.
+        /// </summary>
+        public static JobHandle ScheduleBurstSingleThreaded<TJob>(this NativeQuery query, TJob job, in NativeWorld world, in SystemDesc access, JobHandle dependsOn = default)
+            where TJob : unmanaged, IChunkJob
+        {
+            if (!JobBlock<TJob>.TryCreate(query, in job, Allocator.TempJob, out JobBlock<TJob> block))
+                return dependsOn;
+            BeginDeclaredAccess(in access);
+            return ScheduleSingleThreadedWrapper(SingleThreaded(ref block), ref block, in world, dependsOn);
+        }
+
+        /// <summary>
+        /// Runs <paramref name="job"/> as one <see cref="ChunkJob{TJob}"/> at once on the calling thread, as Burst code, then
+        /// copies the job struct's final state back into <paramref name="job"/>. An empty query leaves it unchanged.
+        /// </summary>
+        public static void RunBurstSingleThreaded<TJob>(this NativeQuery query, ref TJob job, in NativeWorld world)
+            where TJob : unmanaged, IChunkJob
+        {
+            if (!JobBlock<TJob>.TryCreate(query, in job, Allocator.TempJob, out JobBlock<TJob> block))
+                return;
+            BeginQueryAccess(in query, queryTypesAreWrites: true);
+            RunSingleThreadedWrapper(SingleThreaded(ref block), ref block, in world, ref job);
+        }
+
+        /// <summary>Runs <paramref name="job"/> as one <see cref="ChunkJob{TJob}"/> at once, with declared access, and copies it back.</summary>
+        public static void RunBurstSingleThreaded<TJob>(this NativeQuery query, ref TJob job, in NativeWorld world, in SystemDesc access)
+            where TJob : unmanaged, IChunkJob
+        {
+            if (!JobBlock<TJob>.TryCreate(query, in job, Allocator.TempJob, out JobBlock<TJob> block))
+                return;
+            BeginDeclaredAccess(in access);
+            RunSingleThreadedWrapper(SingleThreaded(ref block), ref block, in world, ref job);
+        }
+
         // ---- ForEach ----
 
         public static JobHandle ScheduleForEach<TJob, T1>(this NativeQuery query, TJob job, in NativeWorld world, JobHandle dependsOn = default)
@@ -227,17 +280,7 @@ namespace Frent.Native.UnityBridge
             where TJob : unmanaged
         {
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
-            FrentJobSafety.PendingJob pending;
-            try
-            {
-                pending = FrentJobSafety.EndAccess(in world);
-            }
-            catch
-            {
-                block.FreeNow();
-                throw;
-            }
-            wrapper.SetSafety(in pending.Slots);
+            FrentJobSafety.PendingJob pending = EndAccessIntoWrapper(ref wrapper, ref block, in world);
 #endif
             JobHandle work;
             try
@@ -266,17 +309,7 @@ namespace Frent.Native.UnityBridge
             where TJob : unmanaged
         {
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
-            FrentJobSafety.PendingJob pending;
-            try
-            {
-                pending = FrentJobSafety.EndAccess(in world);
-            }
-            catch
-            {
-                block.FreeNow();
-                throw;
-            }
-            wrapper.SetSafety(in pending.Slots);
+            FrentJobSafety.PendingJob pending = EndAccessIntoWrapper(ref wrapper, ref block, in world);
 #endif
             try
             {
@@ -290,5 +323,89 @@ namespace Frent.Native.UnityBridge
                 block.FreeNow();
             }
         }
+
+        static ChunkJob<TJob> SingleThreaded<TJob>(ref JobBlock<TJob> block)
+            where TJob : unmanaged, IChunkJob
+        {
+            return new ChunkJob<TJob> { JobData = block.JobData, Query = block.Query, ChunkCount = block.ChunkCount };
+        }
+
+        // The IJob twin of ScheduleWrapper: the same safety steps (EndAccessIntoWrapper, then Scheduled or Abandon), only
+        // the Unity schedule call differs.
+        static JobHandle ScheduleSingleThreadedWrapper<TWrapper, TJob>(TWrapper wrapper, ref JobBlock<TJob> block, in NativeWorld world, JobHandle dependsOn)
+            where TWrapper : struct, IJob
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
+            , IFrentSafetyJob
+#endif
+            where TJob : unmanaged
+        {
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
+            FrentJobSafety.PendingJob pending = EndAccessIntoWrapper(ref wrapper, ref block, in world);
+#endif
+            JobHandle work;
+            try
+            {
+                work = wrapper.Schedule(dependsOn);
+            }
+            catch
+            {
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
+                FrentJobSafety.Abandon(ref pending);
+#endif
+                block.FreeNow();
+                throw;
+            }
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
+            FrentJobSafety.Scheduled(ref pending, in world, work);
+#endif
+            return block.FreeAfter(work);
+        }
+
+        // The IJob twin of RunWrapper; also copies the job struct's final state back to the caller.
+        static void RunSingleThreadedWrapper<TWrapper, TJob>(TWrapper wrapper, ref JobBlock<TJob> block, in NativeWorld world, ref TJob job)
+            where TWrapper : struct, IJob
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
+            , IFrentSafetyJob
+#endif
+            where TJob : unmanaged
+        {
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
+            FrentJobSafety.PendingJob pending = EndAccessIntoWrapper(ref wrapper, ref block, in world);
+#endif
+            try
+            {
+                wrapper.Run();
+                job = *block.JobData;
+            }
+            finally
+            {
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
+                FrentJobSafety.Abandon(ref pending);
+#endif
+                block.FreeNow();
+            }
+        }
+
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
+        // Ends the access set begun by a Begin*Access helper and hands the wrapper its tokens. If the world refuses the
+        // access (a structure change while jobs ran), the job block is freed before the exception leaves.
+        static FrentJobSafety.PendingJob EndAccessIntoWrapper<TWrapper, TJob>(ref TWrapper wrapper, ref JobBlock<TJob> block, in NativeWorld world)
+            where TWrapper : struct, IFrentSafetyJob
+            where TJob : unmanaged
+        {
+            FrentJobSafety.PendingJob pending;
+            try
+            {
+                pending = FrentJobSafety.EndAccess(in world);
+            }
+            catch
+            {
+                block.FreeNow();
+                throw;
+            }
+            wrapper.SetSafety(in pending.Slots);
+            return pending;
+        }
+#endif
     }
 }

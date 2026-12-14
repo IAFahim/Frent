@@ -6,6 +6,13 @@ Build it from the repository root for netstandard2.1, the only target Unity shou
 dependencies:
 
 ```sh
+Frent.Unity/build-plugins.sh views   # dotnet publish of a temporary copy of Frent, then copies the DLLs listed below
+Frent.Unity/build-plugins.sh clean   # removes the copied DLLs again
+```
+
+The script fails if the publish output gains or loses a DLL, so the list below and the script stay in step. By hand:
+
+```sh
 dotnet publish Frent/Frent.csproj -c Release -f netstandard2.1 -o /tmp/frent-ns21
 cp /tmp/frent-ns21/*.dll Frent.Unity/com.frent.views/Runtime/Plugins/
 ```

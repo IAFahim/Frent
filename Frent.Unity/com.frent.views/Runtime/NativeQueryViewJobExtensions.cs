@@ -51,6 +51,54 @@ namespace Frent.Unmanaged.UnityBridge
         }
 
         /// <summary>
+        /// Schedules <paramref name="job"/> over every archetype of the view, in view order, as one
+        /// <see cref="ArchetypeViewJob{TJob}"/> on one worker thread, with one copy of the job struct for all archetypes.
+        /// </summary>
+        public static JobHandle ScheduleArchetypesSingleThreaded<TJob>(this NativeQueryView view, TJob job, JobHandle dependsOn = default)
+            where TJob : unmanaged, INativeArchetypeJob
+        {
+            CheckView(in view);
+            if (view.ArchetypeCount == 0)
+                return dependsOn;
+            ViewJobBlock<TJob> block = ViewJobBlock<TJob>.Create(in view, in job, Allocator.TempJob);
+            JobHandle work = new ArchetypeViewJob<TJob>
+            {
+                JobData = block.JobData,
+                View = block.View,
+                ArchetypeCount = view.ArchetypeCount,
+            }.Schedule(dependsOn);
+            return block.FreeAfter(work);
+        }
+
+        /// <summary>
+        /// Runs <paramref name="job"/> over every archetype of the view as one <see cref="ArchetypeViewJob{TJob}"/> on the
+        /// calling thread, through Burst, then copies the job struct's final state back into <paramref name="job"/>.
+        /// A view with no archetype leaves it unchanged.
+        /// </summary>
+        public static void RunArchetypesSingleThreaded<TJob>(this NativeQueryView view, ref TJob job)
+            where TJob : unmanaged, INativeArchetypeJob
+        {
+            CheckView(in view);
+            if (view.ArchetypeCount == 0)
+                return;
+            ViewJobBlock<TJob> block = ViewJobBlock<TJob>.Create(in view, in job, Allocator.TempJob);
+            try
+            {
+                new ArchetypeViewJob<TJob>
+                {
+                    JobData = block.JobData,
+                    View = block.View,
+                    ArchetypeCount = view.ArchetypeCount,
+                }.Run();
+                job = *block.JobData;
+            }
+            finally
+            {
+                block.FreeNow();
+            }
+        }
+
+        /// <summary>
         /// Schedules <paramref name="job"/> over every row of the view, one parallel-for index per batch.
         /// View slot n is argument n of <c>Run</c>; archetypes that lack one of the components are skipped.
         /// </summary>
