@@ -103,6 +103,6 @@ namespace Frent.Native
 
         /// <summary>Removes the shared component <typeparamref name="T"/> from every entity matching <paramref name="query"/> (bulk). Main thread.</summary>
         public readonly void RemoveSharedComponent<T>(NativeQuery query) where T : unmanaged
-            => WorldOps.ChangeComponentForQuery(_data, QueryOf(query), SharedComponentType<T>.Value, null, add: false);
+            => WorldOps.ChangeComponentForQuery(_data, QueryOf(query), query._changeVersion, SharedComponentType<T>.Value, null, add: false);
     }
 }

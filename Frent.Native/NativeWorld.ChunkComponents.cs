@@ -151,7 +151,7 @@ namespace Frent.Native
         /// both archetypes share). Entities that already have it are untouched. Main thread.
         /// </summary>
         public readonly void AddChunkComponent<T>(NativeQuery query) where T : unmanaged
-            => WorldOps.ChangeComponentForQuery(_data, QueryOf(query), ChunkComponentType<T>.Value, null, add: true);
+            => WorldOps.ChangeComponentForQuery(_data, QueryOf(query), query._changeVersion, ChunkComponentType<T>.Value, null, add: true);
 
         /// <summary>
         /// Adds the chunk component <typeparamref name="T"/> to every entity matching <paramref name="query"/> (bulk) and
@@ -164,7 +164,7 @@ namespace Frent.Native
         public readonly void AddChunkComponent<T>(NativeQuery query, in T value) where T : unmanaged
         {
             T copy = value;
-            WorldOps.ChangeComponentForQuery(_data, QueryOf(query), ChunkComponentType<T>.Value, &copy, add: true);
+            WorldOps.ChangeComponentForQuery(_data, QueryOf(query), query._changeVersion, ChunkComponentType<T>.Value, &copy, add: true);
         }
 
         /// <summary>Untyped bulk add of the chunk component <paramref name="type"/>, keeping chunk values (see <see cref="AddChunkComponent{T}(NativeQuery)"/>). Main thread.</summary>
@@ -174,19 +174,19 @@ namespace Frent.Native
         public readonly void AddChunkComponent(NativeQuery query, ComponentType type, void* value)
         {
             ChunkChecks.Validate(type);
-            WorldOps.ChangeComponentForQuery(_data, QueryOf(query), type, value, add: true);
+            WorldOps.ChangeComponentForQuery(_data, QueryOf(query), query._changeVersion, type, value, add: true);
         }
 
         /// <summary>Untyped bulk remove of the chunk component <paramref name="type"/>. Main thread.</summary>
         public readonly void RemoveChunkComponent(NativeQuery query, ComponentType type)
         {
             ChunkChecks.Validate(type);
-            WorldOps.ChangeComponentForQuery(_data, QueryOf(query), type, null, add: false);
+            WorldOps.ChangeComponentForQuery(_data, QueryOf(query), query._changeVersion, type, null, add: false);
         }
 
         /// <summary>Removes the chunk component <typeparamref name="T"/> from every entity matching <paramref name="query"/> (bulk). Main thread.</summary>
         public readonly void RemoveChunkComponent<T>(NativeQuery query) where T : unmanaged
-            => WorldOps.ChangeComponentForQuery(_data, QueryOf(query), ChunkComponentType<T>.Value, null, add: false);
+            => WorldOps.ChangeComponentForQuery(_data, QueryOf(query), query._changeVersion, ChunkComponentType<T>.Value, null, add: false);
 
         /// <summary>
         /// Writes <paramref name="value"/> to every chunk that holds an entity matching <paramref name="query"/>, in the
