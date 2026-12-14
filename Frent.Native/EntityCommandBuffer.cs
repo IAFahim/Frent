@@ -134,6 +134,26 @@ namespace Frent.Native
             EcbOps.WriteAppend(_data, 0, 0, e, type, &copy, sizeof(T));
         }
 
+        /// <summary>
+        /// Records removing every element of the entity's dynamic buffer of <typeparamref name="T"/> (it keeps its memory).
+        /// Plays in order with the entity's other buffer commands. Main thread: reads <see cref="ComponentType{T}"/>.
+        /// </summary>
+        public readonly void ClearBuffer<T>(Entity e) where T : unmanaged => EcbOps.WriteClearBuffer(_data, 0, 0, e, ComponentType<T>.Value);
+
+        /// <summary>Records removing every element of the entity's dynamic buffer of <paramref name="type"/>.</summary>
+        public readonly void ClearBuffer(Entity e, ComponentType type) => EcbOps.WriteClearBuffer(_data, 0, 0, e, type);
+
+        /// <summary>
+        /// Records replacing the entity's dynamic buffer of <typeparamref name="T"/> with <paramref name="elements"/> (copied
+        /// now). The buffer must exist when the command plays (it may be added earlier in this buffer).
+        /// </summary>
+        public readonly void SetBuffer<T>(Entity e, ReadOnlySpan<T> elements) where T : unmanaged
+            => EcbOps.WriteSetBuffer(_data, 0, 0, e, ComponentType<T>.Value, elements);
+
+        /// <summary>Records replacing the entity's dynamic buffer of <paramref name="type"/> with <paramref name="elements"/>.</summary>
+        public readonly void SetBuffer<T>(Entity e, ComponentType type, ReadOnlySpan<T> elements) where T : unmanaged
+            => EcbOps.WriteSetBuffer(_data, 0, 0, e, type, elements);
+
         /// <summary>A writer that many threads may use at once (see <see cref="ParallelWriter"/>).</summary>
         public readonly ParallelWriter AsParallelWriter() => new ParallelWriter(_data, 0);
 
@@ -292,6 +312,20 @@ namespace Frent.Native
                 T copy = element;
                 EcbOps.WriteAppend(_data, Slot(sortKey), sortKey, e, ComponentType<T>.Value, &copy, sizeof(T));
             }
+
+            /// <summary>Records clearing the entity's dynamic buffer of <paramref name="type"/> (Burst-safe).</summary>
+            public void ClearBuffer(int sortKey, Entity e, ComponentType type) => EcbOps.WriteClearBuffer(_data, Slot(sortKey), sortKey, e, type);
+
+            /// <summary>Records clearing the entity's dynamic buffer of <typeparamref name="T"/> (.NET only: reads <see cref="ComponentType{T}"/>).</summary>
+            public void ClearBuffer<T>(int sortKey, Entity e) where T : unmanaged => EcbOps.WriteClearBuffer(_data, Slot(sortKey), sortKey, e, ComponentType<T>.Value);
+
+            /// <summary>Records replacing the entity's dynamic buffer of <paramref name="type"/> with <paramref name="elements"/> (Burst-safe).</summary>
+            public void SetBuffer<T>(int sortKey, Entity e, ComponentType type, ReadOnlySpan<T> elements) where T : unmanaged
+                => EcbOps.WriteSetBuffer(_data, Slot(sortKey), sortKey, e, type, elements);
+
+            /// <summary>Records replacing the entity's dynamic buffer of <typeparamref name="T"/> with <paramref name="elements"/> (.NET only).</summary>
+            public void SetBuffer<T>(int sortKey, Entity e, ReadOnlySpan<T> elements) where T : unmanaged
+                => EcbOps.WriteSetBuffer(_data, Slot(sortKey), sortKey, e, ComponentType<T>.Value, elements);
         }
     }
 
@@ -689,6 +723,31 @@ namespace Frent.Native
             End(s, slot, OpAppend);
         }
 
+        /// <summary>
+        /// Clear buffer: an append header with element size 0 (no buffer element is empty, so 0 never names a real append).
+        /// Plays in order with the appends of the same entity, so clear then appends sets the whole buffer.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void WriteClearBuffer(EcbData* d, int slot, int sortKey, Entity e, ComponentType type)
+        {
+            if (type.TypeIndex <= 0 | type.TypeIndex > ushort.MaxValue) ThrowInvalidType();
+            if (!type.IsBuffer) ThrowNotBuffer();
+            byte* p = Begin(d, slot, sortKey, TypedHeader, out EcbSlot* s);
+            *p = OpAppend;
+            *(Entity*)(p + 1) = e;
+            *(ushort*)(p + 9) = (ushort)type.TypeIndex;
+            *(ushort*)(p + 11) = 0;
+            End(s, slot, OpAppend);
+        }
+
+        /// <summary>Records a clear followed by one append per element.</summary>
+        public static void WriteSetBuffer<T>(EcbData* d, int slot, int sortKey, Entity e, ComponentType type, ReadOnlySpan<T> elements) where T : unmanaged
+        {
+            WriteClearBuffer(d, slot, sortKey, e, type);
+            fixed (T* src = elements)
+                for (int i = 0; i < elements.Length; i++) WriteAppend(d, slot, sortKey, e, type, src + i, sizeof(T));
+        }
+
         [System.Diagnostics.CodeAnalysis.DoesNotReturn]
         private static void ThrowBufferValue()
             => throw new InvalidOperationException("EntityCommandBuffer: a dynamic buffer cannot be added or set from a value; use AddBuffer and AppendToBuffer.");
@@ -977,7 +1036,9 @@ namespace Frent.Native
             else
             {
                 if ((a->Infos[col] & ComponentType.FlagBuffer) == 0) ThrowNotBuffer();
-                BufferOps.Append(w, a, col, BufferOps.HeaderAt(a, slot.Chunk, col, r->Row), p + TypedHeader);
+                BufferHeader* bh = BufferOps.HeaderAt(a, slot.Chunk, col, r->Row);
+                if (size == 0) bh->Length = 0; // clear (see WriteClearBuffer)
+                else BufferOps.Append(w, a, col, bh, p + TypedHeader);
             }
             ((uint*)((byte*)slot.Chunk + ChunkHeader.VersionsOffset))[col] = w->GlobalVersion;
         }
@@ -1228,7 +1289,9 @@ namespace Frent.Native
                         if (Op(q) == OpRemove && *(ushort*)(q + 9) == ti) { removedLater = true; break; }
                     }
                     if (removedLater) continue;
-                    BufferOps.Append(w, cur, col, BufferOps.HeaderAt(cur, chunk, col, row), p + TypedHeader);
+                    BufferHeader* bh = BufferOps.HeaderAt(cur, chunk, col, row);
+                    if (*(ushort*)(p + 11) == 0) bh->Length = 0; // clear (see WriteClearBuffer)
+                    else BufferOps.Append(w, cur, col, bh, p + TypedHeader);
                     if (bumpVersions) versions[col] = version;
                 }
             }
