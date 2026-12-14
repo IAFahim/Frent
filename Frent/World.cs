@@ -101,7 +101,25 @@ public partial class World : IDisposable
     private QueryImpl? _firstQuery;
     private QueryImpl? _lastQuery;
     private Action<ushort>? _queryDisposeCallbacks;
-    internal FastStack<ArchetypeID> EnabledArchetypes = FastStack<ArchetypeID>.Create(16);
+    private int _firstEnabledArchetype;
+    private Archetype? _lastEnabledArchetype;
+    internal EnabledArchetypeEnumerator EnabledArchetypes => new(this, _firstEnabledArchetype, _lastEnabledArchetype);
+
+    internal struct EnabledArchetypeEnumerator(World world, int next, Archetype? last)
+    {
+        public Archetype Current { get; private set; } = null!;
+        public readonly EnabledArchetypeEnumerator GetEnumerator() => this;
+
+        public bool MoveNext()
+        {
+            if (next == 0)
+                return false;
+
+            Current = world.WorldArchetypeTable[next - 1].Archetype;
+            next = Current == last ? 0 : Current.NextEnabledArchetype;
+            return true;
+        }
+    }
 
     // -1: normal state
     // 0: some kind of transition in End/Enter
@@ -523,7 +541,15 @@ public partial class World : IDisposable
         temporaryCreationArchetype.RegistrySlot = ArchetypeRegistry.Register(temporaryCreationArchetype);
         bool enabled = !GlobalWorldTables.HasTag(archetype.ID, Tag<Disable>.ID);
         if (enabled)
-            EnabledArchetypes.Push(archetype.ID);
+        {
+            int index = archetype.ID.RawIndex + 1;
+            Archetype? previous = _lastEnabledArchetype;
+            if (previous is null)
+                _firstEnabledArchetype = index;
+            else
+                previous.NextEnabledArchetype = index;
+            _lastEnabledArchetype = archetype;
+        }
         for (var query = _firstQuery; query is not null; query = query.Next)
             query.TryAttachArchetype(archetype);
         foreach (var fkvp in _updatesByAttributes)

@@ -1,4 +1,4 @@
-using Frent.Collections;
+﻿using Frent.Collections;
 using Frent.Core;
 using Frent.Core.Archetypes;
 using Frent.Updating.Runners;
@@ -70,7 +70,7 @@ internal class SingleComponentUpdateFilter : IComponentUpdateFilter
 
         foreach (var archetype in world.EnabledArchetypes)
         {
-            ArchetypeAdded(archetype.Archetype(world));
+            ArchetypeAdded(archetype);
         }
     }
 
