@@ -29,7 +29,7 @@ namespace Frent.Native
     /// matches when absent or disabled, a Disabled type must be present and disabled, a Present type may be either.
     /// <see cref="QueryOptions.IgnoreEnabledState"/> turns the enabled state off for the whole query.
     /// </summary>
-    public unsafe struct QueryDesc
+    public unsafe partial struct QueryDesc
     {
         /// <summary>Capacity of each type list.</summary>
         public const int MaxTypes = 16;
@@ -45,6 +45,10 @@ namespace Frent.Native
         private int _disabledCount;
         private int _presentCount;
         private QueryOptions _options;
+        // shared component value filters (Query.SharedComponents.cs); fields stay in this declaration for a defined layout
+        private fixed int _sharedFilterType[MaxSharedFilters];
+        private fixed int _sharedFilterValue[MaxSharedFilters];
+        private int _sharedFilterCount;
 
         /// <summary>Query options (enabled-state handling).</summary>
         public QueryOptions Options { readonly get => _options; set => _options = value; }
@@ -114,6 +118,7 @@ namespace Frent.Native
             for (int i = _anyCount; i < MaxTypes; i++) _any[i] = 0;
             for (int i = _disabledCount; i < MaxTypes; i++) _disabled[i] = 0;
             for (int i = _presentCount; i < MaxTypes; i++) _present[i] = 0;
+            NormalizeSharedFilters(); // QueryDesc.SharedComponents.cs
         }
 
         private static int SortUnique(int* p, int n)
@@ -139,7 +144,7 @@ namespace Frent.Native
             for (int i = 0; i < _allCount; i++) if (_all[i] != other._all[i]) return false;
             for (int i = 0; i < _noneCount; i++) if (_none[i] != other._none[i]) return false;
             for (int i = 0; i < _anyCount; i++) if (_any[i] != other._any[i]) return false;
-            return true;
+            return SharedFiltersEqual(in other); // QueryDesc.SharedComponents.cs
         }
 
         /// <summary>True when any type list holds <paramref name="typeIndex"/>.</summary>
@@ -161,12 +166,12 @@ namespace Frent.Native
             for (int i = 0; i < _anyCount; i++) m = Math.Max(m, _any[i]);
             for (int i = 0; i < _disabledCount; i++) m = Math.Max(m, _disabled[i]);
             for (int i = 0; i < _presentCount; i++) m = Math.Max(m, _present[i]);
-            return m;
+            return Math.Max(m, SharedFilterMaxTypeIndex()); // QueryDesc.SharedComponents.cs
         }
     }
 
     /// <summary>Fluent builder for a <see cref="NativeQuery"/>: <c>world.Query().With&lt;A&gt;().Without&lt;B&gt;().Build()</c>.</summary>
-    public struct QueryBuilder
+    public partial struct QueryBuilder
     {
         private readonly NativeWorld _world;
         private QueryDesc _desc;

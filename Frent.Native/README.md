@@ -146,6 +146,104 @@ struct Follow : IForEach<Position, DynamicBuffer<Waypoint>> // ForEach takes buf
 * `GetComponent<T>`, `SetComponent<T>`, `CreateEntity<T..>` and `AddComponent<T>(e, value)` throw for buffer types; use
   `AddBuffer`, `GetBuffer` and `BufferLookup`.
 
+## Chunk components
+
+A chunk component stores one value per chunk, shared by every entity in that chunk (per-chunk bounds, LOD state, a
+"last processed" tick). It takes part in archetype identity like a tag but costs no per-entity space: the value sits in
+the chunk itself, in front of the entity column. Values belong to chunks: an entity that moves (destroy swap-back,
+structural change) sees the value of the chunk it lands in, and a new chunk starts at default, except that a chunk
+opened to receive entities moved from another archetype copies the source chunk's values of the chunk components both
+have.
+
+```csharp
+struct ChunkBounds { public float MinX, MaxX; }
+
+ComponentType bounds = ChunkComponentType<ChunkBounds>.Value;   // capture on the main thread for jobs
+world.AddChunkComponent<ChunkBounds>(e);                        // structural; e sees its new chunk's value
+world.SetChunkComponent(e, new ChunkBounds { MaxX = 10 });      // every entity in e's chunk sees it; bumps the version
+ref ChunkBounds b = ref world.GetChunkComponent<ChunkBounds>(e);
+
+var query = world.Query().With<Position>().WithChunkComponent<ChunkBounds>().Build();
+world.AddChunkComponent(world.Query().With<Position>().Build(), new ChunkBounds());  // bulk; the value goes to every receiving chunk
+world.SetChunkComponent(query, new ChunkBounds());              // write every chunk that holds a matching entity
+
+unsafe struct ComputeBounds : IChunkJob
+{
+    public ComponentType Position, Bounds;
+    public void Execute(in ChunkView chunk, int chunkIndexInQuery)
+    {
+        Position* p = chunk.GetComponents<Position>(Position);
+        var r = new ChunkBounds { MinX = float.MaxValue, MaxX = float.MinValue };
+        for (int i = 0; i < chunk.Count; i++) { r.MinX = Math.Min(r.MinX, p[i].X); r.MaxX = Math.Max(r.MaxX, p[i].X); }
+        chunk.SetChunkComponent(Bounds, r);                     // or ref chunk.GetChunkComponent<ChunkBounds>(Bounds) + MarkChanged
+    }
+}
+query.ScheduleParallel(new ComputeBounds { Position = ComponentType<Position>.Value, Bounds = bounds });
+
+// command buffers: the value is written to the entity's final chunk
+ecb.AddComponent(e, bounds, new ChunkBounds { MaxX = 1 });     // or ecb.AddChunkComponent(e, value) on the main thread
+ecb.SetComponent(e, bounds, new ChunkBounds { MaxX = 2 });
+```
+
+* `ChunkComponentType<T>` is its own type: `ComponentType<T>` of the same struct is an ordinary per-entity component, so
+  `ForEach` never passes a chunk value. Read it in a chunk job or through the world.
+* Chunk components work next to enableable components and dynamic buffers in one archetype. Bulk operations by a query
+  that filters rows by their enabled state only touch the chunks of passing entities: bulk set skips a chunk whose rows
+  all fail the filter.
+* The chunk's change version for the type is bumped by every write through the API (not through a `ref`) and whenever
+  entities arrive in the chunk, since the set of entities sharing the value changed.
+
+## Shared components
+
+A shared component groups entities into chunks by value (render mesh and material, team, LOD bucket, spatial cell).
+The value is part of archetype identity: entities with equal values share archetypes and chunks, entities with different
+values never share a chunk, and the value is stored once per world. A query can be filtered by value; it then matches
+only the archetypes holding that value, so the chunks of other values are never visited and the filter costs nothing per
+chunk. Values are compared bytewise (padding bytes included) and interned per world; index 0 is always the all-zero
+default value, and a value stays interned until the world is disposed.
+
+```csharp
+struct Team : ISharedComponentData { public int Id; }   // the marker makes ComponentType<Team> a shared type
+struct Lod { public int Level; }                          // any struct works through SharedComponentType<Lod>
+
+world.AddSharedComponent(e, new Team { Id = 2 });        // one move straight to the value's chunks
+world.SetSharedComponent(e, new Team { Id = 3 });        // moves e to the archetype of Id = 3 (same chunk layout)
+Team t = world.GetSharedComponent<Team>(e);
+int index = world.GetSharedComponentIndex<Team>(e);       // equal index = same chunks
+world.RemoveSharedComponent<Team>(e);
+
+// filter by value: other values' chunks are never visited
+var red = world.Query().With<Position>().WithSharedComponentFilter(new Team { Id = 1 }).Build();
+var byTeam = world.Query().With<Position>().WithSharedComponent<Team>().Build();
+for (int id = 0; id < teams; id++)
+{
+    byTeam.SetSharedComponentFilter(new Team { Id = id });   // re-points this handle; the variant is cached per value
+    byTeam.ScheduleParallel(new Steer { /* ... */ });
+}
+byTeam.ResetFilter();
+
+// bulk: a value change relabels whole chunks, no row is copied
+world.SetSharedComponent(red, new Team { Id = 4 });
+world.AddSharedComponent(world.Query().With<Position>().Build(), new Lod { Level = 1 });
+
+// in a chunk job (no locks; read from the world's value store)
+Team team = chunk.GetSharedComponent<Team>(teamType);       // teamType = SharedComponentType<Team>.Value
+ecb.SetSharedComponent(e, new Team { Id = 5 });            // command buffers and parallel writers too
+```
+
+* `SharedComponentType<T>.Value` is the shared type of any struct; for a struct that implements `ISharedComponentData` it
+  is `ComponentType<T>.Value`, so `AddComponent(e, value)`, `CreateEntity(..., value)` and the command buffer's
+  `AddComponent`/`SetComponent` take the shared path for it. For a plain struct it is a separate type, so the same
+  struct can be a regular and a shared component at once. `GetComponent<T>` / `SetComponent<T>` refuse a shared type.
+* `SetSharedComponentFilter` mutates the `NativeQuery` handle (call it on a variable or a non-readonly field). The first
+  use of a value matches the archetypes once (O(archetypes)); later switches back to it are a hash lookup. Other handles
+  of the same query are not affected. A query holds at most two value filters (`SetSharedComponentFilter<T1, T2>`). A
+  filter on a value no entity has matches nothing until entities with it appear.
+* Each distinct value is its own archetype, so it takes at least one chunk (16 KiB) while entities hold it. Many
+  values with few entities each use a lot of chunk memory.
+* Value changes are structural: the store and the archetype graph grow only on the main thread (world calls, command
+  buffer playback, filter changes); jobs read values without locks.
+
 ## Parallel jobs and command buffers
 
 `ScheduleParallel`, `ScheduleParallelForEach`, `ScheduleParallelForEachWithEntity` and `NativeJobs.ParallelFor` flatten
@@ -422,6 +520,8 @@ r.Blobs.Dispose();   // after the entities that use the loaded blobs are gone (e
 | `IJobChunk` arguments `useEnabledMask` / `chunkEnabledMask`, `ChunkEntityEnumerator` | `ChunkView.GetEnabledMask(ulong*)` (returns useMask), `ChunkEntityEnumerator` |
 | `IBufferElementData`, `DynamicBuffer<T>`, `[InternalBufferCapacity]` | same names |
 | `BufferLookup<T>`, `BufferAccessor<T>`, `ecb.AppendToBuffer` | `BufferLookup<T>`, `ChunkView.GetBufferAccessor<T>`, `ecb.AppendToBuffer` |
+| Chunk components (`AddChunkComponentData`, `ArchetypeChunk.GetChunkComponentData`, `SetChunkComponentData`) | `ChunkComponentType<T>.Value`, `world.AddChunkComponent<T>`, `chunk.GetChunkComponent<T>(type)`, `chunk.SetChunkComponent<T>(type, value)` |
+| Shared components (`ISharedComponentData`, `AddSharedComponent`, `SetSharedComponent`, `GetSharedComponent`, `SetSharedComponentFilter`, `ResetFilter`, `ArchetypeChunk.GetSharedComponent`) | `ISharedComponentData` or `SharedComponentType<T>.Value`, the same world, query, `ChunkView` and command buffer names; `QueryBuilder.WithSharedComponentFilter` |
 | `Prefab`, `LinkedEntityGroup`, `EntityManager.Instantiate`, `ecb.Instantiate` | same names (`world.Instantiate`) |
 | `GetSingleton`, `GetSingletonRW`, `SetSingleton`, `GetSingletonEntity`, `GetSingletonBuffer` | same names, on `NativeQuery` and `NativeWorld` |
 | `BlobBuilder`, `BlobAssetReference<T>`, `BlobArray<T>`, `BlobPtr<T>`, `BlobString` | same names |
@@ -429,7 +529,7 @@ r.Blobs.Dispose();   // after the entities that use the loaded blobs are gone (e
 | `ParentSystem`, `LocalToWorldSystem` (TransformSystemGroup) | `ParentSystem`, `LocalToWorldSystem`, `TransformSystems.Add` |
 | `Unity.Mathematics` `float3`, `quaternion`, `float4x4`, `math` | same names and layouts in `Frent.Native.Mathematics` (a small subset) |
 | Entity serialization (`SerializeUtility`, subscenes and sections) | `WorldSerializer`, `NativeByteWriter` / `NativeByteReader`, `WorldReadOptions.AddToEachEntity` for section markers |
-| Shared components, cleanup components | not implemented |
+| Cleanup components | not implemented |
 
 Some behaviour differs from Unity:
 
@@ -610,7 +710,7 @@ by reading `ComponentType<T>.Value` once on the main thread.
 ## Not done yet
 
 * It has not been compiled or run under Unity or Burst. Burst compatibility follows the rules above but is unverified.
-* Shared components, cleanup components and safety handles (job conflict detection) are not implemented.
+* Cleanup components and safety handles (job conflict detection) are not implemented.
   The system scheduler trusts each `SystemDesc`.
 * Enableable components: at most 48 enabled-state constraints per query (16 per list). Bulk add, remove and destroy
   on a query that filters rows move the passing entities one at a time; only queries whose chunks pass whole use the
@@ -618,6 +718,11 @@ by reading `ComponentType<T>.Value` once on the main thread.
 * Dynamic buffers: a `DynamicBuffer<T>` handle and pointers from `AsPointer` become invalid when the entity changes
   archetype (inline storage moves) or the buffer grows. Nothing detects a stale handle. A buffer column may take at most
   half a chunk. The command buffer can add a buffer and append to it but cannot set or clear a whole buffer.
+* Chunk components: a value belongs to its chunk, so swap-back and merges can hand an entity a different chunk value;
+  only a chunk opened at row 0 by a move inherits the source chunk's values. A chunk value may take at most half a chunk.
+* Shared components: values are never released before the world is disposed (no reference counts), and every value an
+  entity holds costs at least one chunk. At most two value filters per query. Only unmanaged values, compared bytewise.
+  `ComponentLookup<T>` and `ForEach` do not read shared values; use the world or `ChunkView`.
 * There is no per-entity change filter, only per-chunk per-column versions. Queries have no built-in change or order filters.
 * Queries and archetypes are never freed before the world is disposed. Empty chunks are pooled until `TrimFreeChunks()`.
 * `ScheduleParallel` on the `netstandard2.1` build allocates one small object per helper thread, through the

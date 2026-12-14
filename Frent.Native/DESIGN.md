@@ -490,6 +490,7 @@ This section records the choices made while implementing the contract above. See
   the scheduler refreshes every query's chunk cache, so systems running at the same time only read shared queries.
   A system exception stops dispatch (systems already running finish), clears the command buffers and is rethrown as
   `AggregateException` from `Run`/`Complete`.
+
 * **Prefabs and Instantiate** (`Prefabs.cs`, `Internal/PrefabOps.cs`): the world registers `Prefab` and
   `LinkedEntityGroup` at creation and keeps their type indices in three new `WorldData` fields (`PrefabTypeIndex`,
   `LinkedGroupTypeIndex`, `Extras`). `Extras` is a lazily created `WorldExtras` block that holds one `InstantiatePlan`
@@ -620,3 +621,130 @@ This section records the choices made while implementing the contract above. See
   world's current change version. `WorldReadOptions.AddToEachEntity` adds one type to every loaded archetype and fills
   its column. A subset save walks the query's matching archetypes and, where the query filters on enabled state, the
   runs of passing rows (`EnableOps.NextRun`).
+
+### Chunk components
+
+* **Type and storage**: `ChunkComponentType<T>.Value` registers `T` as a chunk component under its own type index
+  (`ComponentKind.Chunk`, flag `FlagChunk` in `Infos[col]`, `Size` 0, `ElementSize` = `sizeof(T)` in the high 24 bits of
+  the info). It has no per-entity column, so row layout, row copies and archetype identity treat it like a tag. Its one
+  value per chunk lives in a per-chunk region between the change-version slots and the entity column (`ChunkDataOffset`,
+  `ChunkDataBytes`; each value aligned to 16 or the type's alignment). `Offsets[col]` is the value's offset in the chunk
+  (`Layout` leaves it alone), so `GetComponentPtr` with the type lands on it too. Every chunk component has an ordinary
+  change-version slot. Registration refuses a value larger than half a chunk; values that do not fit together throw at
+  archetype creation, before anything is registered in the world.
+* **Layout with the other features**: the value region sits before the entity column, while data columns (dynamic buffer
+  headers with their inline elements included) and the enable counts and bitsets are placed by `Layout` after the entity
+  column, so the region only lowers the capacity. Same-layout edges (`BuildEdge`, whole-chunk relabel) also require
+  identical chunk-component sets and offsets (`SameChunkData`), next to the existing data-column and enable-bitset checks.
+* **Values belong to chunks**: no row move (swap-back on destroy, edge moves, bulk runs, partial-chunk merges in a
+  relabel) copies a value; a moved row sees the value of the chunk it lands in. A chunk starts at default (`NewChunk`
+  clears the region, pooled chunks included), with one exception: a chunk opened in a destination archetype to receive
+  rows moved out of another archetype (`MoveEntity` with destination row 0, or a run of the bulk different-layout move
+  `CopyAll` that starts at row 0) copies the source chunk's values of the chunk components both archetypes have
+  (`ChunkComponentOps.Inherit`). So a lone entity that gains or loses a component keeps its chunk values when it gets a
+  chunk of its own, and a whole archetype moved into an empty destination keeps them chunk by chunk when capacities
+  match. A bulk tag change relabels chunks and keeps the values with them. Enabled bits and buffers move with their rows
+  as before; the chunk value does not.
+* **Add semantics**: a value given on add (`AddChunkComponent(e, value)`, `AddComponent(e, chunkType, value)`) is written to
+  the chunk the entity ends up in (every entity there sees it); no value keeps that chunk's value. Present type + value =
+  set. Bulk add with a value writes every chunk that holds a matched entity afterwards: all chunks of matched archetypes
+  that had the type, and every destination chunk that received rows, which includes the destination's previously partial
+  last chunk, so entities already there (possibly unmatched) see it too. When the query's enabled-state filter passes only
+  some rows of an archetype, `ForEachPassing` adds per entity and the value goes to each entity's final chunk. Bulk set
+  (`SetChunkComponent(query, value)`) writes every chunk of a matching archetype that has the type and holds at least one
+  row passing the enabled-state filter; a chunk with no passing row is not written and its version is not bumped.
+* **Change versions** (chosen behaviour): the chunk column's version is set to the global version in exactly the chunks a
+  write goes to (world, `ChunkView` and job-callable set, add with a value, bulk add with a value, bulk set, command buffer
+  add/set). Like every column, it is also set whenever rows arrive in the chunk (creation, a move in, a swap-back filling
+  a hole, a relabel), because the set of entities that share the value changed. A write through `ref GetChunkComponent`
+  does not bump it; call `MarkChanged`. Removing the archetype's last row bumps nothing.
+* **Command buffer**: `AddComponent(e, chunkType, value)` / `AddChunkComponent<T>(e, value)` move the entity (with the rest
+  of its group, in one move) and then write the value to its final chunk; `AddComponent(e, chunkType)` keeps the final
+  chunk's value; `SetComponent(e, chunkType, value)` / `SetChunkComponent<T>` write the entity's final chunk (last write in
+  playback order wins); remove is structural. The pending-value loop of `PlayGroup` writes a chunk value with
+  `ChunkComponentOps.WriteColumn` (the pending size is 0, like a tag). Typed commands carry `SpecialKindFlag` in the op
+  byte and `SpecialKindBit` in the slot mask, so the set-only fast path is skipped, and `TypeOf` takes the registry's
+  type (with its kind) at playback.
+* **API**: `NativeWorld`: `AddChunkComponent<T>(e[, value])`, `RemoveChunkComponent<T>(e)`, `HasChunkComponent<T>(e)`,
+  `ref T GetChunkComponent<T>(e)`, `TryGetChunkComponent`, `SetChunkComponent<T>(e, value)`; explicit-type
+  `AddChunkComponent(e, type[, void*])`, `RemoveChunkComponent(e, type)` (exact two-argument non-generic overloads, so
+  `AddChunkComponent(e, type)` never binds to the generic add of a `ComponentType` value); job-callable
+  `HasChunkComponent(e, type)`, `GetChunkComponentPtr(e, type)`, `ref T GetChunkComponent<T>(e, type)`,
+  `SetChunkComponent<T>(e, type, value)` (checks behind `FRENT_NATIVE_CHECKS`; a job may only write chunks no other thread
+  touches). Bulk: `AddChunkComponent<T>(query[, value])`, `RemoveChunkComponent<T>(query)`, `SetChunkComponent<T>(query,
+  value)` and untyped versions. `ChunkView`: `HasChunkComponent`, `GetChunkComponentPtr<T>`, `ref T GetChunkComponent<T>`,
+  `SetChunkComponent<T>`. `QueryBuilder.WithChunkComponent<T>()`, `WithoutChunkComponent<T>()`,
+  `WithAnyChunkComponent<T>()`. Command buffer and parallel writer: `AddChunkComponent<T>`, `SetChunkComponent<T>`,
+  `RemoveChunkComponent<T>` next to the explicit-type `AddComponent`/`SetComponent`/`RemoveComponent`. `ForEach` passes
+  per-entity columns only (`ComponentType<T>` of the struct is a different type; zero-size types throw).
+* **Hooks** (`Internal/ChunkComponentOps.cs`): `WorldOps.AddComponent` dispatches chunk types; `MoveEntity` and `CopyAll`
+  call `Inherit` for a newly opened destination chunk when both archetypes have chunk components; `FillColumn` (bulk add of
+  a present type) and `ChangeComponentForQuery` (bulk add of an absent type, `AddToArchetype`) write values;
+  `EcbOps.PlayGroup` writes pending chunk values. One line each; everything else is in the new partial files
+  (`NativeWorld.ChunkComponents.cs`, `ChunkView.ChunkComponents.cs`, `EntityCommandBuffer.ChunkComponents.cs`).
+
+### Shared components
+
+* **Type**: a struct implementing `ISharedComponentData` registers as shared under `ComponentType<T>`; any other struct
+  gets a separate shared type index through `SharedComponentType<T>.Value` (registry key `SharedComponentKey<T>`).
+  `ComponentKind.Shared`, flag `FlagShared` in `Infos[col]`, `Size` 0, `ElementSize` = `sizeof(T)`. No per-entity column:
+  row layout, row copies and `Offsets[col]` (the entity column) treat it like a tag.
+* **Archetype identity**: `ArchetypeData.SharedValues[col]` is the value index of each shared column (-1 elsewhere). Hash
+  and equality of `GetOrCreateArchetypeSorted` include it, so the same types with different values are different
+  archetypes. Entities with equal values share chunks and different values never share one; everything that works per
+  archetype (full chunks with swap-back, add/remove edges, bulk relabel, command buffer grouping, query matching, chunk
+  caches, parallel scheduling) works unchanged. Add and remove edges keep the other shared columns' values; an add edge of
+  a shared type lands on value 0 (`LinkEdges` stores small's add edge only when big's value is 0).
+* **Value store** (`Internal/SharedOps.cs`, `SharedTypeStore`): one per world and type, created on first intern and kept
+  in `WorldData.SharedStores` (type index -> store). Values live in one array (`Stride` = size rounded up to 8,
+  16-byte aligned) with a per-value hash and a hash chain (`IntMap` hash -> first index, `NextSameHash`); interning is a
+  hash (FNV-style over 8-byte words), an `IntMap` probe and a bytewise compare, O(1) amortized. Index 0 is the all-zero
+  value, inserted when the store is created; a null value or an all-zero one interns to 0 without growing anything.
+  Values are never removed (no reference counts): an index stays valid for the world's lifetime, which keeps archetype
+  identities, cached edges and query filters stable. Up to 2^30 values per type. The store grows only in main-thread
+  structural calls (adds, sets, playback, filter changes; playback and structural APIs are main thread only, as before),
+  so jobs read `Values` without locks (`ChunkView.GetSharedComponent` reads `chunk->Archetype->SharedValues` and the
+  store through `ArchetypeData.World`).
+* **Variant edges**: `ArchetypeData.SharedEdges` maps a type index to an `IntMap*` of value index -> `ArchetypeEdge*`. When
+  the archetype has the type, the edge goes to the variant with that value: identical types and sizes, so `BuildEdge`
+  marks it `SameLayout` (the bulk path relabels whole chunks, single moves copy rows like any edge). When it lacks the
+  type, the same key caches the direct "add with value" edge, so `AddSharedComponent(e, value)` and the command buffer
+  move once instead of via the value-0 archetype. Edges and maps are built on first use and freed by `DestroyWorld`
+  (`SharedOps.DestroyWorld`, called first).
+* **Single entity**: `WorldOps.AddComponent` dispatches shared types to `SharedOps.AddComponent` (absent: one move to the
+  value's archetype; present: a value sets it, null keeps it). `SetSharedComponent` interns and moves along the variant
+  edge, nothing when the index is unchanged. `MoveEntity` keeps enabled bits, buffers and the chunk-component `Inherit`
+  rule, so a lone entity changing value takes its chunk values into a newly opened chunk. `CreateEntity<T1..T4>` with a
+  shared value creates at value 0 and then sets (one extra move). `GetComponent`, `TryGetComponent` and `SetComponent` of a
+  shared `T` throw.
+* **Bulk** (`SharedOps.ChangeForQuery`): interns once, snapshots the matches, and moves each archetype whole with
+  `MoveAllInArchetype` along the variant or add edge (relabel for a value change; the two partial tail chunks may merge,
+  as for tags). Archetypes already at the value are skipped; set skips archetypes without the type; add without a value
+  skips archetypes that have it. An enabled-state filter that passes only some rows falls back to `ForEachPassing` per
+  entity, as for other components. Remove uses the normal remove edges. `ChangeComponentForQuery` dispatches shared adds.
+* **Command buffer**: a shared Add/AddZero/Set command (op byte marked `SpecialKindFlag`) is a `SharedOps.PlayStep` in
+  `PlayGroup`: intern, then walk the add or variant edge from the group's current archetype, counting steps, so all
+  commands of one entity still end in one physical move (or none when the value comes back to where it started). Set on a
+  missing type throws at playback. Remove takes the normal path. `SpecialKindBit` keeps such buffers off the set-only
+  in-place path.
+* **Query filters**: `QueryDesc` holds up to two `(type index, value index)` filters, sorted by type and compared in
+  `EqualsNormalized`, so equal descriptions dedupe. `WorldOps.Matches` checks them per archetype (a column with exactly
+  that value), so filtering costs nothing per chunk and new archetypes are matched incrementally like any other. A filtered
+  query is a *variant* of its unfiltered base query: `GetOrCreateQuery` with filters gets the base, then
+  `SharedOps.GetVariant` looks up `base->FilterVariants` (filter hash -> chain of variants); a new variant is a normal
+  `QueryData` (`WorldOps.NewQuery`) with its own matches and chunk cache, owned and freed by the base (`FreeQuery` ->
+  `FreeVariants`), not listed in `WorldData.Queries`. `NativeQuery.SetSharedComponentFilter` re-points the handle to the
+  variant (first use O(archetypes), then a hash lookup; no managed allocation) and `ResetFilter` back to the base, so
+  handles never see each other's filters and no chunk cache goes stale. Filtering interns the value, so a value no entity
+  has yet matches nothing until its archetypes appear. Variants accumulate per distinct filtered value until the world is
+  disposed.
+* **Systems**: the scheduler's pre-run refresh also updates the chunk caches of every existing variant
+  (`SharedOps.UpdateVariantCaches`). Switching a handle to a value that was already filtered before is read-only (intern
+  lookup and variant lookup), so concurrently running systems may do it; the first use of a new value interns it and
+  creates a variant, which, like any structural change, belongs on the main thread or in an exclusive system.
+* **Hooks** in shared files: `WorldOps` (`DestroyWorld`, `AddComponent`, `ChangeComponentForQuery`, `GetOrCreateQuery`
+  split into `NewQuery`, `FreeQuery`, `Matches`; `BuildEdge` and `FreeQuery` made public), `EcbOps.PlayGroup`,
+  `NativeWorld` (`GetComponent`/`TryGetComponent`/`SetComponent` guards, `CreateEntity<T1..T4>`), `SystemScheduler.RefreshQueries`, `QueryDesc` (`partial`,
+  filter fields, `Normalize`/`EqualsNormalized`/`MaxTypeIndex`), `Data.cs` (`QueryData` variant fields, store hashes).
+  The rest is in `Internal/SharedOps.cs`, `NativeWorld.SharedComponents.cs`, `Query.SharedComponents.cs`,
+  `ChunkView.SharedComponents.cs` and `EntityCommandBuffer.SharedComponents.cs`.
