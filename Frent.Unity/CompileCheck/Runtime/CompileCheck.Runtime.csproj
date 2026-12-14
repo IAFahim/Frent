@@ -8,6 +8,9 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <AssemblyName>Frent.Native.Unity</AssemblyName>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- Unity defines ENABLE_UNITY_COLLECTIONS_CHECKS in the Editor; build.sh compiles both with and without it. -->
+    <UnityCollectionsChecks Condition="'$(UnityCollectionsChecks)' == ''">true</UnityCollectionsChecks>
+    <DefineConstants Condition="'$(UnityCollectionsChecks)' == 'true'">$(DefineConstants);ENABLE_UNITY_COLLECTIONS_CHECKS</DefineConstants>
     <FrentNativeProject>$(MSBuildThisFileDirectory)../../../Frent.Native/Frent.Native.csproj</FrentNativeProject>
     <UseRealFrentNative Condition="'$(UseRealFrentNative)' == ''">false</UseRealFrentNative>
   </PropertyGroup>

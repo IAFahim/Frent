@@ -6,11 +6,19 @@ namespace Frent.Native.UnityBridge
 {
     [BurstCompile]
     public unsafe struct ForEachJob<TJob, T1> : IJobParallelFor
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
+        , IFrentSafetyJob
+#endif
         where TJob : unmanaged, IForEach<T1>
         where T1 : unmanaged
     {
         [NativeDisableUnsafePtrRestriction] public TJob* JobData;
         [NativeDisableUnsafePtrRestriction] public NativeQuery* Query;
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
+        public FrentJobSafetySlots Safety;
+
+        void IFrentSafetyJob.SetSafety(in FrentJobSafetySlots slots) => Safety = slots;
+#endif
         public ComponentType Column1;
         public uint ChangeVersion;
 
@@ -28,12 +36,20 @@ namespace Frent.Native.UnityBridge
 
     [BurstCompile]
     public unsafe struct ForEachJob<TJob, T1, T2> : IJobParallelFor
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
+        , IFrentSafetyJob
+#endif
         where TJob : unmanaged, IForEach<T1, T2>
         where T1 : unmanaged
         where T2 : unmanaged
     {
         [NativeDisableUnsafePtrRestriction] public TJob* JobData;
         [NativeDisableUnsafePtrRestriction] public NativeQuery* Query;
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
+        public FrentJobSafetySlots Safety;
+
+        void IFrentSafetyJob.SetSafety(in FrentJobSafetySlots slots) => Safety = slots;
+#endif
         public ComponentType Column1;
         public ComponentType Column2;
         public uint ChangeVersion;
@@ -54,6 +70,9 @@ namespace Frent.Native.UnityBridge
 
     [BurstCompile]
     public unsafe struct ForEachJob<TJob, T1, T2, T3> : IJobParallelFor
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
+        , IFrentSafetyJob
+#endif
         where TJob : unmanaged, IForEach<T1, T2, T3>
         where T1 : unmanaged
         where T2 : unmanaged
@@ -61,6 +80,11 @@ namespace Frent.Native.UnityBridge
     {
         [NativeDisableUnsafePtrRestriction] public TJob* JobData;
         [NativeDisableUnsafePtrRestriction] public NativeQuery* Query;
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
+        public FrentJobSafetySlots Safety;
+
+        void IFrentSafetyJob.SetSafety(in FrentJobSafetySlots slots) => Safety = slots;
+#endif
         public ComponentType Column1;
         public ComponentType Column2;
         public ComponentType Column3;
@@ -84,11 +108,19 @@ namespace Frent.Native.UnityBridge
 
     [BurstCompile]
     public unsafe struct ForEachWithEntityJob<TJob, T1> : IJobParallelFor
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
+        , IFrentSafetyJob
+#endif
         where TJob : unmanaged, IForEachWithEntity<T1>
         where T1 : unmanaged
     {
         [NativeDisableUnsafePtrRestriction] public TJob* JobData;
         [NativeDisableUnsafePtrRestriction] public NativeQuery* Query;
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
+        public FrentJobSafetySlots Safety;
+
+        void IFrentSafetyJob.SetSafety(in FrentJobSafetySlots slots) => Safety = slots;
+#endif
         public ComponentType Column1;
         public uint ChangeVersion;
 
@@ -107,12 +139,20 @@ namespace Frent.Native.UnityBridge
 
     [BurstCompile]
     public unsafe struct ForEachWithEntityJob<TJob, T1, T2> : IJobParallelFor
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
+        , IFrentSafetyJob
+#endif
         where TJob : unmanaged, IForEachWithEntity<T1, T2>
         where T1 : unmanaged
         where T2 : unmanaged
     {
         [NativeDisableUnsafePtrRestriction] public TJob* JobData;
         [NativeDisableUnsafePtrRestriction] public NativeQuery* Query;
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
+        public FrentJobSafetySlots Safety;
+
+        void IFrentSafetyJob.SetSafety(in FrentJobSafetySlots slots) => Safety = slots;
+#endif
         public ComponentType Column1;
         public ComponentType Column2;
         public uint ChangeVersion;

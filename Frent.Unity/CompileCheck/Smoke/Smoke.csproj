@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Runs the com.frent.native EditMode tests on .NET against the real Frent.Native, with working fakes of the few Unity
+    APIs they reach (jobs run synchronously on the calling thread, no Burst, no job safety). It checks the glue's logic
+    (job blocks, wrappers, system graph, command buffer playback), not Unity's behaviour. `build.sh smoke` runs it.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>9</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <DefineConstants Condition="'$(UnityCollectionsChecks)' == 'true'">$(DefineConstants);ENABLE_UNITY_COLLECTIONS_CHECKS</DefineConstants>
+    <FrentNativeProject Condition="'$(FrentNativeProject)' == ''">$(MSBuildThisFileDirectory)../../../Frent.Native/Frent.Native.csproj</FrentNativeProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="*.cs" />
+    <Compile Include="../../com.frent.native/Runtime/**/*.cs" />
+    <Compile Include="../../com.frent.native/Tests/Editor/**/*.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(FrentNativeProject)" SetTargetFramework="TargetFramework=net8.0" />
+  </ItemGroup>
+</Project>

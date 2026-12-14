@@ -89,7 +89,7 @@ namespace Frent.Native.UnityBridge.PlayModeTests
             int lastWitness = 1;
             while (Time.realtimeSinceStartup < giveUpAtRealtime)
             {
-                JobHandle scheduled = witnesses.ScheduleBurst(witnessJob);
+                JobHandle scheduled = witnesses.ScheduleBurst(witnessJob, frentWorld.World);
                 scheduled.Complete();
                 lastWitness = frentWorld.World.GetComponent<PlayModeTestBurstWitness>(firstWitness).RanManaged;
                 if (lastWitness == 0)

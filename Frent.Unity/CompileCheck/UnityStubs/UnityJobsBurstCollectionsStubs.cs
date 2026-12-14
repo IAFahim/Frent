@@ -11,6 +11,7 @@ namespace Unity.Jobs
         public void Complete() => throw new NotImplementedException();
         public bool IsCompleted => throw new NotImplementedException();
         public static JobHandle CombineDependencies(JobHandle job0, JobHandle job1) => throw new NotImplementedException();
+        public static JobHandle CombineDependencies(JobHandle job0, JobHandle job1, JobHandle job2) => throw new NotImplementedException();
         public static void ScheduleBatchedJobs() => throw new NotImplementedException();
     }
 
@@ -69,12 +70,45 @@ namespace Unity.Collections
         Persistent = 4,
         AudioKernel = 5,
     }
+
+    [AttributeUsage(AttributeTargets.Field | AttributeTargets.Parameter | AttributeTargets.ReturnValue)]
+    public sealed class ReadOnlyAttribute : Attribute { }
+
+    [AttributeUsage(AttributeTargets.Field)]
+    public sealed class NativeDisableParallelForRestrictionAttribute : Attribute { }
 }
 
 namespace Unity.Collections.LowLevel.Unsafe
 {
     [AttributeUsage(AttributeTargets.Field)]
     public sealed class NativeDisableUnsafePtrRestrictionAttribute : Attribute { }
+
+    [AttributeUsage(AttributeTargets.Struct)]
+    public sealed class NativeContainerAttribute : Attribute { }
+
+    [AttributeUsage(AttributeTargets.Field)]
+    public sealed class NativeSetThreadIndexAttribute : Attribute { }
+
+    public enum EnforceJobResult
+    {
+        AllJobsAlreadySynced = 0,
+        DidSyncRunningJobs = 1,
+        HandleWasAlreadyDeallocated = 2,
+    }
+
+    // Unity.Collections.LowLevel.Unsafe.AtomicSafetyHandle: only the public static members the glue calls.
+    public struct AtomicSafetyHandle
+    {
+        public static AtomicSafetyHandle Create() => throw new NotImplementedException();
+        public static void Release(AtomicSafetyHandle handle) => throw new NotImplementedException();
+        public static void CheckReadAndThrow(AtomicSafetyHandle handle) => throw new NotImplementedException();
+        public static void CheckWriteAndThrow(AtomicSafetyHandle handle) => throw new NotImplementedException();
+        public static void CheckDeallocateAndThrow(AtomicSafetyHandle handle) => throw new NotImplementedException();
+        public static void CheckExistsAndThrow(AtomicSafetyHandle handle) => throw new NotImplementedException();
+        public static EnforceJobResult EnforceAllBufferJobsHaveCompletedAndRelease(AtomicSafetyHandle handle) => throw new NotImplementedException();
+        public static int NewStaticSafetyId<T>() => throw new NotImplementedException();
+        public static void SetStaticSafetyId(ref AtomicSafetyHandle handle, int staticSafetyId) => throw new NotImplementedException();
+    }
 
     public static unsafe class UnsafeUtility
     {

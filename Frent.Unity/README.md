@@ -7,13 +7,18 @@ on Unity's job system with Burst. It gives you:
 - `ForEachJob<TJob, T1..T3>` and `ForEachWithEntityJob<TJob, T1..T2>`: per-row wrappers for `IForEach<...>` and
   `IForEachWithEntity<...>`. They mark the written columns changed with the world version read when you schedule.
 - Extension methods on `NativeQuery`: `ScheduleBurst`, `RunBurst`, `ScheduleForEach<TJob, T1..T3>`,
-  `ScheduleForEachWithEntity<TJob, T1..T2>`. Each returns a `JobHandle`, except `RunBurst`, which runs at once on the
-  calling thread.
+  `ScheduleForEachWithEntity<TJob, T1..T2>`. Each takes the query's `NativeWorld` and returns a `JobHandle`, except
+  `RunBurst`, which runs at once on the calling thread. Chunk jobs see Unity's worker index in `ChunkView.ThreadIndex`.
+- `FrentJobSafety`: Unity's `AtomicSafetyHandle` per world and component type, so that the Editor's job debugger reports
+  two jobs that race on a component, and checks for structural changes, playback and dispose while jobs run (see Safety).
+- `FrentSystemGroup` and `IFrentJobSystem`: systems that schedule Unity jobs, chained with `JobHandle` dependencies from
+  Frent.Native's `SystemDesc` dependency graph, each with a command buffer played back at the sync point.
 - `FrentUnityAllocator`: Burst function pointers over `UnsafeUtility.Malloc/Free(Persistent)`, passed to
   `NativeWorld.Create(int, NativeAllocator)`, so that the core never calls a .NET allocator from a job.
-- `FrentWorldBehaviour`: a MonoBehaviour that owns one `NativeWorld`, runs a sync point at the start of every frame
-  (complete the jobs you registered, play back and dispose the command buffers you asked it for, then
-  `IncrementVersion`), and disposes the world in `OnDestroy`.
+- `FrentWorldBehaviour`: a MonoBehaviour that owns one `NativeWorld` and a `FrentSystemGroup`, schedules the systems in
+  `LateUpdate`, runs the sync point (complete the jobs, play the command buffers back) either at the start of the next
+  frame or at the end of this one (`FrentPlayerLoop` adds a step at the end of `PostLateUpdate`), and disposes
+  everything in `OnDestroy`.
 
 Nothing here comes from Unity's Entities, Collections or Burst package sources. The glue only calls Unity's public APIs.
 
@@ -29,13 +34,15 @@ Frent.Unity/
     Runtime/Plugins/           put Frent.Native.dll here (see its README.md)
     Tests/Editor/              EditMode tests (asmdef Frent.Native.Unity.Tests.Editor)
     Tests/Runtime/             PlayMode tests (asmdef Frent.Native.Unity.Tests)
-    Samples~/BurstMovement/    one sample, imported from the Package Manager
+    Samples~/BurstMovement/    ForEach and chunk jobs by hand, imported from the Package Manager
+    Samples~/JobSystems/       three systems (two independent, one dependent), end-of-frame sync
   com.frent.views/             a second UPM package: Burst jobs over an ordinary Frent World (see "Frent World views")
     package.json
     Runtime/                   Frent.Views.Unity.asmdef and the glue
     Runtime/Plugins/           put Frent.dll and its dependencies here (see its README.md)
     Tests/Editor/              EditMode tests (asmdef Frent.Views.Unity.Tests.Editor)
   CompileCheck/                .NET projects that compile the package without Unity (outside the package on purpose)
+  .gitignore                   un-ignores the Samples~ folders (the root .gitignore ignores "*~")
 ```
 
 The package roots are `com.frent.native/` and `com.frent.views/`, not `Frent.Unity/`, so that Unity never imports
@@ -105,8 +112,9 @@ and the Package Manager imports it (Frent Native for Unity > Samples > Burst Mov
 3. Every frame `FrentWorldBehaviour.Update` runs first (execution order -10000): it completes last frame's jobs, plays
    back last frame's command buffers and increments the world version.
 4. `BurstMovementSample.Update` then schedules `MoveByVelocityThisFrame` with
-   `ScheduleForEach<MoveByVelocityThisFrame, SamplePosition, SampleVelocity>`, then schedules `DespawnOutsideRadius`
-   with `ScheduleBurst`, which depends on the move and records destroys through
+   `ScheduleForEach<MoveByVelocityThisFrame, SamplePosition, SampleVelocity>(job, world)`, then schedules
+   `DespawnOutsideRadius` with `ScheduleBurst(job, world, access, moved)`, which depends on the move, declares that it
+   only reads `SamplePosition`, and records destroys through
    `CreateCommandBufferPlayedBackAtSyncPoint().AsParallelWriter()` with `sortKey = chunkIndexInQuery`.
 5. It hands the last `JobHandle` to `CompleteAtSyncPoint`. The jobs run while the frame renders; the destroys apply at
    step 3 of the next frame.
@@ -114,6 +122,61 @@ and the Package Manager imports it (Frent Native for Unity > Samples > Burst Mov
 
 To sync at another point in the frame, call `CompleteJobsAndPlayBackCommandBuffers()` yourself. Read component data
 on the main thread only after it.
+
+## Systems on Unity's job system
+
+`Samples~/JobSystems/JobSystemsSample.cs` is the complete example. A system is a struct:
+
+```csharp
+public struct MovementSystem : IFrentJobSystem
+{
+    NativeQuery movers;
+    public static SystemDesc Access => default(SystemDesc).Write<Position>().Write<Velocity>();
+
+    public void OnCreate(ref FrentSystemContext c) => movers = c.World.Query().With<Position>().With<Velocity>().Build();
+
+    public JobHandle OnUpdate(ref FrentSystemContext c)
+        => movers.ScheduleForEach<Integrate, Position, Velocity>(new Integrate { DeltaTime = c.DeltaTime }, c.World, c.Dependency);
+
+    public void OnDestroy(ref FrentSystemContext c) { }
+}
+
+SystemId movement = frentWorld.Systems.Add(new MovementSystem(), MovementSystem.Access);
+SystemId aging    = frentWorld.Systems.Add(new AgingSystem(), AgingSystem.Access);       // writes Lifetime only
+SystemId despawn  = frentWorld.Systems.Add(new DespawnSystem(), DespawnSystem.Access);   // reads Position, Lifetime
+```
+
+- The graph is Frent.Native's: `FrentSystemGroup` registers every `SystemDesc` in a `SystemScheduler` and reads
+  `GetDependencies`; it never starts the scheduler's .NET thread-pool runner. Two systems conflict when either is
+  exclusive or one writes a type the other reads or writes; a conflicting pair runs in registration order, everything
+  else runs at the same time. `SystemDesc.After(id)` adds an edge. In the sample, Movement and Aging run in parallel and
+  Despawn waits for both (`GetDependencies(despawn)` is `[movement, aging]`).
+- Each frame, in `FrentWorldBehaviour.LateUpdate`, `FrentSystemGroup.Update` calls `OnUpdate` of every system in
+  registration order on the main thread. `context.Dependency` is the combined handle of the systems it depends on plus
+  the jobs registered with `CompleteAtSyncPoint` so far; the system schedules from it and returns its last handle.
+- `context.CommandBuffer` is the system's own buffer. Record from jobs through `AsParallelWriter()` (and
+  `ForThread(chunk.ThreadIndex)` for a lock-free per-worker buffer). The sync point plays every system's buffer back in
+  registration order, after every job, then the behaviour's own buffers. Buffers keep their memory between frames.
+- Pass `context.Access` to `ScheduleBurst(job, world, context.Access, context.Dependency)` so that the job safety checks
+  see the same access as the graph. A ForEach always writes every type it passes by ref: declare those as writes.
+- An exclusive system (`default(SystemDesc).Exclusive()`) is a sync point inside the frame: the group completes every
+  earlier system's jobs before its `OnUpdate`, which may then change the world's structure on the main thread.
+- Without a `FrentWorldBehaviour`, drive a `FrentSystemGroup` yourself: `Update(deltaTime, inputDependency)` once, then
+  `CompleteAndPlayBack()` before the next `Update` (it throws otherwise), `Dispose()` before the world.
+
+### The frame with a `FrentWorldBehaviour`
+
+| When | What |
+|---|---|
+| `Update`, execution order -10000 | sync point if still pending; `IncrementVersion` |
+| other scripts' `Update` | main-thread work on the world: create, destroy, read, schedule jobs registered with `CompleteAtSyncPoint` |
+| `LateUpdate`, -10000 | `Systems.Update`: every system schedules its jobs |
+| end of `PostLateUpdate` (`SyncPoint = EndOfFrame`) | sync point: complete, play back systems' buffers, then the behaviour's |
+| next frame's `Update`, -10000 (`SyncPoint = StartOfNextFrame`, the default) | the same sync point, later: jobs overlap rendering and the next frame's `FixedUpdate` |
+
+`EndOfFrame` adds one entry, `FrentPlayerLoop.FrentEndOfFrameSync`, as the last step of the `PostLateUpdate` phase,
+while at least one behaviour uses it, and removes it when the last one unregisters (disable or destroy). Exceptions in it
+are logged with `Debug.LogException`, one behaviour at a time.
 
 ## Burst rules for your job structs
 
@@ -137,8 +200,8 @@ on the main thread only after it.
   `AddComponent`, `DestroyEntity` on the world) happen on the main thread, after the jobs that touch the world are
   complete.
 - Exceptions thrown in `Execute` must have constant messages.
-- Do not schedule two jobs that write the same component on the same entities without chaining them with
-  `dependsOn`. Nothing detects that race (see Safety).
+- Do not schedule two jobs that write the same component without chaining them with `dependsOn`. In the Editor the job
+  debugger reports it at the second schedule (see Safety); in a player nothing does.
 - A wrapper copies your job struct once per chunk. Fields you change in `Execute` do not carry over to other chunks
   and are not visible after the job.
 - Each schedule allocates one `TempJob` block (your job struct and the query) and frees it in a small job that runs after
@@ -149,16 +212,49 @@ on the main thread only after it.
 
 ## Safety
 
-Unity's `AtomicSafetyHandle` is not wired into Frent.Native in this version. In practice:
+With `ENABLE_UNITY_COLLECTIONS_CHECKS` (the Editor, with Jobs > Burst > Safety Checks on), `FrentJobSafety` hooks
+Frent.Native worlds into Unity's job safety system:
 
-- Unity reports no race between two jobs that write the same Frent component, no read of data a running job writes, and
-  no structural change while a job runs. Each of these is a data race or a use-after-free, not an exception.
-- Disposing the world (or destroying `FrentWorldBehaviour`) while a job you did not register with
-  `CompleteAtSyncPoint` still runs is a use-after-free.
+- Per world, created lazily: one `AtomicSafetyHandle` per component type, one structural handle, one exclusive handle.
+  Worlds are told apart by `world.EmptyArchetype` (REQUIRED_CORE_API.md D4).
+- Every wrapper job carries a `FrentJobSafetySlots` field: `[NativeContainer]` tokens that Unity's job reflection
+  registers. Every job reads the structural handle; a non-exclusive job reads the exclusive handle; each component type
+  it reads is a `[ReadOnly]` token, each type it writes a writable token. Unity then refuses, at `Schedule`, a job that
+  writes a type another scheduled, not completed job of the same world reads or writes (or reads a type another writes)
+  unless that job is in its `dependsOn`. The message names the job, the component type and the slot, for example
+  "... writes to the Position ForEachJob`3.Safety.Write0".
+- Access sets: a ForEach writes the types it passes by ref and reads its query's other All/Any types. A chunk job
+  (`ScheduleBurst`, `RunBurst`) writes every All/Any type of its query unless you pass a `SystemDesc` with what it really
+  touches; do that for read-only jobs, or Unity reports false conflicts between readers. Types reached through a
+  `ComponentLookup<T>` are invisible to the query: declare them (`additionalAccess` on the ForEach overloads). More than
+  16 read types or 8 written types, or `Exclusive()`, make the job exclusive: it conflicts with every job of the world.
+- Structural changes: `FrentJobSafety.CheckStructuralChange(world)` throws while any job of the world is scheduled and
+  not completed (Unity's `CheckWriteAndThrow` on the structural handle, so the message names the job). The glue calls it
+  at the sync point (so a job you scheduled but never handed to `CompleteAtSyncPoint` is reported there), in
+  `FrentJobSafety.PlayBack`, in `FrentSystemGroup.Add` and `CompleteAndPlayBack`. `FrentJobSafety.DisposeWorld` throws
+  instead of freeing a world a job still uses (the world leaks; a use-after-free does not happen). Call
+  `CheckStructuralChange` before structural changes you make on the main thread outside `Update`.
+- What it cannot see: a structural change made directly on the core (`world.CreateEntity`, `AddComponent`,
+  `commands.Playback`, ...) while a job runs, because the core calls nobody (D1 asks for a hook). Best effort until then:
+  each schedule and check compares the world's entity, archetype and chunk counts with those at the last schedule while
+  that job has not finished, and throws if they changed. It misses changes that keep all four counts, and changes made
+  after the job finished but before it was completed.
+- Main-thread reads and writes of component data while a job runs are not intercepted either (the core's
+  `GetComponent` knows nothing of Unity). `FrentJobSafety.CheckReadComponent/CheckWriteComponent(world, type)` do the
+  check when you call them.
+- Without the define (players, or Safety Checks off) every `Check*` call is compiled out, the wrappers have no safety
+  fields and schedule exactly as before. `FrentJobSafety.Enabled` says which build you are in.
+- Each schedule with checks on creates and releases a few spare handles (unused writable slots must not alias), and
+  keeps one combined `JobHandle` per world for the best-effort check. Editor only.
+
+Still true in every build:
+
 - Every pointer field in the wrapper job structs carries `[NativeDisableUnsafePtrRestriction]`, which Unity requires for
-  raw pointers in job structs. That attribute switches Unity's check off; it does not make the access safe.
+  raw pointers in job structs. That attribute switches Unity's check off for that field; the safety tokens are what Unity
+  checks.
 - With `FRENT_NATIVE_CHECKS` (a Debug build of Frent.Native) the core still checks indices, entity liveness and
   read-only lookups inside jobs.
+- `com.frent.views` (managed Frent worlds) has no safety integration yet.
 
 ## What only Unity can verify
 
@@ -179,6 +275,21 @@ Frent.Native's API. It does not prove any of the following, which need a Unity r
 7. No `TempJob` leak warnings and no native leaks after Play mode ends.
 8. Real performance: the per-chunk job copy, `innerloopBatchCount` 1 (one 16 KiB chunk per work item) and the per-schedule
    `TempJob` block are the right trade-offs.
+9. Unity's job reflection finds the `[NativeContainer]` tokens nested in `FrentJobSafetySlots` (a struct field of the
+   wrapper), honours `[ReadOnly]` and `[NativeDisableParallelForRestriction]` on them, accepts a token type that holds
+   only `m_Safety`, and accepts a handle released right after `Schedule` (the spare write slots), as
+   `NativeArray.Dispose(JobHandle)` does.
+10. Unity reports exactly the conflicts the EditMode safety tests expect, with `InvalidOperationException`, and the
+    reflection-made static safety ids name component types in its messages.
+11. Burst compiles the wrappers with the safety field (checks on) and without it (checks off), and `[NativeSetThreadIndex]`
+    gives indices below 128 so that `ForThread` binds.
+12. The player-loop entry runs once per frame at the end of `PostLateUpdate`, also with Enter Play Mode Options (no
+    domain reload), and leaves the player loop clean when the last behaviour goes.
+
+`CompileCheck/build.sh smoke` runs the EditMode tests on .NET against the real core with working fakes of the Unity API
+and a small model of the safety rules (`CompileCheck/Smoke/UnityFakes.cs`). It checks the glue's own logic (job blocks
+freed after refused schedules, access sets, exclusive slots, no aliasing writable tokens, the systems graph and
+playback). It is a model written from the documented rules, not Unity: items 9 to 12 still need the Editor.
 
 ## Verification checklist (in a Unity project)
 
@@ -193,7 +304,8 @@ The commands use `scripts/unity-batch.sh` from the owner's unity-cli-skill repo
    Frent.Unity/CompileCheck/build.sh real    # against a temporary copy of ../Frent.Native
    ```
 
-   Expect `ok` on both projects for each mode.
+   Expect `ok` on both projects with collections checks true and false, and on the two views projects, for each mode.
+   Optionally `build.sh smoke` (see Compile check details).
 
 2. Build and copy the DLL (Install step 1). Make one scratch project on the newest Unity 7 editor and point its manifest
    at the package with `file:` and `testables` (Install step 2). Do not copy the package into the project.
@@ -219,8 +331,11 @@ The commands use `scripts/unity-batch.sh` from the owner's unity-cli-skill repo
    unity-batch.sh /abs/scratch EditMode
    ```
 
-   Expect `total="4" passed="4"`: ForEach movement over 5000 entities, parallel destroy through a command buffer,
-   every chunk index visited, empty query.
+   Expect `total="20" passed="20"`: 4 chunk-job tests (ForEach movement over 5000 entities, parallel destroy through a
+   command buffer, every chunk index visited, empty query), 12 job-safety tests and 4 system-group tests. The 13
+   safety tests (12 plus one system-group test) need Jobs > Burst > Safety Checks on; with it off they report as
+   ignored, not passed. Then switch Safety Checks off and run EditMode again: expect `passed="7"` and 13 skipped, which
+   proves the no-checks build schedules and runs the same jobs.
 
 5. PlayMode tests:
 
@@ -228,8 +343,10 @@ The commands use `scripts/unity-batch.sh` from the owner's unity-cli-skill repo
    unity-batch.sh /abs/scratch PlayMode
    ```
 
-   Expect `total="2" passed="2"`: the sync point plays a command buffer back at the next frame and disposes the world
-   on destroy, and the Burst witness. The witness first runs the job managed through `RunChunks` and must read 1 (the
+   Expect `total="4" passed="4"`: the sync point plays a command buffer back at the next frame and disposes the world
+   on destroy; the Burst witness; the end-of-frame sync point (a probe that runs before `FrentWorldBehaviour.Update` sees
+   the entity still alive with `StartOfNextFrame` and already destroyed with `EndOfFrame`, and the player-loop entry is
+   gone after the behaviour); systems scheduled in `LateUpdate` whose command buffer applies at the sync point. The witness first runs the job managed through `RunChunks` and must read 1 (the
    negative control), then schedules it through `ChunkJobParallel` for up to 60 s of wall-clock time until it reads 0
    (Burst ran it). A cold Burst cache can fail it once; run the step again before you debug.
 
@@ -243,17 +360,30 @@ The commands use `scripts/unity-batch.sh` from the owner's unity-cli-skill repo
    Expect no lines. On Linux, `Burst is disabled for` means a job reached a BCL extern (`libSystem.Native`); find it with
    `strings Library/BurstCache/JIT/*.so | grep '#dllimport'`.
 
-7. The sample: in the Editor, Package Manager > Frent Native for Unity > Samples > Burst Movement > Import. Add a
-   GameObject with Frent World and one with Burst Movement Sample, drag the first into the sample's Frent World field,
-   press Play. In the Profiler's Timeline the `ForEachJob` and `ChunkJobParallel` entries must show as Burst jobs.
-   Exit Play mode and check the Console for leak messages.
+7. The samples: in the Editor, Package Manager > Frent Native for Unity > Samples > Burst Movement > Import (and Job
+   Systems). Add a GameObject with Frent World and one with Burst Movement Sample, drag the first into the sample's Frent
+   World field, press Play. In the Profiler's Timeline the `ForEachJob` and `ChunkJobParallel` entries must show as Burst
+   jobs. Exit Play mode and check the Console for leak messages. For Job Systems, do the same with Job Systems Sample:
+   the Console logs that Despawn depends on 2 systems; in the Timeline the two `ForEachJob` entries (Movement, Aging) of
+   one frame overlap, `ChunkJobParallel` (Despawn) starts after both, and `FrentEndOfFrameSync` appears at the end of
+   `PostLateUpdate`. The entity count (Profiler or a debugger) levels off at about spawnPerFrame x lifetime x frame rate.
 
-8. Players: build a Standalone player with IL2CPP, and on Unity 7 another with CoreCLR, from a scene that holds the
+8. Job safety by hand (Safety Checks on), in a scratch script in the project, each in Play mode:
+   - schedule `ScheduleForEach<..., Position, ...>` twice in one `Update` without `dependsOn`: the Console shows
+     `InvalidOperationException` naming `ForEachJob` and the Position type, thrown by the second schedule;
+   - schedule a job and do not hand it to `CompleteAtSyncPoint`: the next sync point throws, naming the job;
+   - schedule a job and call `world.CreateEntity` before completing it, then schedule another job on the world in the
+     same frame: the second schedule throws the Frent "structure ... changed while jobs ... were still running" message
+     (best effort: it needs the first job still running, so give it enough entities);
+   - destroy the Frent World GameObject while an unregistered job runs: `DisposeWorld` throws, nothing crashes.
+   Then switch Safety Checks off and repeat the first case: no exception (and a real race; do not ship that).
+
+9. Players: build a Standalone player with IL2CPP, and on Unity 7 another with CoreCLR, from a scene that holds the
    sample. Create that scene and run the build from an editor script in the scratch project's `Assets/Editor` with
    `-executeMethod`, never by hand-writing scene files. Run each player with `-batchmode -nographics -logFile` and check
    the log for exceptions and for `ExecutionEngineException` or missing-method errors on the wrapper jobs.
 
-9. Delete the scratch project's `Builds/` and `Library/Bee` when you are done.
+10. Delete the scratch project's `Builds/` and `Library/Bee` when you are done.
 
 ## Frent World views (`com.frent.views`)
 
@@ -302,8 +432,9 @@ Rules, on top of "Burst rules for your job structs" above:
 - Archetypes created after the view are not in it.
 - Read `Component<T>.ID` and call `GetComponentLookup<T>` on the main thread; jobs use only the captured values.
 - Dispose views and lookups on the main thread, before the world. Copies share one block; dispose one of them once.
-- Frent's own safety (the world's structural-change lock during queries) does not see jobs. Nothing detects two jobs
-  writing the same component or a structural change while a job runs.
+- Frent's own safety (the world's structural-change lock during queries) does not see jobs, and `FrentJobSafety`
+  covers Frent.Native worlds only. For views, nothing detects two jobs writing the same component or a structural
+  change while a job runs.
 
 Install: build `Frent` for netstandard2.1 and copy `Frent.dll` and its dependencies into
 `com.frent.views/Runtime/Plugins` (its README.md lists them), then add the package as in "Install" above with
@@ -317,19 +448,31 @@ four EditMode tests in `com.frent.views/Tests/Editor` (expect `passed="4"`).
 ## Compile check details
 
 `CompileCheck/` has six .NET projects, all netstandard2.1 with `LangVersion` 9 (Unity's C# version) and
-`TreatWarningsAsErrors`:
+`TreatWarningsAsErrors`, plus the `Smoke` runner:
 
 - `UnityStubs`: the Unity, Burst, Collections and NUnit types the glue uses, written from their public API shape with
   empty or throwing bodies.
-- `FrentNativeContractStub` (assembly name `Frent.Native`): signatures only. `Contract.cs` follows `DESIGN.md`,
-  `AlreadyInCore.cs` mirrors core members that are not in the design document, and `ProposedApi.cs` holds the members
-  `REQUIRED_CORE_API.md` asked for before the core added them.
+- `FrentNativeContractStub` (assembly name `Frent.Native`): signatures only. `Contract.cs` follows `DESIGN.md`'s public
+  API (including `ChunkEntities`, `ChunkView.ThreadIndex`, `ScheduleParallelForEach`, the systems API and
+  `ParallelWriter.ForThread`), and `AlreadyInCore.cs` mirrors core members the glue uses that the design document does
+  not list (REQUIRED_CORE_API.md A2, A3, E2).
 - `Runtime/CompileCheck.Runtime.csproj` (assembly name `Frent.Native.Unity`): compiles `com.frent.native/Runtime/**/*.cs`.
-- `TestsAndSamples/CompileCheck.TestsAndSamples.csproj`: compiles the EditMode tests, PlayMode tests and the sample
+- `TestsAndSamples/CompileCheck.TestsAndSamples.csproj`: compiles the EditMode tests, PlayMode tests and both samples
   against the Runtime assembly.
+- Both are built twice by `build.sh`, with `ENABLE_UNITY_COLLECTIONS_CHECKS` (as the Editor compiles them) and without
+  (as a player does): `-p:UnityCollectionsChecks=true|false`.
+- `Smoke/Smoke.csproj` (net8.0 console, `build.sh smoke` only): the Runtime sources and EditMode tests with working Unity
+  fakes, run against a copy of the real core, with and without the define. Expect `passed 20` and `passed 7, ignored 13`,
+  and 0 `UnsafeUtility` blocks left.
 - `ViewsRuntime/CompileCheck.ViewsRuntime.csproj` (assembly name `Frent.Views.Unity`) and
   `ViewsTests/CompileCheck.ViewsTests.csproj`: compile `com.frent.views` against the `Frent` project itself
   (netstandard2.1), in both `stub` and `real` mode.
 
-`build.sh real` copies `../Frent.Native` without `bin` and `obj` to a temporary folder and builds against that copy, so
-the check never writes into the core's folder.
+`build.sh real` and `build.sh smoke` copy `../Frent.Native` without `bin` and `obj` to a temporary folder and build
+against that copy, so the check never writes into the core's folder.
+
+The Unity stubs follow Unity's public scripting API (signatures only): `AtomicSafetyHandle` (`Create`, `Release`,
+`CheckReadAndThrow`, `CheckWriteAndThrow`, `CheckDeallocateAndThrow`, `NewStaticSafetyId<T>`, `SetStaticSafetyId`),
+`NativeContainerAttribute`, `NativeSetThreadIndexAttribute`, `ReadOnlyAttribute`,
+`NativeDisableParallelForRestrictionAttribute`, `UnityEngine.LowLevel.PlayerLoop`/`PlayerLoopSystem`, the
+`UnityEngine.PlayerLoop` phase types, `RuntimeInitializeOnLoadMethodAttribute`. None comes from Unity package sources.
