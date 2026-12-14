@@ -508,6 +508,44 @@ public unsafe class TransformSystemTests : WorldTest
     }
 
     [Test]
+    public void WritesAfterTheUpdateAtTheSameVersionAreSeen()
+    {
+        // later systems of a frame, or command buffer playback, write at the version the transform update ran at
+        var rng = new Random(22);
+        Entity a = Node(rng, default), b = Node(rng, a);
+        Update();
+        Update();
+        World.SetComponent(a, LocalTransform.FromPosition(9, 9, 9)); // same GlobalVersion as the last update
+        var ecb = World.CreateCommandBuffer();
+        Entity late = ecb.CreateEntity(World.GetOrCreateArchetype(ComponentType<LocalTransform>.Value, ComponentType<LocalToWorld>.Value));
+        ecb.SetComponent(late, LocalTransform.FromPosition(4, 5, 6));
+        ecb.AddComponent(late, new Parent { Value = b });
+        ecb.Playback(ref World);
+        ecb.Dispose();
+        Update();
+        CheckInvariants();
+        CheckAgainstReference();
+        Assert.That(World.GetComponent<LocalToWorld>(b).Position.x, Is.GreaterThan(5f));
+    }
+
+    [Test]
+    public void SteadyUpdatesDoNotAllocate()
+    {
+        var rng = new Random(23);
+        var all = BuildForest(World, rng, 200, 3);
+        for (int i = 0; i < 4; i++) Update();
+        var options = ScheduleOptions.Threads(1);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 20; i++)
+        {
+            World.SetComponent(all[i * 7 % all.Count], LocalTransform.FromPosition(i, 0, 0));
+            Update(options);
+        }
+        Assert.That(GC.GetAllocatedBytesForCurrentThread() - before, Is.Zero);
+        CheckAgainstReference();
+    }
+
+    [Test]
     public void DeepChain()
     {
         var rng = new Random(17);
