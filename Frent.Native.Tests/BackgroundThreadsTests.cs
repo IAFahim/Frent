@@ -48,10 +48,11 @@ public class BackgroundThreadsTests
     {
         var c = new Counter();
         for (int i = 0; i < 64; i++) BackgroundThreads.Post(c); // starts the threads and grows nothing further
+        var zero = Is.EqualTo(0); // Keep the boxed expected value out of the measured interval.
         long before = GC.GetAllocatedBytesForCurrentThread();
         for (int i = 0; i < 64; i++) BackgroundThreads.Post(c);
         long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
-        Assert.That(bytes, Is.EqualTo(0));
+        Assert.That(bytes, zero);
     }
 }
 #endif
