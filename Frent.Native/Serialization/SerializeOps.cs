@@ -158,7 +158,9 @@ namespace Frent.Native
                         types.Add(TypeIdentity.Get(ti));
                     }
                     TypeIdentity id = types[fid];
-                    estimate += (long)s.Count * ((id.Kind & TypeIdentity.KindBuffer) != 0 ? sizeof(int) : id.Size);
+                    if ((id.Kind & TypeIdentity.KindShared) != 0) estimate += id.Size + 8;
+                    else if ((id.Kind & TypeIdentity.KindChunk) != 0) estimate += (long)(s.Runs.Count + 1) * (id.Size + 16);
+                    else estimate += (long)s.Count * ((id.Kind & TypeIdentity.KindBuffer) != 0 ? sizeof(int) : id.Size);
                 }
             }
 
@@ -169,7 +171,18 @@ namespace Frent.Native
                 for (int col = 0; col < a->TypeCount; col++)
                 {
                     TypeIdentity id = types[typeIds[a->Types[col]]];
-                    if (id.BlobOffsets.Length != 0) ScanBlobs(s, col, id, blobs);
+                    if (id.BlobOffsets.Length == 0) continue;
+                    if ((id.Kind & TypeIdentity.KindShared) != 0)
+                    {
+                        byte* v = SharedOps.ValuePtr(w, a->Types[col], a->SharedValues[col]);
+                        if (v != null) foreach (int o in id.BlobOffsets) blobs.Add(*(byte**)(v + o));
+                    }
+                    else if ((id.Kind & TypeIdentity.KindChunk) != 0)
+                    {
+                        foreach (Run run in s.Runs)
+                            foreach (int o in id.BlobOffsets) blobs.Add(*(byte**)((byte*)run.Chunk + a->Offsets[col] + o));
+                    }
+                    else ScanBlobs(s, col, id, blobs);
                 }
             }
             estimate += types.Count * 160L + blobs.Bytes;
@@ -366,6 +379,25 @@ namespace Frent.Native
             for (int col = 0; col < tc; col++) writer.Write(typeIds[a->Types[col]]);
             Align8(writer, start);
 
+            // format 2: the block's shared values (one per shared column, in column order), then the chunk component values
+            // of every saved chunk (segments: the first block row of each saved chunk, then per segment one value per chunk
+            // column in column order). Values are 8-byte aligned; blob pointers become blob ids + 1.
+            if (a->SharedCount != 0)
+            {
+                for (int col = 0; col < tc; col++)
+                {
+                    if (a->SharedValues[col] < 0) continue;
+                    TypeIdentity id = types[typeIds[a->Types[col]]];
+                    byte* dst = writer.Allocate(id.Size);
+                    byte* v = SharedOps.ValuePtr(w, a->Types[col], a->SharedValues[col]);
+                    if (v != null) Mem.Copy(dst, v, id.Size);
+                    else Mem.Clear(dst, id.Size);
+                    if (id.BlobOffsets.Length != 0) PatchBlobsOut(dst, 1, id.Size, id.BlobOffsets, blobs);
+                    Align8(writer, start);
+                }
+            }
+            if (a->ChunkColumnCount != 0) WriteChunkValues(writer, start, s, types, typeIds, blobs);
+
             // entity ids as saved (index and version); references inside components are remapped against them on load
             var ep = (Entity*)writer.Allocate((long)n * sizeof(Entity));
             EntityRecord* table = w->Entities;
@@ -446,6 +478,46 @@ namespace Frent.Native
             }
 
             *(long*)(writer.GetUnsafePtr() + sizePos) = writer.Length - (sizePos + sizeof(long));
+        }
+
+        /// <summary>The chunk component values of a block: one segment per saved chunk (runs of one chunk are consecutive).</summary>
+        private static void WriteChunkValues(NativeByteWriter writer, long start, Selection s, List<TypeIdentity> types, Dictionary<int, int> typeIds, BlobTable blobs)
+        {
+            ArchetypeData* a = s.A;
+            int segments = 0;
+            ChunkHeader* prev = null;
+            foreach (Run run in s.Runs)
+            {
+                if (run.Chunk != prev) segments++;
+                prev = run.Chunk;
+            }
+            writer.Write(segments);
+            writer.Write(0);
+            var starts = (int*)writer.Allocate((long)segments * sizeof(int));
+            int rows = 0, k = 0;
+            prev = null;
+            foreach (Run run in s.Runs)
+            {
+                if (run.Chunk != prev) starts[k++] = rows;
+                prev = run.Chunk;
+                rows += run.Count;
+            }
+            Align8(writer, start);
+            prev = null;
+            foreach (Run run in s.Runs)
+            {
+                if (run.Chunk == prev) continue;
+                prev = run.Chunk;
+                for (int col = 0; col < a->TypeCount; col++)
+                {
+                    if (!ChunkComponentOps.IsChunkColumn(a, col)) continue;
+                    TypeIdentity id = types[typeIds[a->Types[col]]];
+                    byte* dst = writer.Allocate(id.Size);
+                    Mem.Copy(dst, (byte*)run.Chunk + a->Offsets[col], id.Size);
+                    if (id.BlobOffsets.Length != 0) PatchBlobsOut(dst, 1, id.Size, id.BlobOffsets, blobs);
+                    Align8(writer, start);
+                }
+            }
         }
 
         private static void WriteString(NativeByteWriter writer, string s)
@@ -559,6 +631,9 @@ namespace Frent.Native
             public int[] BlobOffsets = Array.Empty<int>();
             public bool IsBuffer => (Kind & TypeIdentity.KindBuffer) != 0;
             public bool IsEnableable => (Kind & TypeIdentity.KindEnableable) != 0;
+            public bool IsShared => (Kind & TypeIdentity.KindShared) != 0;
+            public bool IsChunk => (Kind & TypeIdentity.KindChunk) != 0;
+            public bool HasColumn => !IsBuffer && !IsShared && !IsChunk && Size > 0;
         }
 
         private sealed class FileArch
@@ -569,6 +644,15 @@ namespace Frent.Native
             public long[] DataPos = Array.Empty<long>();     // data column (or buffer lengths) position, -1 = tag
             public long[] ElemPos = Array.Empty<long>();     // buffer elements, -1 = not a buffer
             public long[] EnablePos = Array.Empty<long>();   // enable bitset, -1 = not enableable
+            public long[] SharedPos = Array.Empty<long>();   // shared value (format 2), -1 = not shared or not stored
+            public int[] ChunkOff = Array.Empty<int>();      // chunk value offset inside a segment (format 2), -1 = none
+            public int SegCount;                             // saved chunks of the block (format 2, chunk components only)
+            public long SegPos;                              // first block row of each saved chunk
+            public long ChunkValPos;                         // segment values
+            public int SegStride;                            // bytes per segment
+            public bool Cleanup;                             // a cleanup-pending block (CleanupEntity)
+            public ComponentType[] Sorted = Array.Empty<ComponentType>(); // local archetype types, sorted
+            public int[] SortedToFile = Array.Empty<int>();  // file type position of each sorted column, -1 = the extra type
             public ArchetypeData* Local;
             public int Start;                                // first row of the loaded block in the local archetype
             public readonly List<Run> Runs = new List<Run>();
@@ -595,7 +679,7 @@ namespace Frent.Native
             h = *(WorldFileHeader*)p;
             if (h.ByteOrder == SwappedByteOrderMark) return WorldReadError.ByteOrderMismatch;
             if (h.ByteOrder != ByteOrderMark) return WorldReadError.InvalidHeader;
-            if (h.Version != WorldSerializer.FormatVersion) return WorldReadError.UnsupportedVersion;
+            if (h.Version != WorldSerializer.FormatVersion && h.Version != 1) return WorldReadError.UnsupportedVersion; // 1: no shared or chunk values
             if (h.HeaderSize != HeaderSize || h.TotalLength < HeaderSize || (h.Flags & ~FlagChecksum) != 0) return WorldReadError.InvalidHeader;
             if (h.TypeCount < 0 || h.ArchetypeCount < 0 || h.BlobCount < 0 || h.EntityCount < 0) return WorldReadError.InvalidHeader;
             return WorldReadError.None;
@@ -617,6 +701,7 @@ namespace Frent.Native
 
             LoadRemapTable remap = default;
             NativeAllocator alloc = w->Allocator;
+            List<int>? interned = null; // (type, value) pairs interned by this load: released at the end when nothing holds them
             try
             {
                 if ((h.Flags & FlagChecksum) != 0 && options.VerifyChecksum
@@ -627,7 +712,7 @@ namespace Frent.Native
                 r.Position = HeaderSize;
 
                 // ---- pass 1: validate everything; nothing in the world changes except (empty) archetypes
-                FileType[] types = ReadTypes(ref r, h.TypeCount, options);
+                FileType[] types = ReadTypes(ref r, h.TypeCount, options, h.Version);
                 LoadedBlobAssets blobSet = options.Blobs;
                 var blobRoots = new IntPtr[h.BlobCount];     // existing blob, or zero when it has to be loaded
                 var blobPos = new long[h.BlobCount];
@@ -655,7 +740,7 @@ namespace Frent.Native
                 int maxIndex = -1;
                 for (int i = 0; i < archs.Length; i++)
                 {
-                    archs[i] = ReadArchetype(ref r, basePtr, types, h.BlobCount, ref maxIndex);
+                    archs[i] = ReadArchetype(ref r, basePtr, types, h.BlobCount, ref maxIndex, h.Version);
                     entityTotal += archs[i].Count;
                 }
                 if (r.Position != h.TotalLength || entityTotal != h.EntityCount || (long)w->EntityCount + entityTotal > int.MaxValue)
@@ -681,26 +766,7 @@ namespace Frent.Native
 
                 // local archetypes (may throw when the types no longer fit into a chunk here)
                 ComponentType extra = options.ExtraType;
-                foreach (FileArch fa in archs)
-                {
-                    int n = fa.Types.Length;
-                    bool addExtra = extra.IsValid;
-                    var cts = new ComponentType[n + 1];
-                    for (int k = 0; k < n; k++)
-                    {
-                        cts[k] = types[fa.Types[k]].Type;
-                        if (cts[k].TypeIndex == extra.TypeIndex) addExtra = false;
-                    }
-                    if (addExtra) cts[n++] = extra;
-                    try
-                    {
-                        fixed (ComponentType* p = cts) fa.Local = WorldOps.GetOrCreateArchetype(w, p, n);
-                    }
-                    catch (ArgumentException)
-                    {
-                        throw Fail(WorldReadError.CorruptData);
-                    }
-                }
+                foreach (FileArch fa in archs) PrepareArchetype(w, fa, types, extra);
 
                 // ---- pass 2: apply (allocation failures are the only errors left)
                 if (h.BlobCount > 0 && !blobSet.IsCreated) blobSet = LoadedBlobAssets.Create(alloc);
@@ -715,6 +781,7 @@ namespace Frent.Native
                 }
 
                 Entity[]? collected = options.CollectEntities ? new Entity[entityTotal] : null;
+                interned = new List<int>();
                 long collectedCount = 0;
                 long tmpBytes = (long)(maxCount == 0 ? 1 : maxCount) * sizeof(Entity);
                 var tmp = (Entity*)Mem.Alloc(alloc, tmpBytes);
@@ -722,6 +789,7 @@ namespace Frent.Native
                 {
                     foreach (FileArch fa in archs)
                     {
+                        if (fa.Local->SharedCount != 0) ResolveSharedValues(w, fa, basePtr, types, blobRoots, options, interned);
                         Apply(w, fa, basePtr, types, blobRoots, tmp, options);
                         var ents = (Entity*)(basePtr + fa.EntityPos);
                         for (int i = 0; needRemap && i < fa.Count; i++)
@@ -740,8 +808,14 @@ namespace Frent.Native
                 }
 
                 if (needRemap)
+                {
                     foreach (FileArch fa in archs)
                         RemapEntities(fa, types, remap);
+                    foreach (FileArch fa in archs)
+                        if (fa.Local->SharedCount != 0) RemapSharedValues(w, fa, basePtr, types, blobRoots, remap, options.ExtraType.TypeIndex);
+                }
+                for (int i = 0; i < interned.Count; i += 2) SharedOps.ReleaseIfUnused(w, interned[i], interned[i + 1]);
+                interned.Clear();
 
                 result.EntityCount = (int)entityTotal;
                 result.ArchetypeCount = archs.Length;
@@ -760,6 +834,8 @@ namespace Frent.Native
             }
             finally
             {
+                if (interned != null)
+                    for (int i = 0; i < interned.Count; i += 2) SharedOps.ReleaseIfUnused(w, interned[i], interned[i + 1]);
                 remap.Dispose(alloc);
             }
         }
@@ -772,7 +848,7 @@ namespace Frent.Native
             return len == 0 ? "" : Encoding.UTF8.GetString(p, len);
         }
 
-        private static FileType[] ReadTypes(ref NativeByteReader r, int count, WorldReadOptions options)
+        private static FileType[] ReadTypes(ref NativeByteReader r, int count, WorldReadOptions options, int version)
         {
             var types = new FileType[count];
             var seen = new HashSet<int>();
@@ -796,9 +872,16 @@ namespace Frent.Native
                 try { ct = TypeRegistry.Register(t); }
                 catch (ArgumentException) { throw Fail(WorldReadError.TypeChanged, name); }
                 TypeIdentity local = TypeIdentity.Get(ct.TypeIndex);
-                if (local.Size != size || local.Kind != kind || local.LayoutHash != hash || !Same(local.BlobOffsets, fileBlob))
+                bool legacy = version == 1; // version 1 stored shared and chunk components as tags (their values load as default)
+                if ((legacy ? local.LegacySize : local.Size) != size || (legacy ? local.LegacyKind : local.Kind) != kind
+                    || (legacy ? local.LegacyHash : local.LayoutHash) != hash || !Same(legacy ? local.LegacyBlobOffsets : local.BlobOffsets, fileBlob))
                     throw Fail(WorldReadError.TypeChanged, name);
                 if (!seen.Add(ct.TypeIndex)) throw Fail(WorldReadError.CorruptData, name); // two stored types resolve to one
+                if (legacy && (ct.IsShared || ct.IsChunkComponent))
+                {
+                    types[i] = new FileType { Name = name, Type = ct, Size = 0, Kind = kind };
+                    continue;
+                }
 
                 // entity fields: this process's offsets plus the stored ones (EntityReferences registrations may differ)
                 var merged = new List<int>(local.EntityOffsets);
@@ -831,7 +914,7 @@ namespace Frent.Native
             return true;
         }
 
-        private static FileArch ReadArchetype(ref NativeByteReader r, byte* basePtr, FileType[] types, int blobCount, ref int maxIndex)
+        private static FileArch ReadArchetype(ref NativeByteReader r, byte* basePtr, FileType[] types, int blobCount, ref int maxIndex, int version)
         {
             if (!r.TryRead(out int tc) || !r.TryRead(out int n) || !r.TryRead(out long blockBytes)) throw Fail(WorldReadError.CorruptData);
             long blockStart = r.Position;
@@ -844,6 +927,8 @@ namespace Frent.Native
                 DataPos = new long[tc],
                 ElemPos = new long[tc],
                 EnablePos = new long[tc],
+                SharedPos = new long[tc],
+                ChunkOff = new int[tc],
             };
             for (int k = 0; k < tc; k++)
             {
@@ -852,6 +937,7 @@ namespace Frent.Native
                 fa.Types[k] = id;
             }
             if (!r.TryAlign(8)) throw Fail(WorldReadError.CorruptData);
+            ReadValues(ref r, fa, types, blobCount, version);
 
             var ents = (Entity*)r.TryReadBytes((long)n * sizeof(Entity));
             if (ents == null && n != 0) throw Fail(WorldReadError.CorruptData);
@@ -887,7 +973,7 @@ namespace Frent.Native
                     if (ft.BlobOffsets.Length != 0) CheckBlobIds(elems, sum, ft.Size, ft.BlobOffsets, blobCount);
                     if (!r.TryAlign(8)) throw Fail(WorldReadError.CorruptData);
                 }
-                else if (ft.Size > 0)
+                else if (ft.HasColumn)
                 {
                     fa.DataPos[k] = r.Position;
                     if (n > r.Remaining / ft.Size) throw Fail(WorldReadError.CorruptData);
@@ -905,6 +991,188 @@ namespace Frent.Native
             }
             if (r.Position - blockStart != blockBytes) throw Fail(WorldReadError.CorruptData);
             return fa;
+        }
+
+        /// <summary>Format 2: the block's shared values and the chunk component values of each saved chunk.</summary>
+        private static void ReadValues(ref NativeByteReader r, FileArch fa, FileType[] types, int blobCount, int version)
+        {
+            int tc = fa.Types.Length, n = fa.Count, stride = 0;
+            for (int k = 0; k < tc; k++)
+            {
+                FileType ft = types[fa.Types[k]];
+                fa.SharedPos[k] = -1;
+                fa.ChunkOff[k] = -1;
+                if (version < 2) continue;
+                if (ft.IsShared)
+                {
+                    fa.SharedPos[k] = r.Position;
+                    byte* v = r.TryReadBytes(ft.Size);
+                    if (v == null && ft.Size != 0) throw Fail(WorldReadError.CorruptData);
+                    if (ft.BlobOffsets.Length != 0) CheckBlobIds(v, 1, ft.Size, ft.BlobOffsets, blobCount);
+                    if (!r.TryAlign(8)) throw Fail(WorldReadError.CorruptData);
+                }
+                else if (ft.IsChunk)
+                {
+                    fa.ChunkOff[k] = stride;
+                    stride += (ft.Size + 7) & ~7;
+                }
+            }
+            bool anyChunk = false;
+            for (int k = 0; k < tc; k++) anyChunk |= fa.ChunkOff[k] >= 0;
+            if (!anyChunk) return;
+
+            if (!r.TryRead(out int segs) || !r.TryRead(out int pad) || pad != 0 || segs < 0 || segs > n || (segs == 0) != (n == 0))
+                throw Fail(WorldReadError.CorruptData);
+            fa.SegPos = r.Position;
+            var starts = (int*)r.TryReadBytes((long)segs * sizeof(int));
+            if (starts == null && segs != 0) throw Fail(WorldReadError.CorruptData);
+            for (int i = 0; i < segs; i++)
+                if (i == 0 ? starts[0] != 0 : starts[i] <= starts[i - 1] || starts[i] >= n) throw Fail(WorldReadError.CorruptData);
+            if (!r.TryAlign(8)) throw Fail(WorldReadError.CorruptData);
+            fa.SegCount = segs;
+            fa.SegStride = stride;
+            fa.ChunkValPos = r.Position;
+            if (stride != 0 && segs > r.Remaining / stride) throw Fail(WorldReadError.CorruptData);
+            byte* vals = r.TryReadBytes((long)segs * stride);
+            if (vals == null && (long)segs * stride != 0) throw Fail(WorldReadError.CorruptData);
+            for (int k = 0; k < tc; k++)
+            {
+                FileType ft = types[fa.Types[k]];
+                if (fa.ChunkOff[k] < 0 || ft.BlobOffsets.Length == 0) continue;
+                for (int i = 0; i < segs; i++) CheckBlobIds(vals + (long)i * stride + fa.ChunkOff[k], 1, ft.Size, ft.BlobOffsets, blobCount);
+            }
+        }
+
+        /// <summary>
+        /// Pass 1: the block's local archetype with every shared value at default (creating it validates the layout; pass 2
+        /// picks the archetype of the stored values). A cleanup-pending block (CleanupEntity) may hold cleanup types only.
+        /// </summary>
+        private static void PrepareArchetype(WorldData* w, FileArch fa, FileType[] types, ComponentType extra)
+        {
+            int n = fa.Types.Length;
+            for (int k = 0; k < n; k++) fa.Cleanup |= types[fa.Types[k]].Type.TypeIndex == w->CleanupEntityType;
+            if (fa.Cleanup)
+            {
+                if (n == 1) throw Fail(WorldReadError.CorruptData);
+                for (int k = 0; k < n; k++)
+                {
+                    FileType ft = types[fa.Types[k]];
+                    if (ft.Type.TypeIndex != w->CleanupEntityType && !ft.Type.IsCleanup) throw Fail(WorldReadError.TypeChanged, ft.Name);
+                }
+            }
+            bool addExtra = extra.IsValid && (!fa.Cleanup || extra.IsCleanup);
+            for (int k = 0; k < n && addExtra; k++) if (types[fa.Types[k]].Type.TypeIndex == extra.TypeIndex) addExtra = false;
+            int count = addExtra ? n + 1 : n;
+            var sorted = new ComponentType[count];
+            var map = new int[count];
+            for (int k = 0; k < count; k++)
+            {
+                ComponentType t = k < n ? types[fa.Types[k]].Type : extra;
+                int j = k - 1;
+                while (j >= 0 && sorted[j].TypeIndex > t.TypeIndex)
+                {
+                    sorted[j + 1] = sorted[j];
+                    map[j + 1] = map[j];
+                    j--;
+                }
+                sorted[j + 1] = t;
+                map[j + 1] = k < n ? k : -1;
+            }
+            fa.Sorted = sorted;
+            fa.SortedToFile = map;
+            try
+            {
+                fixed (ComponentType* p = sorted) fa.Local = WorldOps.GetOrCreateArchetypeSorted(w, p, count);
+            }
+            catch (ArgumentException)
+            {
+                throw Fail(WorldReadError.CorruptData);
+            }
+        }
+
+        /// <summary>
+        /// Pass 2: interns the block's shared values (blob ids resolved; the extra type's value overrides a stored one) and
+        /// switches the block to their archetype. Values with Entity fields are interned as stored and fixed after the remap.
+        /// </summary>
+        private static void ResolveSharedValues(WorldData* w, FileArch fa, byte* basePtr, FileType[] types, IntPtr[] blobRoots,
+            WorldReadOptions options, List<int> interned)
+        {
+            int count = fa.Sorted.Length;
+            int* values = stackalloc int[count];
+            bool any = false;
+            for (int i = 0; i < count; i++)
+            {
+                values[i] = -1;
+                ComponentType t = fa.Sorted[i];
+                if (!t.IsShared) continue;
+                int k = fa.SortedToFile[i];
+                int size = t.ElementSize;
+                byte[] tmp = new byte[size == 0 ? 1 : size];
+                fixed (byte* v = tmp)
+                {
+                    bool set = false;
+                    if (t.TypeIndex == options.ExtraType.TypeIndex && options.ExtraValue != null)
+                    {
+                        fixed (byte* e = options.ExtraValue) Mem.Copy(v, e, Math.Min(size, options.ExtraValue.Length));
+                        set = true;
+                    }
+                    else if (k >= 0 && fa.SharedPos[k] >= 0)
+                    {
+                        FileType ft = types[fa.Types[k]];
+                        Mem.Copy(v, basePtr + fa.SharedPos[k], size);
+                        if (ft.BlobOffsets.Length != 0) PatchBlobsIn(v, 1, size, ft.BlobOffsets, blobRoots);
+                        // Entity fields: a placeholder value (versions negated) until the remap; it cannot equal a value in
+                        // use, so the block cannot share chunks (and chunk values) with other entities in the meantime
+                        foreach (int o in ft.EntityOffsets)
+                        {
+                            var version = (int*)(v + o + sizeof(int));
+                            if (*version > 0) *version = -*version;
+                        }
+                        set = true;
+                    }
+                    values[i] = set ? SharedOps.Intern(w, t, v) : 0;
+                }
+                if (values[i] > 0)
+                {
+                    interned.Add(t.TypeIndex);
+                    interned.Add(values[i]);
+                    any = true;
+                }
+            }
+            if (!any) return;
+            fixed (ComponentType* p = fa.Sorted) fa.Local = WorldOps.GetOrCreateArchetypeSorted(w, p, count, values);
+        }
+
+        /// <summary>
+        /// After the remap: a shared value with Entity fields holds a placeholder. The block's entities move to the stored
+        /// value with its fields rewritten (rare: one move per entity, in order, so chunk values follow the rows).
+        /// </summary>
+        private static void RemapSharedValues(WorldData* w, FileArch fa, byte* basePtr, FileType[] types, IntPtr[] blobRoots,
+            in LoadRemapTable map, int extraType)
+        {
+            if (fa.Count == 0) return;
+            var ents = (Entity*)(basePtr + fa.EntityPos);
+            LoadRemapEntry* first = map.Find(ents[0].Index);
+            var e0 = new Entity(first->NewIndex, first->NewVersion);
+            for (int k = 0; k < fa.Types.Length; k++)
+            {
+                FileType ft = types[fa.Types[k]];
+                if (!ft.IsShared || ft.EntityOffsets.Length == 0 || fa.SharedPos[k] < 0 || ft.Type.TypeIndex == extraType) continue;
+                int idx = SharedOps.IndexOf(w, e0, ft.Type.TypeIndex);
+                byte[] tmp = new byte[ft.Size];
+                fixed (byte* v = tmp)
+                {
+                    Mem.Copy(v, basePtr + fa.SharedPos[k], ft.Size);
+                    if (ft.BlobOffsets.Length != 0) PatchBlobsIn(v, 1, ft.Size, ft.BlobOffsets, blobRoots);
+                    foreach (int o in ft.EntityOffsets) Remap((Entity*)(v + o), map);
+                    if (SharedOps.Lookup(w, ft.Type, v) == idx) continue;
+                    for (int i = 0; i < fa.Count; i++)
+                    {
+                        LoadRemapEntry* m = map.Find(ents[i].Index);
+                        SharedOps.Set(w, new Entity(m->NewIndex, m->NewVersion), ft.Type, v);
+                    }
+                }
+            }
         }
 
         private static void CheckBlobIds(byte* p, long count, int stride, int[] offsets, int blobCount)
@@ -987,6 +1255,22 @@ namespace Frent.Native
                     }
                 }
 
+                if (ft.IsChunk && fa.ChunkOff[t] >= 0)
+                {
+                    // one value per saved chunk: a chunk opened by this load takes the value of the saved chunk its first row
+                    // came from (rows appended to a chunk that already held entities keep that chunk's value)
+                    var starts = (int*)(basePtr + fa.SegPos);
+                    int seg = 0;
+                    foreach (Run run in fa.Runs)
+                    {
+                        while (seg + 1 < fa.SegCount && starts[seg + 1] <= run.Done) seg++;
+                        if (run.Start != 0) continue;
+                        byte* dst = (byte*)run.Chunk + off;
+                        Mem.Copy(dst, basePtr + fa.ChunkValPos + (long)seg * fa.SegStride + fa.ChunkOff[t], ft.Size);
+                        if (ft.BlobOffsets.Length != 0) PatchBlobsIn(dst, 1, ft.Size, ft.BlobOffsets, blobRoots);
+                    }
+                }
+
                 if (ft.IsEnableable)
                 {
                     int slot = a->EnableSlot[col];
@@ -1005,6 +1289,7 @@ namespace Frent.Native
             if (extra.IsValid && extra.Size > 0)
             {
                 int col = WorldOps.ColumnOf(a, extra.TypeIndex);
+                if (col < 0) return; // a cleanup-pending block takes no extra type (unless it is a cleanup type)
                 int off = a->Offsets[col], stride = a->Sizes[col];
                 fixed (byte* v = options.ExtraValue)
                 {
@@ -1038,8 +1323,17 @@ namespace Frent.Native
                 FileType ft = types[fa.Types[t]];
                 int[] offsets = ft.EntityOffsets;
                 if (offsets.Length == 0) continue;
+                if (ft.IsShared) continue; // RemapSharedValues
                 int col = WorldOps.ColumnOf(a, ft.Type.TypeIndex);
                 int off = a->Offsets[col], stride = a->Sizes[col];
+                if (ft.IsChunk)
+                {
+                    if (fa.ChunkOff[t] < 0) continue;
+                    foreach (Run run in fa.Runs)
+                        if (run.Start == 0)
+                            foreach (int o in offsets) Remap((Entity*)((byte*)run.Chunk + off + o), map);
+                    continue;
+                }
                 foreach (Run run in fa.Runs)
                 {
                     byte* p = (byte*)run.Chunk + off + (long)run.Start * stride;

@@ -200,7 +200,10 @@ The value is part of archetype identity: entities with equal values share archet
 values never share a chunk, and the value is stored once per world. A query can be filtered by value; it then matches
 only the archetypes holding that value, so the chunks of other values are never visited and the filter costs nothing per
 chunk. Values are compared bytewise (padding bytes included) and interned per world; index 0 is always the all-zero
-default value, and a value stays interned until the world is disposed.
+default value. A value is reference counted by the archetypes that hold entities with it: when its last entity leaves
+(remove, set, destroy, bulk change, command buffer playback) the value is released and its slot reused, so a long-running
+world does not accumulate dead values. `InternSharedValue` pins a value (to keep its index stable while no entity holds
+it) until `ReleaseSharedValue`.
 
 ```csharp
 struct Team : ISharedComponentData { public int Id; }   // the marker makes ComponentType<Team> a shared type
@@ -237,8 +240,14 @@ ecb.SetSharedComponent(e, new Team { Id = 5 });            // command buffers an
   struct can be a regular and a shared component at once. `GetComponent<T>` / `SetComponent<T>` refuse a shared type.
 * `SetSharedComponentFilter` mutates the `NativeQuery` handle (call it on a variable or a non-readonly field). The first
   use of a value matches the archetypes once (O(archetypes)); later switches back to it are a hash lookup. Other handles
-  of the same query are not affected. A query holds at most two value filters (`SetSharedComponentFilter<T1, T2>`). A
-  filter on a value no entity has matches nothing until entities with it appear.
+  of the same query are not affected. A query holds at most eight value filters (`SetSharedComponentFilter<T1, T2, T3>`,
+  `AddSharedComponentFilter<T>`, or `WithSharedComponentFilter` on the builder). A filter on a value no entity has
+  matches nothing until entities with it appear; it names the value by its bytes, not by its index, so it keeps working
+  when the value is released and comes back in another slot. A raw value index (`QueryDesc.WithSharedComponentFilter`)
+  must name a value in use.
+* Bulk `AddSharedComponent(query, value)` / `SetSharedComponent(query, value)` honour the query's change filter: only
+  entities of chunks that pass move (whole archetypes relabel when all their chunks pass). The same holds for bulk
+  `AddChunkComponent(query, value)` and `SetChunkComponent(query, value)`.
 * Each distinct value is its own archetype, so it takes at least one chunk (16 KiB) while entities hold it. Many
   values with few entities each use a lot of chunk memory.
 * Value changes are structural: the store and the archetype graph grow only on the main thread (world calls, command
@@ -556,7 +565,7 @@ r.Blobs.Dispose();   // after the entities that use the loaded blobs are gone (e
 ```
 
 * **Type identity.** The stream names each component type by its namespace-qualified name (generic arguments spelled
-  out), its size, kind (tag, enableable, buffer) and a 64-bit layout hash over its field names, byte offsets and field
+  out), its size, kind (tag, enableable, buffer, shared, chunk) and a 64-bit layout hash over its field names, byte offsets and field
   types (nested structs and generic arguments included). Loading resolves the name (through
   `WorldReadOptions.TypeResolver` first, then the types registered so far, then the loaded assemblies), registers the type
   if needed and compares size, kind and hash. Type indices and column order may differ between the two processes.
@@ -571,6 +580,12 @@ r.Blobs.Dispose();   // after the entities that use the loaded blobs are gone (e
   and groups load as they were saved, and `Instantiate` works on them.
 * **Buffers and enabled bits.** Buffers are stored as their lengths and elements; on load a buffer that fits its inline
   capacity goes inline, a longer one gets a heap block of exactly its length. Enabled bits are kept per entity.
+* **Shared, chunk and cleanup data.** A shared value is stored once per archetype block and interned on load (the target
+  world's value indices may differ; filters by value keep working). Chunk component values are stored once per saved
+  chunk and land in the loaded chunks, which group rows as saved. `Entity` and `BlobAssetReference` fields inside shared
+  and chunk values are remapped and patched like any other. Cleanup-pending entities (destroyed, still holding cleanup
+  components) load as cleanup-pending, and references to them follow them. `AddToEachEntity` with a shared type sets
+  that value on every loaded entity; it skips cleanup-pending entities unless the type is itself a cleanup type.
 * **Blobs.** A `BlobAssetReference<T>` field (in a component or a buffer element) is stored as an index into the blob
   table, which holds each distinct blob once: the writer deduplicates by pointer and then by content (hash, then bytes).
   On load the blobs are copied into a `LoadedBlobAssets` set (`WorldReadResult.Blobs`, allocated with the world's
@@ -887,9 +902,11 @@ by reading `ComponentType<T>.Value` once on the main thread.
   half a chunk. The command buffer can add a buffer and append to it but cannot set or clear a whole buffer.
 * Chunk components: a value belongs to its chunk, so swap-back and merges can hand an entity a different chunk value;
   only a chunk opened at row 0 by a move inherits the source chunk's values. A chunk value may take at most half a chunk.
-* Shared components: values are never released before the world is disposed (no reference counts), and every value an
-  entity holds costs at least one chunk. At most two value filters per query. Only unmanaged values, compared bytewise.
-  `ComponentLookup<T>` and `ForEach` do not read shared values; use the world or `ChunkView`.
+* Shared components: every value an entity holds costs at least one chunk. At most eight value filters per query. Only
+  unmanaged values, compared bytewise. A released value's index can be reused by another value, so a stored index or
+  `Archetype` handle is only meaningful while entities (or a pin) hold the value. Query variants for filtered values and
+  empty archetypes are kept until the world is disposed. `ComponentLookup<T>` and `ForEach` do not read shared values;
+  use the world or `ChunkView`.
 * There is no per-entity change filter, only per-chunk per-column versions (as in Unity). Queries have no order filter.
   Bulk add, remove and destroy on a change-filtered query whose chunks do not all pass move the passing entities one at a
   time.
@@ -918,7 +935,10 @@ by reading `ComponentType<T>.Value` once on the main thread.
   inside blob assets are not remapped; change versions of loaded chunks are the loading world's current version; a
   subset save does not follow `LinkedEntityGroup` members that the query leaves out (their references load as Null);
   the layout hash covers field names, offsets and types but not attributes such as `[InternalBufferCapacity]` (a changed
-  inline capacity loads fine). Generic component types must be registered before loading.
+  inline capacity loads fine). Generic component types must be registered before loading. Format 1 streams (written
+  before shared and chunk values were stored) load with default shared and chunk values. A loaded chunk value comes from
+  the saved chunk of its first row: a subset save that skips rows, or rows appended to a chunk that already held entities
+  in a live world, can regroup values. A shared value with `Entity` fields costs one move per loaded entity.
 * Transforms: `PreviousParent` is an ordinary component (not yet a cleanup component), so destroyed children and parents
   are found from entity counts and chunk versions; after a destroy the next update validates every `Child` buffer or
   checks every child (linear in the hierarchy size, on the main thread). There is no helper to reparent while keeping the
