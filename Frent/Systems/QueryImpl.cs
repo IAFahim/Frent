@@ -8,6 +8,8 @@ namespace Frent.Systems;
 
 internal sealed class QueryImpl
 {
+    internal QueryImpl? Next;
+
     internal Span<Archetype> AsSpan() => _archetypes.AsSpan();
 
     internal int ArchetypeCount => _archetypes.Count;

@@ -98,7 +98,8 @@ public partial class World : IDisposable
         _worldUpdateMethodCalled = false;
     }
 
-    internal FastStack<QueryImpl> QueryCache = new FastStack<QueryImpl>(4);
+    private QueryImpl? _firstQuery;
+    private QueryImpl? _lastQuery;
     private Action<ushort>? _queryDisposeCallbacks;
     internal FastStack<ArchetypeID> EnabledArchetypes = FastStack<ArchetypeID>.Create(16);
 
@@ -523,8 +524,8 @@ public partial class World : IDisposable
         bool enabled = !GlobalWorldTables.HasTag(archetype.ID, Tag<Disable>.ID);
         if (enabled)
             EnabledArchetypes.Push(archetype.ID);
-        foreach (var qkvp in QueryCache)
-            qkvp.TryAttachArchetype(archetype);
+        for (var query = _firstQuery; query is not null; query = query.Next)
+            query.TryAttachArchetype(archetype);
         foreach (var fkvp in _updatesByAttributes)
             fkvp.Value.ArchetypeAdded(archetype, enabled);
         if (!enabled)
@@ -544,7 +545,11 @@ public partial class World : IDisposable
     internal QueryImpl CreateQueryImpl(ImmutableArray<Rule> rules)
     {
         QueryImpl q = new QueryImpl(this, rules);
-        QueryCache.Push(q);
+        if (_lastQuery is null)
+            _firstQuery = q;
+        else
+            _lastQuery.Next = q;
+        _lastQuery = q;
         foreach (ref var element in WorldArchetypeTable.AsSpan())
             if (element.Archetype is not null)
                 q.TryAttachArchetype(element.Archetype);
