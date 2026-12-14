@@ -64,6 +64,11 @@ namespace Frent.Native.Transforms
             public ComponentType LocalTransform;
             public ComponentType LocalToWorld;
             public ComponentType PostTransform;
+            // Per entity slot: the version of the holder whose Child buffer this system created or validated (0: none).
+            // A holder whose entry does not match got its buffer some other way, a copy made by instantiate (which copies
+            // the buffer with entries registered with the original) or a load, and is validated entry by entry.
+            public int* Owners;
+            public int OwnersCapacity;
         }
 
         private State* _state;
@@ -123,6 +128,7 @@ namespace Frent.Native.Transforms
             bool full = s->HasRun == 0;
             uint since = s->LastVersion - 1;
 
+            EnsureOwners(s, w->EntityHighWater);
             var ops = default(ScratchList<Op>);
             var emptied = default(ScratchList<Entity>);
             try
@@ -143,7 +149,11 @@ namespace Frent.Native.Transforms
                     Entity p = emptied.Ptr[i];
                     if (!TransformAccess.IsLive(w, p)) continue;
                     BufferHeader* h = HeaderOf(w, p, s->Child.TypeIndex);
-                    if (h != null && h->Length == 0) world.RemoveComponent(p, s->Child);
+                    if (h != null && h->Length == 0)
+                    {
+                        world.RemoveComponent(p, s->Child);
+                        s->Owners[p.Index] = 0;
+                    }
                 }
 
                 s->LastVersion = w->GlobalVersion;
@@ -156,11 +166,19 @@ namespace Frent.Native.Transforms
             }
         }
 
-        private static bool AnyChanged(NativeQuery query, ComponentType type, uint since)
+        private static void EnsureOwners(State* s, int need)
         {
-            foreach (ChunkView chunk in query.GetChunkIterator())
-                if (chunk.DidChange(type, since)) return true;
-            return false;
+            if (need <= s->OwnersCapacity) return;
+            int cap = Math.Max(1024, s->OwnersCapacity);
+            while (cap < need) cap *= 2;
+            var p = (int*)Mem.AllocZeroed(s->Allocator, (long)cap * sizeof(int));
+            if (s->Owners != null)
+            {
+                Mem.Copy(p, s->Owners, (long)s->OwnersCapacity * sizeof(int));
+                Mem.Free(s->Allocator, s->Owners, (long)s->OwnersCapacity * sizeof(int));
+            }
+            s->Owners = p;
+            s->OwnersCapacity = cap;
         }
 
         private static void GatherNew(State* s, ref ScratchList<Op> ops, in NativeAllocator alloc)
@@ -284,7 +302,11 @@ namespace Frent.Native.Transforms
                 if (k != OpAdd && k != OpCopy && k != OpMove) continue;
                 var pp = (PreviousParent*)world.GetComponentPtr(op[i].Child, s->PreviousParent);
                 *pp = new PreviousParent(op[i].New, op[i].Child);
-                if (!world.HasComponent(op[i].New, s->Child)) world.AddBuffer<Child>(op[i].New);
+                if (!world.HasComponent(op[i].New, s->Child))
+                {
+                    world.AddBuffer<Child>(op[i].New);
+                    s->Owners[op[i].New.Index] = op[i].New.Version; // new parents are live, so below the high-water mark
+                }
             }
 
             // 4. buffer edits (no structural change from here on, until the bulk remove below)
@@ -379,48 +401,75 @@ namespace Frent.Native.Transforms
 
         /// <summary>
         /// Removes Child entries that are dead or not registered with the holder: the stale entries a copy of a parent
-        /// (instantiate) brings along. Checks the live holders in chunks whose Child column changed since the previous
-        /// update (copies land in changed chunks), or all of them after <see cref="RequestFullUpdate"/>. Destroys need no
-        /// validation: they are found from the pending entities.
+        /// (instantiate, load) brings along. Looks at the live holders in chunks whose Child column changed since the
+        /// previous update (a copy lands in a changed chunk) and, there, only at holders this system did not give their
+        /// buffer (the owner table), so its own buffer edits cost one table read per row. After
+        /// <see cref="RequestFullUpdate"/> every entry of every holder is checked. Destroys need no validation: they are
+        /// found from the pending entities.
         /// </summary>
         private static void Validate(State* s, ref ScratchList<Entity> emptied, in NativeAllocator alloc, uint since, bool all)
         {
             WorldData* w = s->World;
             int prevType = s->PreviousParent.TypeIndex;
-            foreach (ChunkView chunk in s->Holders.GetChunkIterator())
+            int* owners = s->Owners;
+            int ownersCap = s->OwnersCapacity;
+            long* set = null;   // entries kept so far in the row (a copy that a child then moved to may list it twice)
+            int setCap = 0;
+            try
             {
-                if (!all && !chunk.DidChange(s->Child, since)) continue;
-                BufferAccessor<Child> buffers = chunk.GetBufferAccessor<Child>(s->Child);
-                bool changed = false;
-                for (int r = 0; r < chunk.Count; r++)
+                foreach (ChunkView chunk in s->Holders.GetChunkIterator())
                 {
-                    Entity holder = chunk.Entities[r];
-                    DynamicBuffer<Child> buffer = buffers[r];
-                    Entity* items = (Entity*)buffer.AsPointer();
-                    int len = buffer.Length, write = 0;
-                    for (int j = 0; j < len; j++)
+                    if (!all && !chunk.DidChange(s->Child, since)) continue;
+                    BufferAccessor<Child> buffers = chunk.GetBufferAccessor<Child>(s->Child);
+                    int* indices = chunk.Entities.Indices;
+                    bool changed = false;
+                    for (int r = 0; r < chunk.Count; r++)
                     {
-                        Entity c = items[j];
-                        if (TransformAccess.Locate(w, c, out ChunkHeader* ch, out ArchetypeData* a, out int row))
+                        Entity holder = chunk.Entities[r];
+                        int slot = indices[r];
+                        if (!all && slot < ownersCap && owners[slot] == holder.Version) continue;
+                        DynamicBuffer<Child> buffer = buffers[r];
+                        Entity* items = (Entity*)buffer.AsPointer();
+                        int len = buffer.Length, write = 0;
+                        int need = 16;
+                        while (need < len * 2) need *= 2;
+                        if (need > setCap)
                         {
-                            int off = TransformAccess.Offset(a, prevType);
-                            if (off >= 0)
+                            if (set != null) Mem.Free(alloc, set, (long)setCap * sizeof(long));
+                            set = (long*)Mem.Alloc(alloc, (long)need * sizeof(long));
+                            setCap = need;
+                        }
+                        for (int j = 0; j < need; j++) set[j] = -1;
+                        for (int j = 0; j < len; j++)
+                        {
+                            Entity c = items[j];
+                            if (TransformAccess.Locate(w, c, out ChunkHeader* ch, out ArchetypeData* a, out int row))
                             {
-                                PreviousParent* pp = (PreviousParent*)((byte*)ch + off) + row;
-                                if (pp->Value == holder && pp->IsFor(c))
+                                int off = TransformAccess.Offset(a, prevType);
+                                if (off >= 0)
                                 {
-                                    items[write++] = c;
-                                    continue;
+                                    PreviousParent* pp = (PreviousParent*)((byte*)ch + off) + row;
+                                    if (pp->Value == holder && pp->IsFor(c) && !SetContains(set, need, c))
+                                    {
+                                        SetAdd(set, need, c);
+                                        items[write++] = c;
+                                        continue;
+                                    }
                                 }
                             }
                         }
+                        if (slot < ownersCap) owners[slot] = write > 0 ? holder.Version : 0;
+                        if (write == len) continue;
+                        buffer._header->Length = write;
+                        changed = true;
+                        if (write == 0) emptied.Add(alloc, holder);
                     }
-                    if (write == len) continue;
-                    buffer._header->Length = write;
-                    changed = true;
-                    if (write == 0) emptied.Add(alloc, holder);
+                    if (changed) chunk.MarkChanged(s->Child, w->GlobalVersion);
                 }
-                if (changed) chunk.MarkChanged(s->Child, w->GlobalVersion);
+            }
+            finally
+            {
+                if (set != null) Mem.Free(alloc, set, (long)setCap * sizeof(long));
             }
         }
 
@@ -514,6 +563,7 @@ namespace Frent.Native.Transforms
         {
             State* s = _state;
             if (s == null) return;
+            if (s->Owners != null) Mem.Free(s->Allocator, s->Owners, (long)s->OwnersCapacity * sizeof(int));
             Mem.Free(s->Allocator, s, sizeof(State));
             _state = null;
         }

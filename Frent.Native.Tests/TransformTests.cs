@@ -805,6 +805,18 @@ public unsafe class TransformSystemTests : WorldTest
         Assert.That(Children(a), Is.EqualTo(new[] { b2 }));
         CheckInvariants();
         CheckAgainstReference();
+
+        // a copy of a parent that one of the original's children moves to in the same frame: the copied entry and the
+        // appended one name the same child
+        Entity c = Node(rng, a);
+        Update();
+        Entity a3 = World.Instantiate(a);   // a3's buffer: b2, c (registered with a)
+        World.SetComponent(b2, new Parent { Value = a3 });
+        Update();
+        CheckInvariants();
+        Assert.That(Children(a3), Is.EqualTo(new[] { b2 }));
+        Assert.That(Children(a), Is.EqualTo(new[] { c }));
+        CheckAgainstReference();
     }
 
     /// <summary>
