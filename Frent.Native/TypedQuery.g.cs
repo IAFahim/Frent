@@ -45,8 +45,16 @@ namespace Frent.Native
     public struct QueryBuilder<T1> where T1 : unmanaged
     {
         private QueryBuilder _inner;
+        private int _readOnly;
 
-        internal QueryBuilder(QueryBuilder inner) => _inner = inner;
+        internal QueryBuilder(QueryBuilder inner) { _inner = inner; _readOnly = 0; }
+
+        /// <summary>
+        /// Declares that chunk runs and chunk jobs only read the type argument <typeparamref name="T"/> (one of T1): its
+        /// columns are not marked changed and <c>ScheduleChunks</c> declares a read, so jobs that also read it run
+        /// together. Writing through its span is then not tracked. <c>ForEach</c> still marks every column it passes by ref.
+        /// </summary>
+        public QueryBuilder<T1> ReadOnly<T>() where T : unmanaged { _readOnly |= TypedQueryChecks.Bit<T, T1>(); return this; }
 
         /// <summary>Also requires <typeparamref name="T"/> (a filter: it is not handed to jobs).</summary>
         public QueryBuilder<T1> With<T>() where T : unmanaged { _inner = _inner.With<T>(); return this; }
@@ -83,7 +91,7 @@ namespace Frent.Native
         /// <summary>The description built so far.</summary>
         public readonly QueryDesc Desc => _inner.Desc;
         /// <summary>Creates (or returns the cached) query in the world.</summary>
-        public readonly NativeQuery<T1> Build() => new NativeQuery<T1>(_inner.Build());
+        public readonly NativeQuery<T1> Build() => new NativeQuery<T1>(_inner.Build(), _readOnly, true);
     }
 
     /// <summary>
@@ -107,10 +115,12 @@ namespace Frent.Native
         public TJob Job;
         public ComponentType Type1;
         public uint Version;
+        public int ReadOnly;
 
-        public ChunkRunJob(TJob job, uint version)
+        public ChunkRunJob(TJob job, uint version, int readOnly)
         {
             Job = job;
+            ReadOnly = readOnly;
             Type1 = ComponentType<T1>.Value;
             Version = version;
         }
@@ -130,7 +140,7 @@ namespace Frent.Native
                 while (EnableOps.NextRun(mask, ref pos, count, out int a, out int b))
                     Job.Execute(new ChunkRun<T1>(p1 + a, b - a, a, chunk), chunkIndexInQuery);
             }
-            chunk.MarkChanged(Type1, Version);
+            if ((ReadOnly & 1) == 0) chunk.MarkChanged(Type1, Version);
         }
     }
 
@@ -143,12 +153,17 @@ namespace Frent.Native
     {
         /// <summary>The untyped query.</summary>
         public readonly NativeQuery Query;
+        private readonly int _readOnly;
+
+        /// <summary>Bit i-1 set: type argument Ti is read-only for chunk runs and chunk jobs (see <c>QueryBuilder.ReadOnly</c>).</summary>
+        public int ReadOnlyMask => _readOnly;
 
         /// <summary>Wraps an untyped query that requires every type argument (checked).</summary>
         public NativeQuery(NativeQuery query)
         {
             TypedQueryChecks.Require(query, ComponentType<T1>.Value);
             Query = query;
+            _readOnly = 0;
         }
 
         /// <summary>The untyped query.</summary>
@@ -164,14 +179,14 @@ namespace Frent.Native
         public bool IsEmpty => Query.IsEmpty;
 
         /// <summary>A copy whose change filter compares against <paramref name="sinceVersion"/>.</summary>
-        public NativeQuery<T1> WithChangeVersion(uint sinceVersion) => new NativeQuery<T1>(Query.WithChangeVersion(sinceVersion), 0);
+        public NativeQuery<T1> WithChangeVersion(uint sinceVersion) => new NativeQuery<T1>(Query.WithChangeVersion(sinceVersion), _readOnly, true);
 
         /// <summary>A copy filtered to entities whose shared component <typeparamref name="TShared"/> equals <paramref name="value"/> (see <see cref="NativeQuery.SetSharedComponentFilter{T}(T)"/>).</summary>
         public NativeQuery<T1> WithSharedComponentFilter<TShared>(TShared value) where TShared : unmanaged
         {
             NativeQuery q = Query;
             q.SetSharedComponentFilter(value);
-            return new NativeQuery<T1>(q, 0);
+            return new NativeQuery<T1>(q, _readOnly, true);
         }
 
         /// <summary>A copy without shared component value filters.</summary>
@@ -179,10 +194,10 @@ namespace Frent.Native
         {
             NativeQuery q = Query;
             q.ResetFilter();
-            return new NativeQuery<T1>(q, 0);
+            return new NativeQuery<T1>(q, _readOnly, true);
         }
 
-        private NativeQuery(NativeQuery query, int unchecked_) => Query = query;
+        internal NativeQuery(NativeQuery query, int readOnly, bool unchecked_) { Query = query; _readOnly = readOnly; }
 
         /// <summary>Runs <paramref name="job"/> for every matching entity on the calling thread (see <see cref="NativeQuery.ForEach{TJob, T1}(ref TJob)"/>).</summary>
         public void ForEach<TJob>(ref TJob job) where TJob : struct, IForEach<T1> => Query.ForEach<TJob, T1>(ref job);
@@ -214,7 +229,7 @@ namespace Frent.Native
         /// <summary>Runs <paramref name="job"/> over every matching chunk on the calling thread (see <see cref="IChunkJob{T1}"/>).</summary>
         public void RunChunks<TJob>(ref TJob job) where TJob : struct, IChunkJob<T1>
         {
-            var body = new ChunkRunJob<TJob, T1>(job, Query._world->GlobalVersion);
+            var body = new ChunkRunJob<TJob, T1>(job, Query._world->GlobalVersion, _readOnly);
             Query.RunChunks(ref body);
             job = body.Job;
         }
@@ -224,7 +239,7 @@ namespace Frent.Native
         public void ScheduleParallelChunks<TJob>(TJob job) where TJob : struct, IChunkJob<T1> => ScheduleParallelChunks(job, default);
         /// <summary>Runs <paramref name="job"/> over all cores with explicit options and blocks until done.</summary>
         public void ScheduleParallelChunks<TJob>(TJob job, in ScheduleOptions options) where TJob : struct, IChunkJob<T1>
-            => Query.ScheduleParallel(new ChunkRunJob<TJob, T1>(job, Query._world->GlobalVersion), options);
+            => Query.ScheduleParallel(new ChunkRunJob<TJob, T1>(job, Query._world->GlobalVersion, _readOnly), options);
         /// <summary>
         /// Schedules <paramref name="job"/> asynchronously, tracked by the world: it reads the query's types and writes
         /// T1, so it waits for the jobs that conflict with that and structural changes complete it first.
@@ -233,8 +248,9 @@ namespace Frent.Native
         /// <summary>Schedules <paramref name="job"/> asynchronously; <paramref name="extraAccess"/> adds what the job touches through lookups or other columns.</summary>
         public JobHandle ScheduleChunks<TJob>(TJob job, in ComponentAccess extraAccess, JobHandle dependsOn, in ScheduleOptions options) where TJob : struct, IChunkJob<T1>
         {
-            ComponentAccess access = extraAccess.AndQuery(Query.Desc).AndWrite<T1>();
-            return Query.Schedule(new ChunkRunJob<TJob, T1>(job, Query._world->GlobalVersion), access, dependsOn, options);
+            ComponentAccess access = extraAccess.AndQuery(Query.Desc);
+            if ((_readOnly & 1) == 0) access.AddWrite(ComponentType<T1>.Value);
+            return Query.Schedule(new ChunkRunJob<TJob, T1>(job, Query._world->GlobalVersion, _readOnly), access, dependsOn, options);
         }
 
         /// <summary>
@@ -243,10 +259,10 @@ namespace Frent.Native
         /// visited chunk's columns of T1 are marked changed with the world's current version, like <see cref="ForEach{TJob}(ref TJob)"/>.
         /// No structural change may happen while enumerating. Buffer and tag types are not allowed.
         /// </summary>
-        public ChunkRuns<T1> Chunks => new ChunkRuns<T1>(Query);
+        public ChunkRuns<T1> Chunks => new ChunkRuns<T1>(Query, _readOnly);
 
         /// <summary>Same query handle and change version.</summary>
-        public bool Equals(NativeQuery<T1> other) => Query._query == other.Query._query && Query._changeVersion == other.Query._changeVersion;
+        public bool Equals(NativeQuery<T1> other) => Query._query == other.Query._query && Query._changeVersion == other.Query._changeVersion && _readOnly == other._readOnly;
         /// <inheritdoc/>
         public override bool Equals(object? obj) => obj is NativeQuery<T1> q && Equals(q);
         /// <inheritdoc/>
@@ -257,9 +273,10 @@ namespace Frent.Native
     public readonly struct ChunkRuns<T1> where T1 : unmanaged
     {
         private readonly NativeQuery _query;
-        internal ChunkRuns(NativeQuery query) => _query = query;
+        private readonly int _readOnly;
+        internal ChunkRuns(NativeQuery query, int readOnly) { _query = query; _readOnly = readOnly; }
         /// <summary>Starts the enumeration.</summary>
-        public ChunkRunEnumerator<T1> GetEnumerator() => new ChunkRunEnumerator<T1>(_query);
+        public ChunkRunEnumerator<T1> GetEnumerator() => new ChunkRunEnumerator<T1>(_query, _readOnly);
     }
 
     /// <summary>Enumerator of <see cref="ChunkRun{T1}"/>; a ref struct, so it stays on the stack.</summary>
@@ -269,8 +286,11 @@ namespace Frent.Native
         private int _off1, _col1;
         private int _typeIndex1;
 
-        internal ChunkRunEnumerator(NativeQuery query)
+        private readonly int _readOnly;
+
+        internal ChunkRunEnumerator(NativeQuery query, int readOnly)
         {
+            _readOnly = readOnly;
             _typeIndex1 = TypedQueryChecks.Column<T1>();
             _off1 = 0; _col1 = 0;
             _cursor = new RunCursor(query);
@@ -290,7 +310,7 @@ namespace Frent.Native
             {
                 uint* versions = (uint*)((byte*)_cursor.Chunk + ChunkHeader.VersionsOffset);
                 uint v = _cursor.World->GlobalVersion;
-                versions[_col1] = v;
+                if ((_readOnly & 1) == 0) versions[_col1] = v;
             }
             return true;
         }
@@ -349,8 +369,16 @@ namespace Frent.Native
     public struct QueryBuilder<T1, T2> where T1 : unmanaged where T2 : unmanaged
     {
         private QueryBuilder _inner;
+        private int _readOnly;
 
-        internal QueryBuilder(QueryBuilder inner) => _inner = inner;
+        internal QueryBuilder(QueryBuilder inner) { _inner = inner; _readOnly = 0; }
+
+        /// <summary>
+        /// Declares that chunk runs and chunk jobs only read the type argument <typeparamref name="T"/> (one of T1, T2): its
+        /// columns are not marked changed and <c>ScheduleChunks</c> declares a read, so jobs that also read it run
+        /// together. Writing through its span is then not tracked. <c>ForEach</c> still marks every column it passes by ref.
+        /// </summary>
+        public QueryBuilder<T1, T2> ReadOnly<T>() where T : unmanaged { _readOnly |= TypedQueryChecks.Bit<T, T1, T2>(); return this; }
 
         /// <summary>Also requires <typeparamref name="T"/> (a filter: it is not handed to jobs).</summary>
         public QueryBuilder<T1, T2> With<T>() where T : unmanaged { _inner = _inner.With<T>(); return this; }
@@ -387,7 +415,7 @@ namespace Frent.Native
         /// <summary>The description built so far.</summary>
         public readonly QueryDesc Desc => _inner.Desc;
         /// <summary>Creates (or returns the cached) query in the world.</summary>
-        public readonly NativeQuery<T1, T2> Build() => new NativeQuery<T1, T2>(_inner.Build());
+        public readonly NativeQuery<T1, T2> Build() => new NativeQuery<T1, T2>(_inner.Build(), _readOnly, true);
     }
 
     /// <summary>
@@ -412,10 +440,12 @@ namespace Frent.Native
         public ComponentType Type1;
         public ComponentType Type2;
         public uint Version;
+        public int ReadOnly;
 
-        public ChunkRunJob(TJob job, uint version)
+        public ChunkRunJob(TJob job, uint version, int readOnly)
         {
             Job = job;
+            ReadOnly = readOnly;
             Type1 = ComponentType<T1>.Value;
             Type2 = ComponentType<T2>.Value;
             Version = version;
@@ -437,8 +467,8 @@ namespace Frent.Native
                 while (EnableOps.NextRun(mask, ref pos, count, out int a, out int b))
                     Job.Execute(new ChunkRun<T1, T2>(p1 + a, p2 + a, b - a, a, chunk), chunkIndexInQuery);
             }
-            chunk.MarkChanged(Type1, Version);
-            chunk.MarkChanged(Type2, Version);
+            if ((ReadOnly & 1) == 0) chunk.MarkChanged(Type1, Version);
+            if ((ReadOnly & 2) == 0) chunk.MarkChanged(Type2, Version);
         }
     }
 
@@ -451,6 +481,10 @@ namespace Frent.Native
     {
         /// <summary>The untyped query.</summary>
         public readonly NativeQuery Query;
+        private readonly int _readOnly;
+
+        /// <summary>Bit i-1 set: type argument Ti is read-only for chunk runs and chunk jobs (see <c>QueryBuilder.ReadOnly</c>).</summary>
+        public int ReadOnlyMask => _readOnly;
 
         /// <summary>Wraps an untyped query that requires every type argument (checked).</summary>
         public NativeQuery(NativeQuery query)
@@ -458,6 +492,7 @@ namespace Frent.Native
             TypedQueryChecks.Require(query, ComponentType<T1>.Value);
             TypedQueryChecks.Require(query, ComponentType<T2>.Value);
             Query = query;
+            _readOnly = 0;
         }
 
         /// <summary>The untyped query.</summary>
@@ -473,14 +508,14 @@ namespace Frent.Native
         public bool IsEmpty => Query.IsEmpty;
 
         /// <summary>A copy whose change filter compares against <paramref name="sinceVersion"/>.</summary>
-        public NativeQuery<T1, T2> WithChangeVersion(uint sinceVersion) => new NativeQuery<T1, T2>(Query.WithChangeVersion(sinceVersion), 0);
+        public NativeQuery<T1, T2> WithChangeVersion(uint sinceVersion) => new NativeQuery<T1, T2>(Query.WithChangeVersion(sinceVersion), _readOnly, true);
 
         /// <summary>A copy filtered to entities whose shared component <typeparamref name="TShared"/> equals <paramref name="value"/> (see <see cref="NativeQuery.SetSharedComponentFilter{T}(T)"/>).</summary>
         public NativeQuery<T1, T2> WithSharedComponentFilter<TShared>(TShared value) where TShared : unmanaged
         {
             NativeQuery q = Query;
             q.SetSharedComponentFilter(value);
-            return new NativeQuery<T1, T2>(q, 0);
+            return new NativeQuery<T1, T2>(q, _readOnly, true);
         }
 
         /// <summary>A copy without shared component value filters.</summary>
@@ -488,10 +523,10 @@ namespace Frent.Native
         {
             NativeQuery q = Query;
             q.ResetFilter();
-            return new NativeQuery<T1, T2>(q, 0);
+            return new NativeQuery<T1, T2>(q, _readOnly, true);
         }
 
-        private NativeQuery(NativeQuery query, int unchecked_) => Query = query;
+        internal NativeQuery(NativeQuery query, int readOnly, bool unchecked_) { Query = query; _readOnly = readOnly; }
 
         /// <summary>Runs <paramref name="job"/> for every matching entity on the calling thread (see <see cref="NativeQuery.ForEach{TJob, T1, T2}(ref TJob)"/>).</summary>
         public void ForEach<TJob>(ref TJob job) where TJob : struct, IForEach<T1, T2> => Query.ForEach<TJob, T1, T2>(ref job);
@@ -523,7 +558,7 @@ namespace Frent.Native
         /// <summary>Runs <paramref name="job"/> over every matching chunk on the calling thread (see <see cref="IChunkJob{T1, T2}"/>).</summary>
         public void RunChunks<TJob>(ref TJob job) where TJob : struct, IChunkJob<T1, T2>
         {
-            var body = new ChunkRunJob<TJob, T1, T2>(job, Query._world->GlobalVersion);
+            var body = new ChunkRunJob<TJob, T1, T2>(job, Query._world->GlobalVersion, _readOnly);
             Query.RunChunks(ref body);
             job = body.Job;
         }
@@ -533,7 +568,7 @@ namespace Frent.Native
         public void ScheduleParallelChunks<TJob>(TJob job) where TJob : struct, IChunkJob<T1, T2> => ScheduleParallelChunks(job, default);
         /// <summary>Runs <paramref name="job"/> over all cores with explicit options and blocks until done.</summary>
         public void ScheduleParallelChunks<TJob>(TJob job, in ScheduleOptions options) where TJob : struct, IChunkJob<T1, T2>
-            => Query.ScheduleParallel(new ChunkRunJob<TJob, T1, T2>(job, Query._world->GlobalVersion), options);
+            => Query.ScheduleParallel(new ChunkRunJob<TJob, T1, T2>(job, Query._world->GlobalVersion, _readOnly), options);
         /// <summary>
         /// Schedules <paramref name="job"/> asynchronously, tracked by the world: it reads the query's types and writes
         /// T1, T2, so it waits for the jobs that conflict with that and structural changes complete it first.
@@ -542,8 +577,10 @@ namespace Frent.Native
         /// <summary>Schedules <paramref name="job"/> asynchronously; <paramref name="extraAccess"/> adds what the job touches through lookups or other columns.</summary>
         public JobHandle ScheduleChunks<TJob>(TJob job, in ComponentAccess extraAccess, JobHandle dependsOn, in ScheduleOptions options) where TJob : struct, IChunkJob<T1, T2>
         {
-            ComponentAccess access = extraAccess.AndQuery(Query.Desc).AndWrite<T1>().AndWrite<T2>();
-            return Query.Schedule(new ChunkRunJob<TJob, T1, T2>(job, Query._world->GlobalVersion), access, dependsOn, options);
+            ComponentAccess access = extraAccess.AndQuery(Query.Desc);
+            if ((_readOnly & 1) == 0) access.AddWrite(ComponentType<T1>.Value);
+            if ((_readOnly & 2) == 0) access.AddWrite(ComponentType<T2>.Value);
+            return Query.Schedule(new ChunkRunJob<TJob, T1, T2>(job, Query._world->GlobalVersion, _readOnly), access, dependsOn, options);
         }
 
         /// <summary>
@@ -552,10 +589,10 @@ namespace Frent.Native
         /// visited chunk's columns of T1, T2 are marked changed with the world's current version, like <see cref="ForEach{TJob}(ref TJob)"/>.
         /// No structural change may happen while enumerating. Buffer and tag types are not allowed.
         /// </summary>
-        public ChunkRuns<T1, T2> Chunks => new ChunkRuns<T1, T2>(Query);
+        public ChunkRuns<T1, T2> Chunks => new ChunkRuns<T1, T2>(Query, _readOnly);
 
         /// <summary>Same query handle and change version.</summary>
-        public bool Equals(NativeQuery<T1, T2> other) => Query._query == other.Query._query && Query._changeVersion == other.Query._changeVersion;
+        public bool Equals(NativeQuery<T1, T2> other) => Query._query == other.Query._query && Query._changeVersion == other.Query._changeVersion && _readOnly == other._readOnly;
         /// <inheritdoc/>
         public override bool Equals(object? obj) => obj is NativeQuery<T1, T2> q && Equals(q);
         /// <inheritdoc/>
@@ -566,9 +603,10 @@ namespace Frent.Native
     public readonly struct ChunkRuns<T1, T2> where T1 : unmanaged where T2 : unmanaged
     {
         private readonly NativeQuery _query;
-        internal ChunkRuns(NativeQuery query) => _query = query;
+        private readonly int _readOnly;
+        internal ChunkRuns(NativeQuery query, int readOnly) { _query = query; _readOnly = readOnly; }
         /// <summary>Starts the enumeration.</summary>
-        public ChunkRunEnumerator<T1, T2> GetEnumerator() => new ChunkRunEnumerator<T1, T2>(_query);
+        public ChunkRunEnumerator<T1, T2> GetEnumerator() => new ChunkRunEnumerator<T1, T2>(_query, _readOnly);
     }
 
     /// <summary>Enumerator of <see cref="ChunkRun{T1, T2}"/>; a ref struct, so it stays on the stack.</summary>
@@ -580,8 +618,11 @@ namespace Frent.Native
         private int _typeIndex1;
         private int _typeIndex2;
 
-        internal ChunkRunEnumerator(NativeQuery query)
+        private readonly int _readOnly;
+
+        internal ChunkRunEnumerator(NativeQuery query, int readOnly)
         {
+            _readOnly = readOnly;
             _typeIndex1 = TypedQueryChecks.Column<T1>();
             _typeIndex2 = TypedQueryChecks.Column<T2>();
             _off1 = 0; _col1 = 0;
@@ -605,8 +646,8 @@ namespace Frent.Native
             {
                 uint* versions = (uint*)((byte*)_cursor.Chunk + ChunkHeader.VersionsOffset);
                 uint v = _cursor.World->GlobalVersion;
-                versions[_col1] = v;
-                versions[_col2] = v;
+                if ((_readOnly & 1) == 0) versions[_col1] = v;
+                if ((_readOnly & 2) == 0) versions[_col2] = v;
             }
             return true;
         }
@@ -670,8 +711,16 @@ namespace Frent.Native
     public struct QueryBuilder<T1, T2, T3> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged
     {
         private QueryBuilder _inner;
+        private int _readOnly;
 
-        internal QueryBuilder(QueryBuilder inner) => _inner = inner;
+        internal QueryBuilder(QueryBuilder inner) { _inner = inner; _readOnly = 0; }
+
+        /// <summary>
+        /// Declares that chunk runs and chunk jobs only read the type argument <typeparamref name="T"/> (one of T1, T2, T3): its
+        /// columns are not marked changed and <c>ScheduleChunks</c> declares a read, so jobs that also read it run
+        /// together. Writing through its span is then not tracked. <c>ForEach</c> still marks every column it passes by ref.
+        /// </summary>
+        public QueryBuilder<T1, T2, T3> ReadOnly<T>() where T : unmanaged { _readOnly |= TypedQueryChecks.Bit<T, T1, T2, T3>(); return this; }
 
         /// <summary>Also requires <typeparamref name="T"/> (a filter: it is not handed to jobs).</summary>
         public QueryBuilder<T1, T2, T3> With<T>() where T : unmanaged { _inner = _inner.With<T>(); return this; }
@@ -708,7 +757,7 @@ namespace Frent.Native
         /// <summary>The description built so far.</summary>
         public readonly QueryDesc Desc => _inner.Desc;
         /// <summary>Creates (or returns the cached) query in the world.</summary>
-        public readonly NativeQuery<T1, T2, T3> Build() => new NativeQuery<T1, T2, T3>(_inner.Build());
+        public readonly NativeQuery<T1, T2, T3> Build() => new NativeQuery<T1, T2, T3>(_inner.Build(), _readOnly, true);
     }
 
     /// <summary>
@@ -734,10 +783,12 @@ namespace Frent.Native
         public ComponentType Type2;
         public ComponentType Type3;
         public uint Version;
+        public int ReadOnly;
 
-        public ChunkRunJob(TJob job, uint version)
+        public ChunkRunJob(TJob job, uint version, int readOnly)
         {
             Job = job;
+            ReadOnly = readOnly;
             Type1 = ComponentType<T1>.Value;
             Type2 = ComponentType<T2>.Value;
             Type3 = ComponentType<T3>.Value;
@@ -761,9 +812,9 @@ namespace Frent.Native
                 while (EnableOps.NextRun(mask, ref pos, count, out int a, out int b))
                     Job.Execute(new ChunkRun<T1, T2, T3>(p1 + a, p2 + a, p3 + a, b - a, a, chunk), chunkIndexInQuery);
             }
-            chunk.MarkChanged(Type1, Version);
-            chunk.MarkChanged(Type2, Version);
-            chunk.MarkChanged(Type3, Version);
+            if ((ReadOnly & 1) == 0) chunk.MarkChanged(Type1, Version);
+            if ((ReadOnly & 2) == 0) chunk.MarkChanged(Type2, Version);
+            if ((ReadOnly & 4) == 0) chunk.MarkChanged(Type3, Version);
         }
     }
 
@@ -776,6 +827,10 @@ namespace Frent.Native
     {
         /// <summary>The untyped query.</summary>
         public readonly NativeQuery Query;
+        private readonly int _readOnly;
+
+        /// <summary>Bit i-1 set: type argument Ti is read-only for chunk runs and chunk jobs (see <c>QueryBuilder.ReadOnly</c>).</summary>
+        public int ReadOnlyMask => _readOnly;
 
         /// <summary>Wraps an untyped query that requires every type argument (checked).</summary>
         public NativeQuery(NativeQuery query)
@@ -784,6 +839,7 @@ namespace Frent.Native
             TypedQueryChecks.Require(query, ComponentType<T2>.Value);
             TypedQueryChecks.Require(query, ComponentType<T3>.Value);
             Query = query;
+            _readOnly = 0;
         }
 
         /// <summary>The untyped query.</summary>
@@ -799,14 +855,14 @@ namespace Frent.Native
         public bool IsEmpty => Query.IsEmpty;
 
         /// <summary>A copy whose change filter compares against <paramref name="sinceVersion"/>.</summary>
-        public NativeQuery<T1, T2, T3> WithChangeVersion(uint sinceVersion) => new NativeQuery<T1, T2, T3>(Query.WithChangeVersion(sinceVersion), 0);
+        public NativeQuery<T1, T2, T3> WithChangeVersion(uint sinceVersion) => new NativeQuery<T1, T2, T3>(Query.WithChangeVersion(sinceVersion), _readOnly, true);
 
         /// <summary>A copy filtered to entities whose shared component <typeparamref name="TShared"/> equals <paramref name="value"/> (see <see cref="NativeQuery.SetSharedComponentFilter{T}(T)"/>).</summary>
         public NativeQuery<T1, T2, T3> WithSharedComponentFilter<TShared>(TShared value) where TShared : unmanaged
         {
             NativeQuery q = Query;
             q.SetSharedComponentFilter(value);
-            return new NativeQuery<T1, T2, T3>(q, 0);
+            return new NativeQuery<T1, T2, T3>(q, _readOnly, true);
         }
 
         /// <summary>A copy without shared component value filters.</summary>
@@ -814,10 +870,10 @@ namespace Frent.Native
         {
             NativeQuery q = Query;
             q.ResetFilter();
-            return new NativeQuery<T1, T2, T3>(q, 0);
+            return new NativeQuery<T1, T2, T3>(q, _readOnly, true);
         }
 
-        private NativeQuery(NativeQuery query, int unchecked_) => Query = query;
+        internal NativeQuery(NativeQuery query, int readOnly, bool unchecked_) { Query = query; _readOnly = readOnly; }
 
         /// <summary>Runs <paramref name="job"/> for every matching entity on the calling thread (see <see cref="NativeQuery.ForEach{TJob, T1, T2, T3}(ref TJob)"/>).</summary>
         public void ForEach<TJob>(ref TJob job) where TJob : struct, IForEach<T1, T2, T3> => Query.ForEach<TJob, T1, T2, T3>(ref job);
@@ -849,7 +905,7 @@ namespace Frent.Native
         /// <summary>Runs <paramref name="job"/> over every matching chunk on the calling thread (see <see cref="IChunkJob{T1, T2, T3}"/>).</summary>
         public void RunChunks<TJob>(ref TJob job) where TJob : struct, IChunkJob<T1, T2, T3>
         {
-            var body = new ChunkRunJob<TJob, T1, T2, T3>(job, Query._world->GlobalVersion);
+            var body = new ChunkRunJob<TJob, T1, T2, T3>(job, Query._world->GlobalVersion, _readOnly);
             Query.RunChunks(ref body);
             job = body.Job;
         }
@@ -859,7 +915,7 @@ namespace Frent.Native
         public void ScheduleParallelChunks<TJob>(TJob job) where TJob : struct, IChunkJob<T1, T2, T3> => ScheduleParallelChunks(job, default);
         /// <summary>Runs <paramref name="job"/> over all cores with explicit options and blocks until done.</summary>
         public void ScheduleParallelChunks<TJob>(TJob job, in ScheduleOptions options) where TJob : struct, IChunkJob<T1, T2, T3>
-            => Query.ScheduleParallel(new ChunkRunJob<TJob, T1, T2, T3>(job, Query._world->GlobalVersion), options);
+            => Query.ScheduleParallel(new ChunkRunJob<TJob, T1, T2, T3>(job, Query._world->GlobalVersion, _readOnly), options);
         /// <summary>
         /// Schedules <paramref name="job"/> asynchronously, tracked by the world: it reads the query's types and writes
         /// T1, T2, T3, so it waits for the jobs that conflict with that and structural changes complete it first.
@@ -868,8 +924,11 @@ namespace Frent.Native
         /// <summary>Schedules <paramref name="job"/> asynchronously; <paramref name="extraAccess"/> adds what the job touches through lookups or other columns.</summary>
         public JobHandle ScheduleChunks<TJob>(TJob job, in ComponentAccess extraAccess, JobHandle dependsOn, in ScheduleOptions options) where TJob : struct, IChunkJob<T1, T2, T3>
         {
-            ComponentAccess access = extraAccess.AndQuery(Query.Desc).AndWrite<T1>().AndWrite<T2>().AndWrite<T3>();
-            return Query.Schedule(new ChunkRunJob<TJob, T1, T2, T3>(job, Query._world->GlobalVersion), access, dependsOn, options);
+            ComponentAccess access = extraAccess.AndQuery(Query.Desc);
+            if ((_readOnly & 1) == 0) access.AddWrite(ComponentType<T1>.Value);
+            if ((_readOnly & 2) == 0) access.AddWrite(ComponentType<T2>.Value);
+            if ((_readOnly & 4) == 0) access.AddWrite(ComponentType<T3>.Value);
+            return Query.Schedule(new ChunkRunJob<TJob, T1, T2, T3>(job, Query._world->GlobalVersion, _readOnly), access, dependsOn, options);
         }
 
         /// <summary>
@@ -878,10 +937,10 @@ namespace Frent.Native
         /// visited chunk's columns of T1, T2, T3 are marked changed with the world's current version, like <see cref="ForEach{TJob}(ref TJob)"/>.
         /// No structural change may happen while enumerating. Buffer and tag types are not allowed.
         /// </summary>
-        public ChunkRuns<T1, T2, T3> Chunks => new ChunkRuns<T1, T2, T3>(Query);
+        public ChunkRuns<T1, T2, T3> Chunks => new ChunkRuns<T1, T2, T3>(Query, _readOnly);
 
         /// <summary>Same query handle and change version.</summary>
-        public bool Equals(NativeQuery<T1, T2, T3> other) => Query._query == other.Query._query && Query._changeVersion == other.Query._changeVersion;
+        public bool Equals(NativeQuery<T1, T2, T3> other) => Query._query == other.Query._query && Query._changeVersion == other.Query._changeVersion && _readOnly == other._readOnly;
         /// <inheritdoc/>
         public override bool Equals(object? obj) => obj is NativeQuery<T1, T2, T3> q && Equals(q);
         /// <inheritdoc/>
@@ -892,9 +951,10 @@ namespace Frent.Native
     public readonly struct ChunkRuns<T1, T2, T3> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged
     {
         private readonly NativeQuery _query;
-        internal ChunkRuns(NativeQuery query) => _query = query;
+        private readonly int _readOnly;
+        internal ChunkRuns(NativeQuery query, int readOnly) { _query = query; _readOnly = readOnly; }
         /// <summary>Starts the enumeration.</summary>
-        public ChunkRunEnumerator<T1, T2, T3> GetEnumerator() => new ChunkRunEnumerator<T1, T2, T3>(_query);
+        public ChunkRunEnumerator<T1, T2, T3> GetEnumerator() => new ChunkRunEnumerator<T1, T2, T3>(_query, _readOnly);
     }
 
     /// <summary>Enumerator of <see cref="ChunkRun{T1, T2, T3}"/>; a ref struct, so it stays on the stack.</summary>
@@ -908,8 +968,11 @@ namespace Frent.Native
         private int _typeIndex2;
         private int _typeIndex3;
 
-        internal ChunkRunEnumerator(NativeQuery query)
+        private readonly int _readOnly;
+
+        internal ChunkRunEnumerator(NativeQuery query, int readOnly)
         {
+            _readOnly = readOnly;
             _typeIndex1 = TypedQueryChecks.Column<T1>();
             _typeIndex2 = TypedQueryChecks.Column<T2>();
             _typeIndex3 = TypedQueryChecks.Column<T3>();
@@ -937,9 +1000,9 @@ namespace Frent.Native
             {
                 uint* versions = (uint*)((byte*)_cursor.Chunk + ChunkHeader.VersionsOffset);
                 uint v = _cursor.World->GlobalVersion;
-                versions[_col1] = v;
-                versions[_col2] = v;
-                versions[_col3] = v;
+                if ((_readOnly & 1) == 0) versions[_col1] = v;
+                if ((_readOnly & 2) == 0) versions[_col2] = v;
+                if ((_readOnly & 4) == 0) versions[_col3] = v;
             }
             return true;
         }
@@ -1008,8 +1071,16 @@ namespace Frent.Native
     public struct QueryBuilder<T1, T2, T3, T4> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged
     {
         private QueryBuilder _inner;
+        private int _readOnly;
 
-        internal QueryBuilder(QueryBuilder inner) => _inner = inner;
+        internal QueryBuilder(QueryBuilder inner) { _inner = inner; _readOnly = 0; }
+
+        /// <summary>
+        /// Declares that chunk runs and chunk jobs only read the type argument <typeparamref name="T"/> (one of T1, T2, T3, T4): its
+        /// columns are not marked changed and <c>ScheduleChunks</c> declares a read, so jobs that also read it run
+        /// together. Writing through its span is then not tracked. <c>ForEach</c> still marks every column it passes by ref.
+        /// </summary>
+        public QueryBuilder<T1, T2, T3, T4> ReadOnly<T>() where T : unmanaged { _readOnly |= TypedQueryChecks.Bit<T, T1, T2, T3, T4>(); return this; }
 
         /// <summary>Also requires <typeparamref name="T"/> (a filter: it is not handed to jobs).</summary>
         public QueryBuilder<T1, T2, T3, T4> With<T>() where T : unmanaged { _inner = _inner.With<T>(); return this; }
@@ -1046,7 +1117,7 @@ namespace Frent.Native
         /// <summary>The description built so far.</summary>
         public readonly QueryDesc Desc => _inner.Desc;
         /// <summary>Creates (or returns the cached) query in the world.</summary>
-        public readonly NativeQuery<T1, T2, T3, T4> Build() => new NativeQuery<T1, T2, T3, T4>(_inner.Build());
+        public readonly NativeQuery<T1, T2, T3, T4> Build() => new NativeQuery<T1, T2, T3, T4>(_inner.Build(), _readOnly, true);
     }
 
     /// <summary>
@@ -1073,10 +1144,12 @@ namespace Frent.Native
         public ComponentType Type3;
         public ComponentType Type4;
         public uint Version;
+        public int ReadOnly;
 
-        public ChunkRunJob(TJob job, uint version)
+        public ChunkRunJob(TJob job, uint version, int readOnly)
         {
             Job = job;
+            ReadOnly = readOnly;
             Type1 = ComponentType<T1>.Value;
             Type2 = ComponentType<T2>.Value;
             Type3 = ComponentType<T3>.Value;
@@ -1102,10 +1175,10 @@ namespace Frent.Native
                 while (EnableOps.NextRun(mask, ref pos, count, out int a, out int b))
                     Job.Execute(new ChunkRun<T1, T2, T3, T4>(p1 + a, p2 + a, p3 + a, p4 + a, b - a, a, chunk), chunkIndexInQuery);
             }
-            chunk.MarkChanged(Type1, Version);
-            chunk.MarkChanged(Type2, Version);
-            chunk.MarkChanged(Type3, Version);
-            chunk.MarkChanged(Type4, Version);
+            if ((ReadOnly & 1) == 0) chunk.MarkChanged(Type1, Version);
+            if ((ReadOnly & 2) == 0) chunk.MarkChanged(Type2, Version);
+            if ((ReadOnly & 4) == 0) chunk.MarkChanged(Type3, Version);
+            if ((ReadOnly & 8) == 0) chunk.MarkChanged(Type4, Version);
         }
     }
 
@@ -1118,6 +1191,10 @@ namespace Frent.Native
     {
         /// <summary>The untyped query.</summary>
         public readonly NativeQuery Query;
+        private readonly int _readOnly;
+
+        /// <summary>Bit i-1 set: type argument Ti is read-only for chunk runs and chunk jobs (see <c>QueryBuilder.ReadOnly</c>).</summary>
+        public int ReadOnlyMask => _readOnly;
 
         /// <summary>Wraps an untyped query that requires every type argument (checked).</summary>
         public NativeQuery(NativeQuery query)
@@ -1127,6 +1204,7 @@ namespace Frent.Native
             TypedQueryChecks.Require(query, ComponentType<T3>.Value);
             TypedQueryChecks.Require(query, ComponentType<T4>.Value);
             Query = query;
+            _readOnly = 0;
         }
 
         /// <summary>The untyped query.</summary>
@@ -1142,14 +1220,14 @@ namespace Frent.Native
         public bool IsEmpty => Query.IsEmpty;
 
         /// <summary>A copy whose change filter compares against <paramref name="sinceVersion"/>.</summary>
-        public NativeQuery<T1, T2, T3, T4> WithChangeVersion(uint sinceVersion) => new NativeQuery<T1, T2, T3, T4>(Query.WithChangeVersion(sinceVersion), 0);
+        public NativeQuery<T1, T2, T3, T4> WithChangeVersion(uint sinceVersion) => new NativeQuery<T1, T2, T3, T4>(Query.WithChangeVersion(sinceVersion), _readOnly, true);
 
         /// <summary>A copy filtered to entities whose shared component <typeparamref name="TShared"/> equals <paramref name="value"/> (see <see cref="NativeQuery.SetSharedComponentFilter{T}(T)"/>).</summary>
         public NativeQuery<T1, T2, T3, T4> WithSharedComponentFilter<TShared>(TShared value) where TShared : unmanaged
         {
             NativeQuery q = Query;
             q.SetSharedComponentFilter(value);
-            return new NativeQuery<T1, T2, T3, T4>(q, 0);
+            return new NativeQuery<T1, T2, T3, T4>(q, _readOnly, true);
         }
 
         /// <summary>A copy without shared component value filters.</summary>
@@ -1157,10 +1235,10 @@ namespace Frent.Native
         {
             NativeQuery q = Query;
             q.ResetFilter();
-            return new NativeQuery<T1, T2, T3, T4>(q, 0);
+            return new NativeQuery<T1, T2, T3, T4>(q, _readOnly, true);
         }
 
-        private NativeQuery(NativeQuery query, int unchecked_) => Query = query;
+        internal NativeQuery(NativeQuery query, int readOnly, bool unchecked_) { Query = query; _readOnly = readOnly; }
 
         /// <summary>Runs <paramref name="job"/> for every matching entity on the calling thread (see <see cref="NativeQuery.ForEach{TJob, T1, T2, T3, T4}(ref TJob)"/>).</summary>
         public void ForEach<TJob>(ref TJob job) where TJob : struct, IForEach<T1, T2, T3, T4> => Query.ForEach<TJob, T1, T2, T3, T4>(ref job);
@@ -1192,7 +1270,7 @@ namespace Frent.Native
         /// <summary>Runs <paramref name="job"/> over every matching chunk on the calling thread (see <see cref="IChunkJob{T1, T2, T3, T4}"/>).</summary>
         public void RunChunks<TJob>(ref TJob job) where TJob : struct, IChunkJob<T1, T2, T3, T4>
         {
-            var body = new ChunkRunJob<TJob, T1, T2, T3, T4>(job, Query._world->GlobalVersion);
+            var body = new ChunkRunJob<TJob, T1, T2, T3, T4>(job, Query._world->GlobalVersion, _readOnly);
             Query.RunChunks(ref body);
             job = body.Job;
         }
@@ -1202,7 +1280,7 @@ namespace Frent.Native
         public void ScheduleParallelChunks<TJob>(TJob job) where TJob : struct, IChunkJob<T1, T2, T3, T4> => ScheduleParallelChunks(job, default);
         /// <summary>Runs <paramref name="job"/> over all cores with explicit options and blocks until done.</summary>
         public void ScheduleParallelChunks<TJob>(TJob job, in ScheduleOptions options) where TJob : struct, IChunkJob<T1, T2, T3, T4>
-            => Query.ScheduleParallel(new ChunkRunJob<TJob, T1, T2, T3, T4>(job, Query._world->GlobalVersion), options);
+            => Query.ScheduleParallel(new ChunkRunJob<TJob, T1, T2, T3, T4>(job, Query._world->GlobalVersion, _readOnly), options);
         /// <summary>
         /// Schedules <paramref name="job"/> asynchronously, tracked by the world: it reads the query's types and writes
         /// T1, T2, T3, T4, so it waits for the jobs that conflict with that and structural changes complete it first.
@@ -1211,8 +1289,12 @@ namespace Frent.Native
         /// <summary>Schedules <paramref name="job"/> asynchronously; <paramref name="extraAccess"/> adds what the job touches through lookups or other columns.</summary>
         public JobHandle ScheduleChunks<TJob>(TJob job, in ComponentAccess extraAccess, JobHandle dependsOn, in ScheduleOptions options) where TJob : struct, IChunkJob<T1, T2, T3, T4>
         {
-            ComponentAccess access = extraAccess.AndQuery(Query.Desc).AndWrite<T1>().AndWrite<T2>().AndWrite<T3>().AndWrite<T4>();
-            return Query.Schedule(new ChunkRunJob<TJob, T1, T2, T3, T4>(job, Query._world->GlobalVersion), access, dependsOn, options);
+            ComponentAccess access = extraAccess.AndQuery(Query.Desc);
+            if ((_readOnly & 1) == 0) access.AddWrite(ComponentType<T1>.Value);
+            if ((_readOnly & 2) == 0) access.AddWrite(ComponentType<T2>.Value);
+            if ((_readOnly & 4) == 0) access.AddWrite(ComponentType<T3>.Value);
+            if ((_readOnly & 8) == 0) access.AddWrite(ComponentType<T4>.Value);
+            return Query.Schedule(new ChunkRunJob<TJob, T1, T2, T3, T4>(job, Query._world->GlobalVersion, _readOnly), access, dependsOn, options);
         }
 
         /// <summary>
@@ -1221,10 +1303,10 @@ namespace Frent.Native
         /// visited chunk's columns of T1, T2, T3, T4 are marked changed with the world's current version, like <see cref="ForEach{TJob}(ref TJob)"/>.
         /// No structural change may happen while enumerating. Buffer and tag types are not allowed.
         /// </summary>
-        public ChunkRuns<T1, T2, T3, T4> Chunks => new ChunkRuns<T1, T2, T3, T4>(Query);
+        public ChunkRuns<T1, T2, T3, T4> Chunks => new ChunkRuns<T1, T2, T3, T4>(Query, _readOnly);
 
         /// <summary>Same query handle and change version.</summary>
-        public bool Equals(NativeQuery<T1, T2, T3, T4> other) => Query._query == other.Query._query && Query._changeVersion == other.Query._changeVersion;
+        public bool Equals(NativeQuery<T1, T2, T3, T4> other) => Query._query == other.Query._query && Query._changeVersion == other.Query._changeVersion && _readOnly == other._readOnly;
         /// <inheritdoc/>
         public override bool Equals(object? obj) => obj is NativeQuery<T1, T2, T3, T4> q && Equals(q);
         /// <inheritdoc/>
@@ -1235,9 +1317,10 @@ namespace Frent.Native
     public readonly struct ChunkRuns<T1, T2, T3, T4> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged
     {
         private readonly NativeQuery _query;
-        internal ChunkRuns(NativeQuery query) => _query = query;
+        private readonly int _readOnly;
+        internal ChunkRuns(NativeQuery query, int readOnly) { _query = query; _readOnly = readOnly; }
         /// <summary>Starts the enumeration.</summary>
-        public ChunkRunEnumerator<T1, T2, T3, T4> GetEnumerator() => new ChunkRunEnumerator<T1, T2, T3, T4>(_query);
+        public ChunkRunEnumerator<T1, T2, T3, T4> GetEnumerator() => new ChunkRunEnumerator<T1, T2, T3, T4>(_query, _readOnly);
     }
 
     /// <summary>Enumerator of <see cref="ChunkRun{T1, T2, T3, T4}"/>; a ref struct, so it stays on the stack.</summary>
@@ -1253,8 +1336,11 @@ namespace Frent.Native
         private int _typeIndex3;
         private int _typeIndex4;
 
-        internal ChunkRunEnumerator(NativeQuery query)
+        private readonly int _readOnly;
+
+        internal ChunkRunEnumerator(NativeQuery query, int readOnly)
         {
+            _readOnly = readOnly;
             _typeIndex1 = TypedQueryChecks.Column<T1>();
             _typeIndex2 = TypedQueryChecks.Column<T2>();
             _typeIndex3 = TypedQueryChecks.Column<T3>();
@@ -1286,10 +1372,10 @@ namespace Frent.Native
             {
                 uint* versions = (uint*)((byte*)_cursor.Chunk + ChunkHeader.VersionsOffset);
                 uint v = _cursor.World->GlobalVersion;
-                versions[_col1] = v;
-                versions[_col2] = v;
-                versions[_col3] = v;
-                versions[_col4] = v;
+                if ((_readOnly & 1) == 0) versions[_col1] = v;
+                if ((_readOnly & 2) == 0) versions[_col2] = v;
+                if ((_readOnly & 4) == 0) versions[_col3] = v;
+                if ((_readOnly & 8) == 0) versions[_col4] = v;
             }
             return true;
         }

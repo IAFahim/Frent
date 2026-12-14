@@ -236,4 +236,34 @@ public unsafe class TypedQueryTests : WorldTest
         Assert.That(changed.IsEmpty, Is.False);
         ecb2.Dispose();
     }
+
+    [Test]
+    public void Read_only_columns_are_not_marked_changed()
+    {
+        for (int i = 0; i < 10; i++) World.CreateEntity(new Position(), new Velocity(1, 0, 0));
+        var q = World.Query<Position, Velocity>().ReadOnly<Velocity>().Build();
+        Assert.That(q.ReadOnlyMask, Is.EqualTo(2));
+        Assert.That(q.WithChangeVersion(3).ReadOnlyMask, Is.EqualTo(2));
+
+        var velChanged = World.Query<Velocity>().WithChangeFilter<Velocity>().Build();
+        var posChanged = World.Query<Position>().WithChangeFilter<Position>().Build();
+
+        World.IncrementVersion();
+        uint before = World.GlobalVersion;
+        World.IncrementVersion();
+        foreach (var (p, v) in q.Chunks) for (int i = 0; i < p.Length; i++) p[i].X += v[i].X;
+        Assert.That(velChanged.WithChangeVersion(before).CalculateEntityCount(), Is.EqualTo(0));
+        Assert.That(posChanged.WithChangeVersion(before).CalculateEntityCount(), Is.EqualTo(10));
+
+        World.IncrementVersion();
+        before = World.GlobalVersion;
+        World.IncrementVersion();
+        q.ScheduleChunks(new AddVel { Dt = 1 }).Complete();
+        q.ScheduleParallelChunks(new AddVel { Dt = 1 });
+        Assert.That(velChanged.WithChangeVersion(before).CalculateEntityCount(), Is.EqualTo(0));
+        Assert.That(posChanged.WithChangeVersion(before).CalculateEntityCount(), Is.EqualTo(10));
+        foreach (var (p, _) in q.Chunks) foreach (var x in p) Assert.That(x.X, Is.EqualTo(3f));
+
+        Assert.Throws<ArgumentException>(() => World.Query<Position, Velocity>().ReadOnly<Health>());
+    }
 }

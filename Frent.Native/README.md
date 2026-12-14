@@ -119,6 +119,34 @@ foreach (var run in moving.Chunks)                    // the run also gives enti
 * `Chunks` runs on the main thread and only over plain data columns (no tags, buffers, shared or chunk components); use
   `ForEach` for buffers. No structural change may happen while it enumerates.
 
+Typed chunk jobs do the same work on other threads. The query captures the component types, applies the enabled mask
+and marks the columns changed, so the job holds only its own data:
+
+```csharp
+struct MoveRuns : IChunkJob<Position, Velocity>
+{
+    public float Dt;
+    public void Execute(in ChunkRun<Position, Velocity> run, int chunkIndexInQuery)
+    {
+        var (pos, vel) = run;
+        for (int i = 0; i < pos.Length; i++) pos[i].X += vel[i].X * Dt;
+    }
+}
+
+var moving = world.Query<Position, Velocity>().ReadOnly<Velocity>().Build();
+moving.RunChunks(new MoveRuns { Dt = dt });                  // calling thread
+moving.ScheduleParallelChunks(new MoveRuns { Dt = dt });     // all cores, blocks
+JobHandle h = moving.ScheduleChunks(new MoveRuns { Dt = dt }); // async, tracked by the world
+```
+
+* `ScheduleChunks` declares the query's types as reads and the type arguments as writes, so the world orders it after
+  conflicting jobs. Pass an extra `ComponentAccess` for what the job reaches through lookups.
+* `ReadOnly<T>()` on the typed builder marks a type argument as only read: chunk runs and chunk jobs leave its columns'
+  change versions alone and `ScheduleChunks` declares a read, so other readers run at the same time. `ForEach` still
+  marks every column it passes by ref.
+* In a quick check over 1M entities, `RunChunks` and `ScheduleParallelChunks` ran as fast as the equivalent hand-written
+  `IChunkJob`, and `Chunks` as fast as `ForEach`.
+
 ## Enableable components and dynamic buffers
 
 ```csharp

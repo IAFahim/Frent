@@ -16,6 +16,23 @@ namespace Frent.Native
             throw new ArgumentException($"The query does not require {type}, so it cannot hand that type to jobs.", nameof(query));
         }
 
+        /// <summary>The bit of <typeparamref name="T"/> among a typed query's type arguments (throws when it is none of them).</summary>
+        public static int Bit<T, T1>() where T : unmanaged where T1 : unmanaged => Bit<T>(ComponentType<T1>.Value);
+        public static int Bit<T, T1, T2>() where T : unmanaged where T1 : unmanaged where T2 : unmanaged
+            => Bit<T>(ComponentType<T1>.Value, ComponentType<T2>.Value);
+        public static int Bit<T, T1, T2, T3>() where T : unmanaged where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged
+            => Bit<T>(ComponentType<T1>.Value, ComponentType<T2>.Value, ComponentType<T3>.Value);
+        public static int Bit<T, T1, T2, T3, T4>() where T : unmanaged where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged
+            => Bit<T>(ComponentType<T1>.Value, ComponentType<T2>.Value, ComponentType<T3>.Value, ComponentType<T4>.Value);
+
+        private static int Bit<T>(params ComponentType[] args) where T : unmanaged
+        {
+            int t = ComponentType<T>.Value.TypeIndex;
+            for (int i = 0; i < args.Length; i++)
+                if (args[i].TypeIndex == t) return 1 << i;
+            throw new ArgumentException($"{typeof(T).Name} is not one of the typed query's type arguments.");
+        }
+
         /// <summary>The type index of a column that typed spans can cover: not a tag, buffer, shared or chunk component.</summary>
         public static int Column<T>() where T : unmanaged
         {
