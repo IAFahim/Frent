@@ -196,8 +196,8 @@ public unsafe class CommandBufferPlaybackTests : WorldTest
         {
             var pw = ecb.AsParallelWriter().ForThread(0);
             for (int i = 0; i < 100; i++) pw.SetComponent(7, e, P, new Position(i, 0, 0));
-            // one 5-byte key record, then 13 bytes of header + 12 bytes of payload per command
-            Assert.That(ecb.RecordedBytes, Is.EqualTo(5 + 100 * (13 + 12)));
+            // one 13-byte key record (key, run count, run length), then 13 bytes of header + 12 bytes of payload per command
+            Assert.That(ecb.RecordedBytes, Is.EqualTo(13 + 100 * (13 + 12)));
             ecb.Playback(ref World);
             Assert.That(World.GetComponent<Position>(e).X, Is.EqualTo(99));
         }
