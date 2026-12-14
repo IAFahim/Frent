@@ -655,6 +655,15 @@ namespace Frent.Native
         public static Entity WriteCreate(EcbData* d, int slot, int sortKey, ArchetypeData* archetype)
         {
             if (archetype == null) ThrowInvalidArchetype();
+            return WriteCreateCore(d, slot, sortKey, archetype);
+        }
+
+        // An unbound command buffer resolves the empty archetype in the playback world.
+        internal static Entity WriteCreateEmpty(EcbData* d, int slot, int sortKey)
+            => WriteCreateCore(d, slot, sortKey, null);
+
+        private static Entity WriteCreateCore(EcbData* d, int slot, int sortKey, ArchetypeData* archetype)
+        {
             byte* p = Begin(d, slot, sortKey, 17, out EcbSlot* s);
             int n = s->Deferred;
             if (n >= 1 << DeferredBits)
@@ -1149,6 +1158,7 @@ namespace Frent.Native
             {
                 if (Op(p0) != OpCreate) ThrowDeferredBeforeCreate();
                 cur = *(ArchetypeData**)(p0 + 9);
+                if (cur == null) cur = w->Archetypes[0];
                 first = next[first];
             }
             else

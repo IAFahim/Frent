@@ -1,0 +1,11 @@
+<Project>
+  <!-- Use this import when developing against the checkout. NuGet bundles all three. -->
+  <PropertyGroup>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(MSBuildThisFileDirectory)Frent.Entities.csproj" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../Frent.Native/Frent.Native.csproj" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../Frent.Native.Generator/Frent.Native.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefineConstants>$(DefineConstants);FRENT_ENTITIES</DefineConstants>
+    <Version>0.1.0-alpha</Version>
+    <Description>Standalone .NET host for shared Unity ECS gameplay, powered by Frent.</Description>
+    <PackageLicenseFile>LICENSE.md</PackageLicenseFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Frent.Native/Transforms/Mathematics.cs" Link="Mathematics.cs" />
+    <Compile Include="../Frent.Native/Transforms/TransformComponents.cs" Link="LocalTransform.cs" />
+    <ProjectReference Include="../Frent.Native/Frent.Native.csproj" PrivateAssets="all" />
+    <ProjectReference Include="../Frent.Native.Generator/Frent.Native.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <None Include="../LICENSE.md" Pack="true" PackagePath="/" />
+    <None Include="$(OutputPath)Frent.Native.dll" Pack="true" PackagePath="lib/$(TargetFramework)" />
+    <None Include="../Frent.Native.Generator/bin/$(Configuration)/netstandard2.0/Frent.Native.Generator.dll" Pack="true" PackagePath="analyzers/dotnet/cs" />
+  </ItemGroup>
+</Project>

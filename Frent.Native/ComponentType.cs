@@ -176,7 +176,7 @@ namespace Frent.Native
 
     /// <summary>Number of buffer elements stored inline in the chunk (default: 128 bytes / element size). 0 = always on the heap.</summary>
     [AttributeUsage(AttributeTargets.Struct)]
-    public sealed class InternalBufferCapacityAttribute : Attribute
+    public class InternalBufferCapacityAttribute : Attribute
     {
         /// <summary>Inline element count.</summary>
         public int Capacity { get; }

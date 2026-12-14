@@ -1,0 +1,10 @@
+{
+  "name": "com.frent.movement",
+  "displayName": "Frent shared movement sample",
+  "version": "0.1.0",
+  "unity": "7000.0",
+  "description": "Movement shared with a standalone .NET host.",
+  "dependencies": {
+    "com.unity.entities": "7.0.0"
+  }
+}

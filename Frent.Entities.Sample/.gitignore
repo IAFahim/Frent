@@ -1,0 +1,4 @@
+*.gen.csproj
+*.gen.props
+*.gen.targets
+!*.meta

@@ -1,8 +1,14 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+#if FRENT_ENTITIES
+using Unity.Mathematics;
+
+namespace Unity.Transforms
+#else
 using Frent.Native.Mathematics;
 
 namespace Frent.Native.Transforms
+#endif
 {
     /// <summary>
     /// Position, rotation and uniform scale of an entity relative to its <see cref="Parent"/> (or to the world when it has
@@ -12,6 +18,9 @@ namespace Frent.Native.Transforms
     /// </summary>
     [StructLayout(LayoutKind.Sequential)]
     public struct LocalTransform
+#if FRENT_ENTITIES
+        : Unity.Entities.IComponentData
+#endif
     {
         /// <summary>Translation.</summary>
         public float3 Position;
@@ -110,6 +119,7 @@ namespace Frent.Native.Transforms
         public override readonly string ToString() => $"LocalTransform(Position {Position}, Rotation {Rotation}, Scale {Scale})";
     }
 
+#if !FRENT_ENTITIES
     /// <summary>
     /// An extra matrix applied after <see cref="LocalTransform"/>: the entity's local matrix is
     /// <c>LocalTransform.ToMatrix() * PostTransformMatrix.Value</c>. Use it for non-uniform scale (or shear). It is part of
@@ -213,4 +223,5 @@ namespace Frent.Native.Transforms
             SelfVersion = self.Version;
         }
     }
+#endif
 }

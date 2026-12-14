@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>Frent.Sample.Movement</AssemblyName>
+  </PropertyGroup>
+  <Import Project="../../Frent.Entities/Frent.Entities.props" />
+  <ItemGroup>
+    <Compile Include="../Unity/Runtime/Shared/**/*.cs" />
+  </ItemGroup>
+</Project>

@@ -88,6 +88,8 @@ namespace Frent.Native.Generator
             w.Line($"public static {N}SystemDesc GetSystemDesc()");
             w.Open();
             w.Line($"var desc = {N}SystemDesc.FromQuery(GetQueryDesc());");
+            foreach (var lookup in m.Lookups)
+                w.Line(lookup.ReadOnly ? $"desc.Read({CT(lookup.TypeName)});" : $"desc.Write({CT(lookup.TypeName)});");
             foreach (ParamModel p in columns)
                 w.Line(p.Writes ? $"desc.Write({CT(p.TypeName)});" : $"desc.Read({CT(p.TypeName)});");
             w.Line("return desc;");
@@ -146,6 +148,21 @@ namespace Frent.Native.Generator
             w.Line("/// <summary>ScheduleParallel over <see cref=\"CreateQuery\"/> of <paramref name=\"world\"/>.</summary>");
             w.Line($"public void ScheduleParallel({N}NativeWorld world, in {N}ScheduleOptions options) => ScheduleParallel(CreateQuery(world), options);");
             w.Line();
+
+            if (m.Portable)
+            {
+                const string marker = "global::Unity.Entities.IJobEntity";
+                w.Line($"void {marker}.ValidateLookups(global::Unity.Entities.World world, bool parallel)");
+                w.Open();
+                foreach (var lookup in m.Lookups)
+                    w.Line($"this.@{lookup.Field}.ValidateForJob(world, {(lookup.ReadOnly ? "true" : "parallel")});");
+                w.Close();
+                w.Line($"static bool {marker}.RequiresIndices => {(eiq ? "true" : "false")};");
+                w.Line($"{N}JobHandle {marker}.Enqueue({N}NativeQuery query, in {N}ComponentAccess access, {N}JobHandle dependency, {N}ScheduleOptions options, global::System.IntPtr indices)");
+                string prepare = eiq ? "Prepare(query, (int*)indices)" : "Prepare(query)";
+                w.Line($"    => query.Schedule({prepare}, access, dependency, options);");
+                w.Line();
+            }
 
             // ---- the chunk job (job-callable)
             w.Line($"/// <summary>The job as a chunk job (see <see cref=\"Prepare\"/>). Job-callable; Burst-compatible when <see cref=\"Job\"/> is.</summary>");
@@ -266,12 +283,15 @@ namespace Frent.Native.Generator
                         args.Add((p.Pass == PassKind.Ref ? "ref " : "in ") + $"__c{p.Slot}[__i]");
                         break;
                     case ParamKind.Buffer:
+                        string buffer = $"__b{p.Slot}[__i]";
+                        if (m.Portable)
+                            buffer = $"new global::Unity.Entities.DynamicBuffer<{p.TypeName}>({buffer}, {(p.Writes ? "false" : "true")})";
                         if (p.Pass == PassKind.Ref)
                         {
-                            w.Line($"var __buf{p.Slot} = __b{p.Slot}[__i];");
+                            w.Line($"var __buf{p.Slot} = {buffer};");
                             args.Add($"ref __buf{p.Slot}");
                         }
-                        else args.Add($"__b{p.Slot}[__i]");
+                        else args.Add(buffer);
                         break;
                     case ParamKind.Entity:
                         args.Add("__entities[__i]");

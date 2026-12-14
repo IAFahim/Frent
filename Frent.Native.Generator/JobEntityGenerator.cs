@@ -15,6 +15,12 @@ namespace Frent.Native.Generator
 
         public void Initialize(IncrementalGeneratorInitializationContext context)
         {
+            var host = context.CompilationProvider.Select(static (c, _) => c.AssemblyName == "Frent.Entities");
+            context.RegisterSourceOutput(host, static (spc, enabled) =>
+            {
+                if (enabled) spc.AddSource("SystemAPI.Query.g.cs", QueryEmitter.Emit());
+            });
+
             IncrementalValuesProvider<JobModel> jobs = context.SyntaxProvider
                 .CreateSyntaxProvider(static (node, _) => JobParser.IsCandidate(node), static (ctx, ct) => JobParser.Parse(ctx, ct))
                 .Where(static m => m is not null)

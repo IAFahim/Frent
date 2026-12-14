@@ -1,0 +1,7 @@
+{
+  "name": "Frent.Sample.Movement.Tests",
+  "allowUnsafeCode": true,
+  "references": ["Frent.Sample.Movement", "Unity.Entities", "Unity.Transforms", "Unity.Mathematics"],
+  "includePlatforms": ["Editor"],
+  "optionalUnityReferences": ["TestAssemblies"]
+}

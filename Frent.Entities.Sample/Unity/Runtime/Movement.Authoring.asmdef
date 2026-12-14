@@ -1,0 +1,4 @@
+{
+  "name": "Frent.Sample.Movement.Authoring",
+  "references": ["Frent.Sample.Movement", "Unity.Entities", "Unity.Entities.Hybrid", "Unity.Mathematics"]
+}

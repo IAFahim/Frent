@@ -81,6 +81,8 @@ namespace Frent.Native.Generator
     /// <summary>A type that encloses the job (emitted as a partial declaration around it).</summary>
     internal sealed record ContainingTypeModel(string Keyword, string Name);
 
+    internal sealed record LookupModel(string Field, string TypeName, bool ReadOnly);
+
     /// <summary>A diagnostic with value equality (a <see cref="Location"/> is rebuilt from the path and spans).</summary>
     internal sealed record DiagnosticInfo(string Id, string FilePath, TextSpan Span, LinePositionSpan LineSpan, EquatableArray<string> Args)
     {
@@ -121,6 +123,8 @@ namespace Frent.Native.Generator
         EquatableArray<string> WithPresent,
         int Options,
         bool HasOptions,
+        bool Portable,
+        EquatableArray<LookupModel> Lookups,
         EquatableArray<DiagnosticInfo> Diagnostics,
         DiagnosticInfo? UnsafeDiagnostic)
     {

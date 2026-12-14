@@ -12,7 +12,7 @@ namespace Frent.Native.Generator
     {
         public const string Ns = "Frent.Native";
         public const string IJobEntityName = Ns + ".IJobEntity";
-        private const string EntityName = Ns + ".Entity";
+        private const string Entities = "Unity.Entities";
         private const string DynamicBufferName = Ns + ".DynamicBuffer`1";
         private const string BufferElementName = Ns + ".IBufferElementData";
 
@@ -85,6 +85,22 @@ namespace Frent.Native.Generator
                     f.Name, display, f.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)));
             }
 
+            // Frent.Entities jobs also implement our marker. Unity's own jobs never pass the marker check.
+            bool portable = job.AllInterfaces.Any(i => i.ToDisplayString() == Entities + ".IJobEntity");
+
+            var lookups = new List<LookupModel>();
+            if (portable)
+            {
+                foreach (var field in job.GetMembers().OfType<IFieldSymbol>())
+                {
+                    if (field.IsStatic || field.Type is not INamedTypeSymbol type || type.TypeArguments.Length != 1 ||
+                        type.Name is not ("ComponentLookup" or "BufferLookup") || type.ContainingNamespace.ToDisplayString() != Entities)
+                        continue;
+                    bool readOnly = field.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Unity.Collections.ReadOnlyAttribute");
+                    lookups.Add(new LookupModel(field.AssociatedSymbol?.Name ?? field.Name, type.TypeArguments[0].ToDisplayString(TypeFormat), readOnly));
+                }
+            }
+
             // query attributes
             var withAll = new List<string>();
             var withNone = new List<string>();
@@ -96,6 +112,8 @@ namespace Frent.Native.Generator
             foreach (AttributeData a in job.GetAttributes())
             {
                 string? name = a.AttributeClass?.ToDisplayString();
+                if (portable && a.AttributeClass?.ContainingNamespace.ToDisplayString() == Entities)
+                    name = Ns + "." + a.AttributeClass.Name;
                 List<string>? target = name switch
                 {
                     Ns + ".WithAllAttribute" => withAll,
@@ -152,7 +170,7 @@ namespace Frent.Native.Generator
                     diags.Add(DiagnosticInfo.Create(Diagnostics.BadExecute, execLoc, display, "must not be generic"));
                 if (exec.Parameters.Length == 0)
                     diags.Add(DiagnosticInfo.Create(Diagnostics.BadExecute, execLoc, display, "must take at least one parameter"));
-                ParseParameters(compilation, exec, parameters, diags, withNone, withAny, withDisabled, withPresent);
+                ParseParameters(compilation, portable, exec, parameters, diags, withNone, withAny, withDisabled, withPresent);
             }
 
             // QueryDesc capacity
@@ -174,7 +192,7 @@ namespace Frent.Native.Generator
                 job.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
                 parameters.ToEquatable(),
                 withAll.ToEquatable(), withNone.ToEquatable(), withAny.ToEquatable(), withDisabled.ToEquatable(), withPresent.ToEquatable(),
-                options, hasOptions,
+                options, hasOptions, portable, lookups.ToEquatable(),
                 diags.ToEquatable(),
                 unsafeDiag);
         }
@@ -184,11 +202,11 @@ namespace Frent.Native.Generator
             if (n > 16) diags.Add(DiagnosticInfo.Create(Diagnostics.TooManyTypes, loc, display, n.ToString(), list));
         }
 
-        private static void ParseParameters(Compilation compilation, IMethodSymbol exec, List<ParamModel> parameters, List<DiagnosticInfo> diags,
+        private static void ParseParameters(Compilation compilation, bool portable, IMethodSymbol exec, List<ParamModel> parameters, List<DiagnosticInfo> diags,
             List<string> withNone, List<string> withAny, List<string> withDisabled, List<string> withPresent)
         {
-            INamedTypeSymbol? entity = compilation.GetTypeByMetadataName(EntityName);
-            INamedTypeSymbol? buffer = compilation.GetTypeByMetadataName(DynamicBufferName);
+            INamedTypeSymbol? entity = compilation.GetTypeByMetadataName((portable ? Entities : Ns) + ".Entity");
+            INamedTypeSymbol? buffer = compilation.GetTypeByMetadataName(portable ? Entities + ".DynamicBuffer`1" : DynamicBufferName);
             INamedTypeSymbol? bufferElement = compilation.GetTypeByMetadataName(BufferElementName);
             var seen = new HashSet<string>();
             int slot = 0;
@@ -221,8 +239,11 @@ namespace Frent.Native.Generator
                 {
                     switch (a.AttributeClass?.ToDisplayString())
                     {
+                        case Entities + ".EntityIndexInQuery" when portable:
                         case Ns + ".EntityIndexInQueryAttribute": indexKind = ParamKind.EntityIndexInQuery; break;
+                        case Entities + ".ChunkIndexInQuery" when portable:
                         case Ns + ".ChunkIndexInQueryAttribute": indexKind = ParamKind.ChunkIndexInQuery; break;
+                        case Entities + ".EntityIndexInChunk" when portable:
                         case Ns + ".EntityIndexInChunkAttribute": indexKind = ParamKind.EntityIndexInChunk; break;
                     }
                 }
@@ -248,7 +269,7 @@ namespace Frent.Native.Generator
                     if (pass == PassKind.Ref)
                         diags.Add(DiagnosticInfo.Create(Diagnostics.UnsupportedParameter, loc, p.Name, typeDisplay, "an Entity parameter is read-only; pass it by value or 'in'"));
                     else
-                        parameters.Add(new ParamModel(ParamKind.Entity, pass, "global::Frent.Native.Entity", -1));
+                        parameters.Add(new ParamModel(ParamKind.Entity, pass, p.Type.ToDisplayString(TypeFormat), -1));
                     continue;
                 }
 

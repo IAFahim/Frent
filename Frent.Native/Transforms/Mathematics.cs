@@ -11,7 +11,11 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
+#if FRENT_ENTITIES
+namespace Unity.Mathematics
+#else
 namespace Frent.Native.Mathematics
+#endif
 {
     /// <summary>A 3-component float vector (12 bytes; same layout as <c>Unity.Mathematics.float3</c>).</summary>
     [StructLayout(LayoutKind.Sequential)]

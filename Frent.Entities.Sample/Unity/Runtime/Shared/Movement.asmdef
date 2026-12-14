@@ -1,0 +1,5 @@
+{
+  "name": "Frent.Sample.Movement",
+  "references": ["Unity.Entities", "Unity.Transforms", "Unity.Burst", "Unity.Mathematics"],
+  "allowUnsafeCode": true
+}
