@@ -1036,16 +1036,17 @@ by reading `ComponentType<T>.Value` once on the main thread.
 
 * It has not been compiled or run under Unity or Burst. Burst compatibility follows the rules above but is unverified.
 * Job safety checks (Debug builds) have gaps, listed under [Job safety checks](#job-safety-checks-debug-builds): a
-  write through a `ref` from `GetComponent<T>` or a `ChunkView` column pointer counts as a read; the job-callable
-  `ComponentType` overloads are not checked; shared-component and serialization calls do not take part. They have not
-  run under Unity's Burst compiler.
+  write through a `ref` from `GetComponent<T>` or a `ChunkView` column pointer counts as a read (use
+  `GetComponentForWrite<T>` for a checked write); the job-callable `ComponentType` overloads are not checked.
 * Enableable components: at most 48 enabled-state constraints per query (16 per list). Bulk add, remove and destroy
   on a query that filters rows move the passing rows in one pass per archetype and close the gaps behind them; adds of
   chunk components, removes that end a destroyed entity's cleanup, and destroys of entities with cleanup components or
   linked groups still go one entity at a time. Untyped chunk jobs (`RunChunks`, `ScheduleParallel`, `GetChunk`) are not filtered for you; typed
   chunk jobs and `Chunks` are.
 * Dynamic buffers: a `DynamicBuffer<T>` handle and pointers from `AsPointer` become invalid when the entity changes
-  archetype (inline storage moves) or the buffer grows. Nothing detects a stale handle. A buffer column may take at most
+  archetype (inline storage moves) or the buffer grows. Debug builds catch a stale handle taken by entity (`GetBuffer`,
+  `AddBuffer`, `BufferLookup`): using it after the entity moved rows or died throws. Handles from `ForEach` rows,
+  `BufferAccessor` and singleton calls are not checked, and nothing catches a stale `AsPointer` result. A buffer column may take at most
   half a chunk. In a command buffer, `SetBuffer` records a clear and then one append per element, so a large set costs
   as much buffer space as the same appends.
 * Chunk components: a value belongs to its chunk, so swap-back and merges can hand an entity a different chunk value;
@@ -1093,5 +1094,6 @@ by reading `ComponentType<T>.Value` once on the main thread.
   and so is a tree whose fan-out stays under `WideSplitThreshold` below a single root. `Static` entities are still
   visited (one lookup each) when an ancestor moves. There is no `TransformAspect`-style helper. The math library covers
   what the transforms need, not all of Unity.Mathematics.
-* Bulk add, remove and destroy by query run on the main thread. The command buffer has no query-level commands.
+* Bulk add, remove and destroy by query run on the main thread. A command buffer's query commands read the query when
+  they are recorded and store one command per matching entity.
 * The tag fast path needs both archetypes to have at most 16 component types. Above that a tag change copies rows.

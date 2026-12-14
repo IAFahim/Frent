@@ -415,7 +415,9 @@ namespace Frent.Native
             ArchetypeData* a = slot.Archetype;
             int col = WorldOps.ColumnOf(a, type.TypeIndex);
             if (col < 0) ThrowBufferMissing();
-            return new DynamicBuffer<T>(BufferOps.HeaderAt(a, slot.Chunk, col, r->Row), _data, a->Sizes[col]);
+            var b = new DynamicBuffer<T>(BufferOps.HeaderAt(a, slot.Chunk, col, r->Row), _data, a->Sizes[col]);
+            b.Stamp(entity.Index);
+            return b;
         }
 
         /// <summary>True when the entity is alive and has a buffer of element type <typeparamref name="T"/>.</summary>

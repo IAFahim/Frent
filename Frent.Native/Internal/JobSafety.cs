@@ -76,6 +76,7 @@ namespace Frent.Native
         public const string LookupReadOnly = "Job safety: the ComponentLookup was created read-only and cannot write.";
         public const string BufferLookupReadOnly = "Job safety: the BufferLookup was created read-only and cannot write.";
         public const string BufferReadOnly = "Job safety: the DynamicBuffer comes from a read-only BufferLookup and cannot be changed.";
+        public const string BufferStale = "DynamicBuffer used after its entity moved to another row or was destroyed (a structural change since the handle was taken). Get the buffer again.";
 
         /// <summary>True when an uncompleted job of the world writes the type (or, for a write, reads or writes it).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
