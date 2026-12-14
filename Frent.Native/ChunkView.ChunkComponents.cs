@@ -14,6 +14,9 @@ namespace Frent.Native
         public readonly T* GetChunkComponentPtr<T>(ComponentType type) where T : unmanaged
         {
             ChunkChecks.Validate<T>(type);
+#if FRENT_SAFETY
+            SafetyChecks.ChunkRead(_safetyAccess, type.TypeIndex);
+#endif
             return (T*)ChunkComponentOps.ValuePtr(_chunk, _archetype, type.TypeIndex);
         }
 
@@ -27,6 +30,9 @@ namespace Frent.Native
         public readonly ref T GetChunkComponent<T>(ComponentType type) where T : unmanaged
         {
             ChunkChecks.Validate<T>(type);
+#if FRENT_SAFETY
+            SafetyChecks.ChunkRead(_safetyAccess, type.TypeIndex);
+#endif
             T* p = (T*)ChunkComponentOps.ValuePtr(_chunk, _archetype, type.TypeIndex);
             Checks.Assert(p != null, "GetChunkComponent: the chunk lacks the chunk component.");
             return ref *p;
@@ -41,6 +47,9 @@ namespace Frent.Native
         public readonly void SetChunkComponent<T>(ComponentType type, in T value) where T : unmanaged
         {
             ChunkChecks.Validate<T>(type);
+#if FRENT_SAFETY
+            SafetyChecks.ChunkWrite(_safetyAccess, type.TypeIndex);
+#endif
             T copy = value;
             bool written = ChunkComponentOps.Write(_chunk, _archetype, type.TypeIndex, &copy, _archetype->World->GlobalVersion);
             Checks.Assert(written, "SetChunkComponent: the chunk lacks the chunk component.");

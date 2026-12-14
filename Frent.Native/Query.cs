@@ -392,6 +392,9 @@ namespace Frent.Native
         /// </summary>
         public readonly void RunChunks<TJob>(ref TJob job) where TJob : struct, IChunkJob
         {
+#if FRENT_SAFETY
+            SafetyRegistry.MainRun(_world, _query, 0, 0, 0, 0, ref job);
+#endif
             WorldOps.UpdateMatches(_world, _query);
             QueryData* q = _query;
             int index = 0;

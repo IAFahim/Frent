@@ -39,6 +39,9 @@ namespace Frent.Native
         {
             if (_job == null) return;
             JobRunner.Complete(_job, _generation, fromPool: false);
+#if FRENT_SAFETY
+            SafetyRegistry.Release(this);
+#endif
             List<Exception>? errors = JobErrors.Take(_job, _generation, null);
             if (errors != null) JobRunner.Throw(errors);
         }
@@ -49,7 +52,7 @@ namespace Frent.Native
             JobHandle* h = stackalloc JobHandle[2];
             h[0] = a;
             h[1] = b;
-            return JobRunner.Combine(h, 2);
+            return Combine(h, 2);
         }
 
         /// <summary>A handle that completes when all three complete.</summary>
@@ -59,7 +62,7 @@ namespace Frent.Native
             h[0] = a;
             h[1] = b;
             h[2] = c;
-            return JobRunner.Combine(h, 3);
+            return Combine(h, 3);
         }
 
         /// <summary>A handle that completes when every handle in [<paramref name="handles"/>, +<paramref name="count"/>) completes.</summary>
@@ -72,12 +75,41 @@ namespace Frent.Native
             try
             {
                 for (int i = 0; i < count; i++) copy[i] = handles[i];
-                return JobRunner.Combine(copy, count);
+                return Combine(copy, count);
             }
             finally
             {
                 if (copy != onStack) RawMem.Free(copy);
             }
+        }
+
+        /// <summary>
+        /// Combines <paramref name="handles"/> (a scratch copy: the runner filters it in place). With job safety the result
+        /// is always a record of its own, so that completing it completes (releases) every input.
+        /// </summary>
+        private static JobHandle Combine(JobHandle* handles, int count)
+        {
+#if FRENT_SAFETY
+            const int StackMax = 64;
+            JobHandle* onStack = stackalloc JobHandle[StackMax];
+            JobHandle* inputs = count <= StackMax ? onStack : (JobHandle*)RawMem.Alloc((long)count * sizeof(JobHandle));
+            try
+            {
+                for (int i = 0; i < count; i++) inputs[i] = handles[i];
+                JobHandle h = JobRunner.Combine(handles, count);
+                bool own = h._job != null;
+                for (int i = 0; i < count && own; i++) own = inputs[i] != h;
+                if (!own) h = JobRunner.Glue(h);
+                SafetyRegistry.Combine(h, inputs, count);
+                return h;
+            }
+            finally
+            {
+                if (inputs != onStack) RawMem.Free(inputs);
+            }
+#else
+            return JobRunner.Combine(handles, count);
+#endif
         }
 
         /// <summary>A handle that completes when every handle in <paramref name="handles"/> completes (main-thread convenience).</summary>
@@ -91,6 +123,9 @@ namespace Frent.Native
         {
             List<Exception>? errors = null;
             for (int i = 0; i < count; i++) errors = JobRunner.CompleteAndTake(handles[i], errors);
+#if FRENT_SAFETY
+            for (int i = 0; i < count; i++) SafetyRegistry.Release(handles[i]);
+#endif
             if (errors != null) JobRunner.Throw(errors);
         }
 
@@ -228,6 +263,13 @@ namespace Frent.Native
             }
         }
 
+        /// <summary>True when type index <paramref name="t"/> is in the read list. Pointer code only.</summary>
+        internal readonly bool ReadsIndex(int t) { fixed (int* r = _reads) return IndexOf(r, _readCount, t) >= 0; }
+        /// <summary>True when type index <paramref name="t"/> is in the write list. Pointer code only.</summary>
+        internal readonly bool WritesIndex(int t) { fixed (int* w = _writes) return IndexOf(w, _writeCount, t) >= 0; }
+        internal void AddReadIndexInternal(int t) => AddReadIndex(t);
+        internal void AddWriteIndexInternal(int t) => AddWriteIndex(t);
+
         internal readonly int MaxTypeIndex()
         {
             int m = 0;
@@ -322,8 +364,18 @@ namespace Frent.Native
             => Schedule(job, count, dependsOn, default);
 
         /// <summary><see cref="Schedule{TJob}(TJob, int, JobHandle)"/> with explicit split options.</summary>
-        public static JobHandle Schedule<TJob>(TJob job, int count, JobHandle dependsOn, in ScheduleOptions options) where TJob : struct, IParallelForJob
-            => JobRunner.ScheduleDetached(PrepareParallelFor(job, count, options), dependsOn);
+        public static unsafe JobHandle Schedule<TJob>(TJob job, int count, JobHandle dependsOn, in ScheduleOptions options) where TJob : struct, IParallelForJob
+        {
+#if FRENT_SAFETY
+            SafetyScan scan = default;
+            SafetyRegistry.BeforeSchedule(ref job, true, null, default, dependsOn, SafetyName<TJob>.Id, &scan);
+            JobHandle h = JobRunner.ScheduleDetached(PrepareParallelFor(job, count, options), dependsOn);
+            SafetyRegistry.AfterSchedule(h, null, default, null, dependsOn, SafetyName<TJob>.Id, &scan);
+            return h;
+#else
+            return JobRunner.ScheduleDetached(PrepareParallelFor(job, count, options), dependsOn);
+#endif
+        }
 
         internal static JobItem? PrepareParallelFor<TJob>(TJob job, int count, in ScheduleOptions options) where TJob : struct, IParallelForJob
         {
@@ -368,7 +420,17 @@ namespace Frent.Native
         /// <summary><see cref="ScheduleParallelFor{TJob}(TJob, int, in ComponentAccess, JobHandle)"/> with explicit split options.</summary>
         public readonly JobHandle ScheduleParallelFor<TJob>(TJob job, int count, in ComponentAccess access, JobHandle dependsOn, in ScheduleOptions options)
             where TJob : struct, IParallelForJob
-            => JobSync.Schedule(_data, NativeJobs.PrepareParallelFor(job, count, options), access, null, dependsOn);
+        {
+#if FRENT_SAFETY
+            SafetyScan scan = default;
+            SafetyRegistry.BeforeSchedule(ref job, true, _data, access, dependsOn, SafetyName<TJob>.Id, &scan);
+            JobHandle h = JobSync.Schedule(_data, NativeJobs.PrepareParallelFor(job, count, options), access, null, dependsOn);
+            SafetyRegistry.AfterSchedule(h, _data, access, null, dependsOn, SafetyName<TJob>.Id, &scan);
+            return h;
+#else
+            return JobSync.Schedule(_data, NativeJobs.PrepareParallelFor(job, count, options), access, null, dependsOn);
+#endif
+        }
     }
 
     public unsafe partial struct NativeQuery
@@ -388,6 +450,10 @@ namespace Frent.Native
         /// <summary><see cref="Schedule{TJob}(TJob, in ComponentAccess, JobHandle)"/> with explicit split options.</summary>
         public readonly JobHandle Schedule<TJob>(TJob job, in ComponentAccess access, JobHandle dependsOn, in ScheduleOptions options) where TJob : struct, IChunkJob
         {
+#if FRENT_SAFETY
+            SafetyScan scan = default;
+            SafetyRegistry.BeforeSchedule(ref job, true, _world, access, dependsOn, SafetyName<TJob>.Id, &scan);
+#endif
             var item = JobItem<ChunkJobBody<TJob>>.Rent();
             int count = Snapshot(item, withStarts: false, out ChunkHeader** chunks, out _, out long entities);
             JobItem? used = null;
@@ -395,13 +461,22 @@ namespace Frent.Native
             {
                 int workers = options.Plan(entities, count, out int batch);
                 item.Body = new ChunkJobBody<TJob> { Job = job, Chunks = chunks, Query = _query };
+#if FRENT_SAFETY
+                item.Body.SafetyAccess = item.SafetyAccess(access);
+#endif
                 item.Total = count;
                 item.Batch = batch;
                 item.Helpers = workers - 1;
                 used = item;
             }
             else item.Release();
+#if FRENT_SAFETY
+            JobHandle h = JobSync.Schedule(_world, used, access, _query, dependsOn);
+            SafetyRegistry.AfterSchedule(h, _world, access, _query, dependsOn, SafetyName<TJob>.Id, &scan);
+            return h;
+#else
             return JobSync.Schedule(_world, used, access, _query, dependsOn);
+#endif
         }
 
         /// <summary>
@@ -447,6 +522,18 @@ namespace Frent.Native
         internal readonly JobHandle ScheduleRange<TBody>(JobItem<TBody> item, ref EntitySpace space, in ComponentAccess access, JobHandle dependsOn, in ScheduleOptions options)
             where TBody : struct, IRangeBody
         {
+#if FRENT_SAFETY
+            SafetyScan scan = default;
+            try
+            {
+                SafetyRegistry.BeforeSchedule(ref item.Body, true, _world, access, dependsOn, SafetyName<TBody>.Id, &scan);
+            }
+            catch
+            {
+                item.Release();
+                throw;
+            }
+#endif
             int count = Snapshot(item, withStarts: true, out ChunkHeader** chunks, out int* starts, out long entities);
             JobItem? used = null;
             if (count > 0 && entities > 0)
@@ -460,7 +547,13 @@ namespace Frent.Native
                 used = item;
             }
             else item.Release();
+#if FRENT_SAFETY
+            JobHandle h = JobSync.Schedule(_world, used, access, _query, dependsOn);
+            SafetyRegistry.AfterSchedule(h, _world, access, _query, dependsOn, SafetyName<TBody>.Id, &scan);
+            return h;
+#else
             return JobSync.Schedule(_world, used, access, _query, dependsOn);
+#endif
         }
     }
 }

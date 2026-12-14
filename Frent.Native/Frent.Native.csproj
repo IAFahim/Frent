@@ -14,9 +14,10 @@
     <PackageDescription>Fully unmanaged, Burst-compatible archetype ECS core for Frent.</PackageDescription>
   </PropertyGroup>
 
-  <!-- Job-callable safety checks: on in Debug, off in Release (no branches in release hot paths). -->
+  <!-- Job-callable safety checks: on in Debug, off in Release (no branches in release hot paths).
+       FRENT_NATIVE_CHECKS: bounds, liveness and read-only checks. FRENT_SAFETY: job conflict detection (Internal/JobSafety.cs). -->
   <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
-    <DefineConstants>$(DefineConstants);FRENT_NATIVE_CHECKS</DefineConstants>
+    <DefineConstants>$(DefineConstants);FRENT_NATIVE_CHECKS;FRENT_SAFETY</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>

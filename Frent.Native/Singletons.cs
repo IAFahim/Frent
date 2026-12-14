@@ -97,6 +97,9 @@ namespace Frent.Native
         private readonly byte* SingletonPtr(ComponentType type, bool bump, out bool found)
         {
             found = false;
+#if FRENT_SAFETY
+            if (bump) SafetyRegistry.MainWrite(_world, type.TypeIndex); else SafetyRegistry.MainRead(_world, type.TypeIndex);
+#endif
             if (FindSingle(out ChunkHeader* c, out int row, out ArchetypeData* a) != 1) return null;
             int col = WorldOps.ColumnOf(a, type.TypeIndex);
             if (col < 0) return null;
@@ -107,6 +110,9 @@ namespace Frent.Native
 
         private readonly byte* SingletonPtrChecked(ComponentType type, bool bump)
         {
+#if FRENT_SAFETY
+            if (bump) SafetyRegistry.MainWrite(_world, type.TypeIndex); else SafetyRegistry.MainRead(_world, type.TypeIndex);
+#endif
             GetSingleLocation(out ChunkHeader* c, out int row, out ArchetypeData* a);
             int col = WorldOps.ColumnOf(a, type.TypeIndex);
             if (col < 0) ThrowSingletonMissing();

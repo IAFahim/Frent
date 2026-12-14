@@ -730,6 +730,9 @@ namespace Frent.Native
             ComponentType t1 = ComponentType<T1>.Value;
             if (t1.Size == 0) ThrowTag();
             if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
+#if FRENT_SAFETY
+            SafetyRegistry.MainRun(_world, _query, t1.TypeIndex, 0, 0, 0, ref job);
+#endif
             var body = new ForEachBody<TJob, T1> { Job = job, Query = _query, Version = _world->GlobalVersion, Since = _changeVersion, Type1 = t1.TypeIndex };
             RunEntityRange(ref body, ref body.Space, options);
         }
@@ -754,6 +757,9 @@ namespace Frent.Native
             if (t1.TypeIndex == t2.TypeIndex) ThrowDuplicate();
             if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
             if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
+#if FRENT_SAFETY
+            SafetyRegistry.MainRun(_world, _query, t1.TypeIndex, t2.TypeIndex, 0, 0, ref job);
+#endif
             var body = new ForEachBody<TJob, T1, T2> { Job = job, Query = _query, Version = _world->GlobalVersion, Since = _changeVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex };
             RunEntityRange(ref body, ref body.Space, options);
         }
@@ -780,6 +786,9 @@ namespace Frent.Native
             if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
             if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
             if (t3.IsBuffer != ParamKind<T3>.IsBuffer) ForEachArg.Check<T3>(t3);
+#if FRENT_SAFETY
+            SafetyRegistry.MainRun(_world, _query, t1.TypeIndex, t2.TypeIndex, t3.TypeIndex, 0, ref job);
+#endif
             var body = new ForEachBody<TJob, T1, T2, T3> { Job = job, Query = _query, Version = _world->GlobalVersion, Since = _changeVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex, Type3 = t3.TypeIndex };
             RunEntityRange(ref body, ref body.Space, options);
         }
@@ -808,6 +817,9 @@ namespace Frent.Native
             if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
             if (t3.IsBuffer != ParamKind<T3>.IsBuffer) ForEachArg.Check<T3>(t3);
             if (t4.IsBuffer != ParamKind<T4>.IsBuffer) ForEachArg.Check<T4>(t4);
+#if FRENT_SAFETY
+            SafetyRegistry.MainRun(_world, _query, t1.TypeIndex, t2.TypeIndex, t3.TypeIndex, t4.TypeIndex, ref job);
+#endif
             var body = new ForEachBody<TJob, T1, T2, T3, T4> { Job = job, Query = _query, Version = _world->GlobalVersion, Since = _changeVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex, Type3 = t3.TypeIndex, Type4 = t4.TypeIndex };
             RunEntityRange(ref body, ref body.Space, options);
         }
@@ -829,6 +841,9 @@ namespace Frent.Native
             ComponentType t1 = ComponentType<T1>.Value;
             if (t1.Size == 0) ThrowTag();
             if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
+#if FRENT_SAFETY
+            SafetyRegistry.MainRun(_world, _query, t1.TypeIndex, 0, 0, 0, ref job);
+#endif
             var body = new ForEachWithEntityBody<TJob, T1> { Job = job, Query = _query, Version = _world->GlobalVersion, Since = _changeVersion, Type1 = t1.TypeIndex };
             RunEntityRange(ref body, ref body.Space, options);
         }
@@ -853,6 +868,9 @@ namespace Frent.Native
             if (t1.TypeIndex == t2.TypeIndex) ThrowDuplicate();
             if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
             if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
+#if FRENT_SAFETY
+            SafetyRegistry.MainRun(_world, _query, t1.TypeIndex, t2.TypeIndex, 0, 0, ref job);
+#endif
             var body = new ForEachWithEntityBody<TJob, T1, T2> { Job = job, Query = _query, Version = _world->GlobalVersion, Since = _changeVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex };
             RunEntityRange(ref body, ref body.Space, options);
         }
@@ -879,6 +897,9 @@ namespace Frent.Native
             if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
             if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
             if (t3.IsBuffer != ParamKind<T3>.IsBuffer) ForEachArg.Check<T3>(t3);
+#if FRENT_SAFETY
+            SafetyRegistry.MainRun(_world, _query, t1.TypeIndex, t2.TypeIndex, t3.TypeIndex, 0, ref job);
+#endif
             var body = new ForEachWithEntityBody<TJob, T1, T2, T3> { Job = job, Query = _query, Version = _world->GlobalVersion, Since = _changeVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex, Type3 = t3.TypeIndex };
             RunEntityRange(ref body, ref body.Space, options);
         }
@@ -907,6 +928,9 @@ namespace Frent.Native
             if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
             if (t3.IsBuffer != ParamKind<T3>.IsBuffer) ForEachArg.Check<T3>(t3);
             if (t4.IsBuffer != ParamKind<T4>.IsBuffer) ForEachArg.Check<T4>(t4);
+#if FRENT_SAFETY
+            SafetyRegistry.MainRun(_world, _query, t1.TypeIndex, t2.TypeIndex, t3.TypeIndex, t4.TypeIndex, ref job);
+#endif
             var body = new ForEachWithEntityBody<TJob, T1, T2, T3, T4> { Job = job, Query = _query, Version = _world->GlobalVersion, Since = _changeVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex, Type3 = t3.TypeIndex, Type4 = t4.TypeIndex };
             RunEntityRange(ref body, ref body.Space, options);
         }

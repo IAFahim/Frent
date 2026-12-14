@@ -141,7 +141,7 @@ namespace Frent.Native
         public static void SetForQuery(WorldData* w, QueryData* q, uint since, ComponentType type, void* value)
         {
             if (value == null) return;
-            if (w->Jobs != null && w->Jobs->InFlight != 0) JobSync.Type(w, type.TypeIndex); // jobs that read or write the chunk value
+            if (JobSync.Pending(w)) JobSync.Type(w, type.TypeIndex); // jobs that read or write the chunk value
             WorldOps.UpdateMatches(w, q);
             byte* scratch = stackalloc byte[EnableOps.ScratchBytes];
             var filter = (ArchFilter*)scratch;

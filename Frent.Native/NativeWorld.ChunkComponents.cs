@@ -45,6 +45,9 @@ namespace Frent.Native
         public readonly ref T GetChunkComponent<T>(Entity entity) where T : unmanaged
         {
             ComponentType type = ChunkComponentType<T>.Value;
+#if FRENT_SAFETY
+            SafetyRegistry.MainRead(_data, type.TypeIndex);
+#endif
             EntityRecord* r = WorldOps.GetRecordChecked(_data, entity);
             ChunkSlot slot = _data->ChunkTable[r->ChunkId];
             byte* p = ChunkComponentOps.ValuePtr(slot.Chunk, slot.Archetype, type.TypeIndex);
@@ -55,6 +58,9 @@ namespace Frent.Native
         /// <summary>The value of <typeparamref name="T"/> in the entity's chunk, when the entity is alive and has it. Main thread.</summary>
         public readonly bool TryGetChunkComponent<T>(Entity entity, out T value) where T : unmanaged
         {
+#if FRENT_SAFETY
+            SafetyRegistry.MainRead(_data, ChunkComponentType<T>.Value.TypeIndex);
+#endif
             T* p = (T*)ChunkComponentOps.ValuePtr(_data, entity, ChunkComponentType<T>.Value.TypeIndex);
             value = p != null ? *p : default;
             return p != null;
@@ -67,7 +73,10 @@ namespace Frent.Native
         public readonly void SetChunkComponent<T>(Entity entity, in T value) where T : unmanaged
         {
             ComponentType type = ChunkComponentType<T>.Value;
-            if (_data->Jobs != null && _data->Jobs->InFlight != 0) JobSync.Type(_data, type.TypeIndex);
+            if (JobSync.Pending(_data)) JobSync.Type(_data, type.TypeIndex);
+#if FRENT_SAFETY
+            SafetyRegistry.MainWrite(_data, type.TypeIndex);
+#endif
             EntityRecord* r = WorldOps.GetRecordChecked(_data, entity);
             ChunkSlot slot = _data->ChunkTable[r->ChunkId];
             T copy = value;

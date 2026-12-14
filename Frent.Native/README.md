@@ -369,6 +369,60 @@ world.CompleteAllJobs();                // end of frame: wait for the rest and r
 * After warm-up, `Schedule` and `Complete` allocate nothing on `net8.0`/`net10.0`. Job records, continuation nodes and
   the ready queue live in native memory with generation counters, so a stale handle reads as complete.
 
+## Job safety checks (Debug builds)
+
+Debug builds of Frent.Native define `FRENT_SAFETY` (`JobSafety.Enabled` tells which build you have). They check, per
+world and per component type, what every scheduled job reads and writes until it is completed, and throw
+`InvalidOperationException` with the job, system and type names when code would race with it. Release builds compile
+all of it away: no field, branch or call is left.
+
+Like Unity's safety system, a job holds its access from `Schedule` until something completes it, even when it has
+already finished, so a race that timing happened to avoid is still reported. These complete a job: `JobHandle.Complete`
+on it, on a handle combined from it, or on a job that depends on it; `JobHandle.CompleteAll`; `world.CompleteJobs(access)`
+for the jobs that conflict with `access`; `world.CompleteAllJobs()`; and a structural change or a syncing write
+(`SetComponentEnabled<T>`, `GetBuffer<T>`, command buffer playback) for the jobs it waits for.
+
+What throws:
+
+* Main-thread access to a type that an uncompleted job conflicts with: `GetComponent<T>`, `TryGetComponent<T>`,
+  `IsComponentEnabled<T>` and the singleton and chunk-component reads while a job writes the type; `SetComponent<T>`,
+  `SetSingleton`, `GetSingletonRW` and `SetChunkComponent<T>` while a job reads or writes it. Blocking runs
+  (`ForEach`, `ScheduleParallelForEach`, `RunChunks`, `ScheduleParallel`, `NativeJobs.ParallelFor`) check their
+  query's types (ForEach types as writes) and the lookups in the job struct the same way.
+* A lookup used outside a job (on the main thread, or in a blocking run) while an uncompleted job writes its type, or,
+  for a writable lookup, reads it. The copy of a lookup inside a scheduled job is marked as running in that job and
+  is not checked against it.
+* Scheduling a job that conflicts with an uncompleted job it does not depend on. World jobs depend on each other
+  automatically, so this catches jobs from `NativeJobs.Schedule` (which no world tracks) whose `ComponentLookup` or
+  `BufferLookup` fields reach a world's types: pass the earlier `JobHandle` as `dependsOn`.
+* A structural change (or a syncing write) on types that an uncompleted `NativeJobs.Schedule` job uses through a lookup:
+  the world cannot wait for such a job. `world.Dispose()` throws while one is uncompleted.
+* A world job whose struct holds a writable lookup of a type its `ComponentAccess` does not write, or a read-only
+  lookup of a type it does not declare at all. ForEach jobs declare their `T1..T4` as writes and the extra access set.
+* Writes through a read-only lookup: `ComponentLookup.SetComponent`, `SetComponentEnabled`, `BufferLookup.SetBufferEnabled`,
+  and every change to a `DynamicBuffer<T>` taken from a read-only `BufferLookup` (`Add`, `Clear`, `Resize`, ...).
+  In Release builds a read-only lookup only skips the change-version bump.
+* A scheduled chunk job (`query.Schedule`) that reads a column (`GetComponents`, `GetComponentsRaw`,
+  `GetBufferAccessor`, chunk components) of a type its `ComponentAccess` does not declare, or writes one
+  (`MarkChanged`, `SetComponentEnabled`, `SetChunkComponent`) it does not declare as written. An empty access set
+  ("everything") is not checked. The error is thrown from the job and rethrown by `Complete`.
+* `EntityCommandBuffer.Playback` or `Dispose` while an uncompleted job holds the buffer (or its `ParallelWriter`) in
+  its struct.
+* A system (run by `SystemScheduler` or `SystemPipeline`) whose `Update` touches a type its `SystemDesc` does not
+  declare: main-thread reads and writes, lookups it creates, the access sets and lookups of the jobs it schedules,
+  and the types of its queries' blocking runs (as reads, like `SystemDesc.FromQuery`). A non-exclusive system that makes
+  a structural change on the world, or schedules a job with an empty access set, is reported too. The run then fails
+  with an `AggregateException` like any system exception. Exclusive systems are not checked.
+
+Gaps: a write through a `ref` from `GetComponent<T>`, `GetChunkComponent<T>` or a column pointer from
+`ChunkView.GetComponents` counts as a read (the `ComponentLookup<T>` indexer counts as a write unless the lookup is
+read-only). The job-callable `ComponentType` overloads on `NativeWorld` are not checked, and a system's direct use of a
+lookup it was handed (rather than created in its `Update`, or put in a job it schedules) is not recorded.
+Shared-component changes and `WorldSerializer` do not take part. A job struct is scanned for lookups and command
+buffers once per type by reflection (at most 16 lookups and 4 command buffers are checked). The bookkeeping is a
+process-wide registry under one lock, so Debug scheduling is slower than Release; it stays allocation-free after
+warm-up.
+
 ## Systems
 
 A system is a struct that implements `ISystem`. You register it with a `SystemDesc` that lists what it reads and
@@ -737,11 +791,14 @@ Some behaviour differs from Unity:
 * A chunk holds as many entities as fit in 16 KiB (576 for a 24-byte row), with no cap of 128.
 * `chunk.Entities[i]` builds the `Entity` from the 4-byte index stored in the chunk and the version in the entity
   table. `chunk.Entities.Indices` is the raw `int*` index column.
-* Systems declare their access by hand in a `SystemDesc`; nothing checks that a system stays inside it. Safety handles
-  do not exist here. `ScheduleParallel` blocks until the job is done; the async `Schedule*` calls return a `JobHandle`,
-  and the world derives their dependencies from the `ComponentAccess` you declare, which nothing checks either.
+* Systems declare their access by hand in a `SystemDesc`. `ScheduleParallel` blocks until the job is done; the async
+  `Schedule*` calls return a `JobHandle`, and the world derives their dependencies from the `ComponentAccess` you
+  declare. There are no per-container safety handles. Instead, Debug builds check jobs and systems per world and per
+  component type (see [Job safety checks](#job-safety-checks-debug-builds)): a system that leaves its `SystemDesc`,
+  a job that touches a type it did not declare, and main-thread access that races a job all throw.
 * Debug builds define `FRENT_NATIVE_CHECKS`, which turns on bounds and liveness checks in `ComponentLookup` and
-  `ChunkView`. Release builds compile those checks away. The world's own public methods always check their arguments.
+  `ChunkView`, and `FRENT_SAFETY`, the job safety checks. Release builds compile both away. The world's own public
+  methods always check their arguments.
 
 ## Generated per-entity jobs (`IJobEntity`)
 
@@ -911,8 +968,10 @@ by reading `ComponentType<T>.Value` once on the main thread.
 ## Not done yet
 
 * It has not been compiled or run under Unity or Burst. Burst compatibility follows the rules above but is unverified.
-* Safety handles (job conflict detection) are not implemented.
-  The system scheduler trusts each `SystemDesc`.
+* Job safety checks (Debug builds) have gaps, listed under [Job safety checks](#job-safety-checks-debug-builds): a
+  write through a `ref` from `GetComponent<T>` or a `ChunkView` column pointer counts as a read; the job-callable
+  `ComponentType` overloads are not checked; shared-component and serialization calls do not take part. They have not
+  run under Unity's Burst compiler.
 * Enableable components: at most 48 enabled-state constraints per query (16 per list). Bulk add, remove and destroy
   on a query that filters rows move the passing entities one at a time; only queries whose chunks pass whole use the
   chunk fast paths. Chunk jobs (`RunChunks`, `ScheduleParallel`, `GetChunk`) are not filtered for you.

@@ -14,6 +14,9 @@ namespace Frent.Native
         private readonly int _typeIndex;
         private readonly uint _version;
         private readonly bool _readOnly;
+#if FRENT_SAFETY
+        internal LookupSafety _safety; // safety builds only: marked InJob in the copy a scheduled job runs with
+#endif
 
         internal ComponentLookup(WorldData* world, ComponentType type, bool readOnly)
         {
@@ -25,6 +28,9 @@ namespace Frent.Native
             _typeIndex = type.TypeIndex;
             _version = world->GlobalVersion;
             _readOnly = readOnly;
+#if FRENT_SAFETY
+            _safety = new LookupSafety { World = (System.IntPtr)world, TypeIndex = type.TypeIndex, Flags = readOnly ? LookupSafety.ReadOnly : 0 };
+#endif
         }
 
         /// <summary>The looked-up component type index.</summary>
@@ -46,6 +52,9 @@ namespace Frent.Native
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private readonly T* Find(Entity e)
         {
+#if FRENT_SAFETY
+            SafetyChecks.LookupRead(_safety);
+#endif
             WorldData* w = _world;
             if ((uint)e.Index >= (uint)w->EntityHighWater) return null;
             EntityRecord* r = w->Entities + e.Index;
@@ -87,6 +96,10 @@ namespace Frent.Native
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
+#if FRENT_SAFETY
+                // a ref may be written: a writable lookup counts as a write, a read-only one as a read
+                if (_readOnly) SafetyChecks.LookupRead(_safety); else SafetyChecks.LookupWrite(_safety, buffer: false);
+#endif
 #if FRENT_NATIVE_CHECKS
                 T* p = Find(e);
                 if (p == null) throw new System.InvalidOperationException("ComponentLookup: entity is dead or lacks the component.");
@@ -104,6 +117,9 @@ namespace Frent.Native
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public readonly void SetComponent(Entity e, in T value)
         {
+#if FRENT_SAFETY
+            SafetyChecks.LookupWrite(_safety, buffer: false);
+#endif
             Checks.Assert(!_readOnly, "ComponentLookup is read-only.");
             WorldData* w = _world;
             Checks.Assert(Find(e) != null, "ComponentLookup: entity is dead or lacks the component.");
@@ -121,6 +137,9 @@ namespace Frent.Native
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public readonly bool IsComponentEnabled(Entity e)
         {
+#if FRENT_SAFETY
+            SafetyChecks.LookupRead(_safety);
+#endif
             WorldData* w = _world;
             if ((uint)e.Index >= (uint)w->EntityHighWater) return false;
             EntityRecord* r = w->Entities + e.Index;
@@ -142,6 +161,9 @@ namespace Frent.Native
         /// </summary>
         public readonly void SetComponentEnabled(Entity e, bool enabled)
         {
+#if FRENT_SAFETY
+            SafetyChecks.LookupWrite(_safety, buffer: false);
+#endif
             Checks.Assert(!_readOnly, "ComponentLookup is read-only.");
             WorldData* w = _world;
             if ((uint)e.Index >= (uint)w->EntityHighWater) ThrowAbsent();

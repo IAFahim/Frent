@@ -249,6 +249,9 @@ namespace Frent.Native
         public int* SharedFresh;
         public int SharedFreshCount;
         public int SharedFreshCapacity;
+#if FRENT_SAFETY
+        public SafetyCounters* Safety;   // job safety: uncompleted jobs per type (Internal/JobSafety.cs), null = none yet
+#endif
     }
 
     /// <summary>

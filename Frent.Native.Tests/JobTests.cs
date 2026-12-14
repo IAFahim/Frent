@@ -212,7 +212,7 @@ public unsafe class JobTests : WorldTest
         var R = ComponentType<Rotation>.Value;
         var opt = new ScheduleOptions { MinItemsPerThread = 1 };
         // A: X = 0*... + 5 (slow); B: Y = X * 2 (reads X); C: Z = Y + 1 (reads Y)
-        JobHandle ha = q.Schedule(new Derive { Src = V, Dst = P, Mul = 0, Add = 5, DelayMs = 60 }, ComponentAccess.Write<Position>(), default, opt);
+        JobHandle ha = q.Schedule(new Derive { Src = V, Dst = P, Mul = 0, Add = 5, DelayMs = 60 }, ComponentAccess.Write<Position>().AndRead<Velocity>(), default, opt);
         JobHandle hb = q.Schedule(new Derive { Src = P, Dst = V, Mul = 2, Add = 0 }, ComponentAccess.Read<Position>().AndWrite<Velocity>(), default, opt);
         JobHandle hc = q.Schedule(new Derive { Src = V, Dst = R, Mul = 1, Add = 1 }, ComponentAccess.Read<Velocity>().AndWrite<Rotation>(), default, opt);
         Assert.That(ha.IsCompleted && hc.IsCompleted, Is.False, "scheduling must not block");
@@ -233,7 +233,7 @@ public unsafe class JobTests : WorldTest
         var q = World.Query().With<Position>().Build();
         // reader copies X into Velocity after a delay; a later writer of X must not run before it
         JobHandle r = q.Schedule(new Derive { Src = P, Dst = V, Mul = 1, Add = 0, DelayMs = 60 }, ComponentAccess.Read<Position>().AndWrite<Velocity>());
-        JobHandle w = q.Schedule(new Derive { Src = V, Dst = P, Mul = 0, Add = 9 }, ComponentAccess.Write<Position>());
+        JobHandle w = q.Schedule(new Derive { Src = V, Dst = P, Mul = 0, Add = 9 }, ComponentAccess.Write<Position>().AndRead<Velocity>());
         w.Complete();
         Assert.That(r.IsCompleted, Is.True);
         foreach (var chunk in q.GetChunkIterator())
@@ -578,7 +578,7 @@ public unsafe class JobTests : WorldTest
             w.CreateEntities(a, 100_000);
             var q = w.Query().With<Position>().Build();
             using var f = new Flags();
-            JobHandle h1 = q.Schedule(new Derive { Src = V, Dst = P, Mul = 1, Add = 3, DelayMs = 40 }, ComponentAccess.Write<Position>());
+            JobHandle h1 = q.Schedule(new Derive { Src = V, Dst = P, Mul = 1, Add = 3, DelayMs = 40 }, ComponentAccess.Write<Position>().AndRead<Velocity>());
             JobHandle h2 = q.ScheduleForEach<Move, Position, Velocity>(default);
             JobHandle h3 = w.ScheduleParallelFor(new Throwing2(), 1, ComponentAccess.Write<Health>());
             w.Dispose(); // completes the jobs (and drops the unobserved error) before freeing anything
@@ -601,7 +601,7 @@ public unsafe class JobTests : WorldTest
     {
         var es = MakeMovers(20_000);
         var q = World.Query().With<Position>().Build();
-        JobHandle h = q.Schedule(new Derive { Src = V, Dst = P, Mul = 0, Add = 4, DelayMs = 30 }, ComponentAccess.Write<Position>());
+        JobHandle h = q.Schedule(new Derive { Src = V, Dst = P, Mul = 0, Add = 4, DelayMs = 30 }, ComponentAccess.Write<Position>().AndRead<Velocity>());
         // a structural change on another archetype plus cache rebuilds reallocate the query's flat chunk list
         for (int i = 0; i < 3000; i++) World.CreateEntity(new Health(i));
         var q2 = World.Query().With<Position>().Without<TagC>().Build();

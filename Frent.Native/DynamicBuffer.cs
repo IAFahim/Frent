@@ -89,7 +89,18 @@ namespace Frent.Native
         internal BufferHeader* _header;
         internal WorldData* _world;
         internal int _columnSize;
-        internal int _pad;
+        internal int _pad; // safety builds: ReadOnlyFlag when the handle came from a read-only BufferLookup
+
+        internal const int ReadOnlyFlag = 1;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        [System.Diagnostics.Conditional("FRENT_SAFETY")]
+        private readonly void CheckWritable()
+        {
+#if FRENT_SAFETY
+            if ((_pad & ReadOnlyFlag) != 0) throw new System.InvalidOperationException(SafetyChecks.BufferReadOnly);
+#endif
+        }
 
         internal DynamicBuffer(BufferHeader* header, WorldData* world, int columnSize)
         {
@@ -145,6 +156,7 @@ namespace Frent.Native
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public readonly int Add(in T value)
         {
+            CheckWritable();
             int n = _header->Length;
             if (n == Capacity) Grow(n + 1);
             AsPointer()[n] = value;
@@ -155,6 +167,7 @@ namespace Frent.Native
         /// <summary>Appends <paramref name="count"/> elements copied from <paramref name="values"/>.</summary>
         public readonly void AddRange(T* values, int count)
         {
+            CheckWritable();
             if (count <= 0) return;
             int n = _header->Length;
             if (n + count > Capacity) Grow(n + count);
@@ -165,6 +178,7 @@ namespace Frent.Native
         /// <summary>Inserts an element at <paramref name="index"/>, shifting the later ones up.</summary>
         public readonly void Insert(int index, in T value)
         {
+            CheckWritable();
             int n = _header->Length;
             if ((uint)index > (uint)n) ThrowIndex();
             T copy = value; // value may point into this buffer
@@ -181,6 +195,7 @@ namespace Frent.Native
         /// <summary>Removes <paramref name="count"/> elements from <paramref name="index"/>, keeping the order of the rest.</summary>
         public readonly void RemoveRange(int index, int count)
         {
+            CheckWritable();
             int n = _header->Length;
             if (index < 0 || count < 0 || index + count > n) ThrowIndex();
             if (count == 0) return;
@@ -193,6 +208,7 @@ namespace Frent.Native
         /// <summary>Removes element <paramref name="index"/> by moving the last element into it (does not keep order).</summary>
         public readonly void RemoveAtSwapBack(int index)
         {
+            CheckWritable();
             int n = _header->Length;
             if ((uint)index >= (uint)n) ThrowIndex();
             T* p = AsPointer();
@@ -201,17 +217,23 @@ namespace Frent.Native
         }
 
         /// <summary>Sets the length to 0 (keeps the capacity).</summary>
-        public readonly void Clear() => _header->Length = 0;
+        public readonly void Clear()
+        {
+            CheckWritable();
+            _header->Length = 0;
+        }
 
         /// <summary>Makes room for at least <paramref name="capacity"/> elements.</summary>
         public readonly void EnsureCapacity(int capacity)
         {
+            CheckWritable();
             if (capacity > Capacity) Grow(capacity);
         }
 
         /// <summary>Sets the length, growing when needed. New elements are not initialised.</summary>
         public readonly void ResizeUninitialized(int length)
         {
+            CheckWritable();
             if (length < 0) ThrowIndex();
             if (length > Capacity) Grow(length);
             _header->Length = length;
@@ -220,6 +242,7 @@ namespace Frent.Native
         /// <summary>Sets the length, growing when needed; new elements are zeroed.</summary>
         public readonly void Resize(int length)
         {
+            CheckWritable();
             int n = _header->Length;
             ResizeUninitialized(length);
             if (length > n) Mem.Clear(AsPointer() + n, (long)(length - n) * sizeof(T));
@@ -228,6 +251,7 @@ namespace Frent.Native
         /// <summary>Shrinks the heap block to the length, moving the elements back into the chunk when they fit.</summary>
         public readonly void TrimExcess()
         {
+            CheckWritable();
             BufferHeader* h = _header;
             if (h->Pointer == null || h->Length == h->Capacity) return;
             int n = h->Length;
@@ -252,6 +276,7 @@ namespace Frent.Native
         /// <summary>Copies every element of <paramref name="other"/> into this buffer (replacing its contents).</summary>
         public readonly void CopyFrom(DynamicBuffer<T> other)
         {
+            CheckWritable();
             int n = other.Length;
             ResizeUninitialized(n);
             Mem.Copy(AsPointer(), other.AsPointer(), (long)n * sizeof(T));
@@ -336,6 +361,9 @@ namespace Frent.Native
         private readonly int _typeIndex;
         private readonly uint _version;
         private readonly bool _readOnly;
+#if FRENT_SAFETY
+        internal LookupSafety _safety; // safety builds only: marked InJob in the copy a scheduled job runs with
+#endif
 
         internal BufferLookup(WorldData* world, ComponentType type, bool readOnly)
         {
@@ -345,6 +373,9 @@ namespace Frent.Native
             _typeIndex = type.TypeIndex;
             _version = world->GlobalVersion;
             _readOnly = readOnly;
+#if FRENT_SAFETY
+            _safety = new LookupSafety { World = (System.IntPtr)world, TypeIndex = type.TypeIndex, Flags = readOnly ? LookupSafety.ReadOnly : 0 };
+#endif
         }
 
         /// <summary>True when created read-only (the indexer then does not bump change versions).</summary>
@@ -355,6 +386,9 @@ namespace Frent.Native
         {
             column = -1;
             slot = null;
+#if FRENT_SAFETY
+            if (_readOnly) SafetyChecks.LookupRead(_safety); else SafetyChecks.LookupWrite(_safety, buffer: true);
+#endif
             WorldData* w = _world;
             if ((uint)e.Index >= (uint)w->EntityHighWater) return null;
             EntityRecord* r = w->Entities + e.Index;
@@ -381,6 +415,9 @@ namespace Frent.Native
                 return false;
             }
             buffer = new DynamicBuffer<T>(h, _world, slot->Archetype->Sizes[col]);
+#if FRENT_SAFETY
+            if (_readOnly) buffer._pad |= DynamicBuffer<T>.ReadOnlyFlag;
+#endif
             return true;
         }
 
@@ -395,7 +432,13 @@ namespace Frent.Native
                 BufferHeader* h = Find(e, out int col, out ChunkSlot* slot);
                 if (h == null) ThrowMissing();
                 if (!_readOnly) ((uint*)((byte*)slot->Chunk + ChunkHeader.VersionsOffset))[col] = _version;
+#if FRENT_SAFETY
+                var b = new DynamicBuffer<T>(h, _world, slot->Archetype->Sizes[col]);
+                if (_readOnly) b._pad |= DynamicBuffer<T>.ReadOnlyFlag;
+                return b;
+#else
                 return new DynamicBuffer<T>(h, _world, slot->Archetype->Sizes[col]);
+#endif
             }
         }
 
@@ -412,6 +455,9 @@ namespace Frent.Native
         /// <summary>Enables or disables an enableable buffer (thread-safe for distinct entities).</summary>
         public readonly void SetBufferEnabled(Entity e, bool enabled)
         {
+#if FRENT_SAFETY
+            SafetyChecks.LookupWrite(_safety, buffer: true);
+#endif
             Checks.Assert(!_readOnly, "BufferLookup is read-only.");
             BufferHeader* h = Find(e, out int col, out ChunkSlot* slot);
             if (h == null) ThrowMissing();

@@ -72,6 +72,20 @@ namespace Frent.Native
     {
         // ------------------------------------------------------------------ tracker lifetime
 
+        /// <summary>
+        /// True when a main-thread write must go through the sync calls below: jobs of the world are in flight, or (job
+        /// safety) uncompleted jobs are registered or a system's accesses are being recorded on this thread.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool Pending(WorldData* w)
+        {
+#if FRENT_SAFETY
+            return (w->Jobs != null && w->Jobs->InFlight != 0) || (w->Safety != null && w->Safety->Nodes != 0) || SystemAccessRecorder.Current != null;
+#else
+            return w->Jobs != null && w->Jobs->InFlight != 0;
+#endif
+        }
+
         public static JobTracker* GetOrCreate(WorldData* w)
         {
             JobTracker* t = (JobTracker*)Volatile.Read(ref *(IntPtr*)&w->Jobs);
@@ -337,13 +351,22 @@ namespace Frent.Native
         public static void CompleteAll(WorldData* w)
         {
             JobTracker* t = w->Jobs;
-            if (t == null) return;
+            if (t == null)
+            {
+#if FRENT_SAFETY
+                SafetyRegistry.AfterComplete(w, ComponentAccess.Everything);
+#endif
+                return;
+            }
             WaitAll(t);
             List<Exception>? errors = JobErrors.TakeByWorld(w, null);
             NativeSpinLock.Enter(ref t->Lock);
             Prune(t);
             if (t->InFlight == 0) FreeRetired(t, force: false);
             NativeSpinLock.Exit(ref t->Lock);
+#if FRENT_SAFETY
+            SafetyRegistry.AfterComplete(w, ComponentAccess.Everything);
+#endif
             if (errors != null) JobRunner.Throw(errors);
         }
 
@@ -355,7 +378,13 @@ namespace Frent.Native
         public static void CompleteConflicting(WorldData* w, in ComponentAccess access)
         {
             JobTracker* t = w->Jobs;
-            if (t == null) return;
+            if (t == null)
+            {
+#if FRENT_SAFETY
+                SafetyRegistry.AfterComplete(w, access);
+#endif
+                return;
+            }
             if (access.IsEverything)
             {
                 CompleteAll(w);
@@ -391,6 +420,9 @@ namespace Frent.Native
             {
                 RawMem.Free(deps);
             }
+#if FRENT_SAFETY
+            SafetyRegistry.AfterComplete(w, access);
+#endif
             if (errors != null) JobRunner.Throw(errors);
         }
 
@@ -398,11 +430,11 @@ namespace Frent.Native
 
         /// <summary>Before a structural change on archetype <paramref name="a"/>.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static void Archetype(WorldData* w, ArchetypeData* a) => SyncMask(w, a->Mask, a->MaskWords, 0);
+        public static void Archetype(WorldData* w, ArchetypeData* a) => Sync(w, a->Mask, a->MaskWords, 0, structural: true);
 
         /// <summary>Before a structural change from <paramref name="a"/> to <paramref name="a"/> plus <paramref name="type"/>.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static void ArchetypeAndType(WorldData* w, ArchetypeData* a, int type) => SyncMask(w, a->Mask, a->MaskWords, type);
+        public static void ArchetypeAndType(WorldData* w, ArchetypeData* a, int type) => Sync(w, a->Mask, a->MaskWords, type, structural: true);
 
         /// <summary>
         /// Before a main-thread write that is not structural but touches one type everywhere it lives: an enable bit of
@@ -414,7 +446,7 @@ namespace Frent.Native
         public static void Type(WorldData* w, int type)
         {
             ulong none = 0;
-            SyncMask(w, &none, 0, type);
+            Sync(w, &none, 0, type, structural: false);
         }
 
         /// <summary>Before a bulk change of the archetypes in <paramref name="list"/> (each gaining or losing <paramref name="type"/>).</summary>
@@ -434,7 +466,7 @@ namespace Frent.Native
                     if (a->EntityCount == 0) continue;
                     for (int k = 0; k < a->MaskWords; k++) mask[k] |= a->Mask[k];
                 }
-                SyncMask(w, mask, words, type);
+                Sync(w, mask, words, type, structural: true);
             }
             finally
             {
@@ -495,12 +527,21 @@ namespace Frent.Native
                         last = a;
                     }
                 }
-                SyncMask(w, mask, words, 0);
+                Sync(w, mask, words, 0, structural: true);
             }
             finally
             {
                 if (words > 64) RawMem.Free(mask);
             }
+        }
+
+        /// <summary>Waits for the world's jobs that touch the types (see <see cref="SyncMask"/>); job safety then releases them.</summary>
+        private static void Sync(WorldData* w, ulong* mask, int words, int extra, bool structural)
+        {
+            if (w->Jobs != null) SyncMask(w, mask, words, extra);
+#if FRENT_SAFETY
+            SafetyRegistry.AfterSync(w, mask, words, extra, structural);
+#endif
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
