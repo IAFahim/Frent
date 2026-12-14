@@ -103,9 +103,9 @@ public unsafe struct NativeQuery                         // blittable; valid unt
     public int UpdateChunkCache();                        // main thread: refresh the flat chunk list
     public ChunkView GetChunk(int chunkIndexInQuery);     // job-callable: chunk by index (for IJobParallelFor over chunks)
     public void RunChunks<TJob>(ref TJob job) where TJob : struct, IChunkJob;
-    public void ScheduleParallel<TJob>(TJob job) where TJob : struct, IChunkJob;   // .NET thread pool, splits by chunk; blocks until done
+    public void ScheduleParallel<TJob>(TJob job) where TJob : struct, IChunkJob;   // .NET worker threads, splits by chunk; blocks until done
     public void ScheduleParallel<TJob>(TJob job, in ScheduleOptions options) where TJob : struct, IChunkJob;
-    public void ScheduleParallelForEach<TJob, T1>(TJob job[, in ScheduleOptions]);            // up to T1..T4, splits inside chunks
+    public void ScheduleParallelForEach<TJob, T1>(TJob job[, in ScheduleOptions]);            // up to T1..T4, splits by chunk (inside chunks when there are few)
     public void ScheduleParallelForEachWithEntity<TJob, T1>(TJob job[, in ScheduleOptions]);  // up to T1..T4
 }
 
@@ -369,7 +369,9 @@ This section records the choices made while implementing the contract above. See
   added type stay put; a non-null value overwrites theirs, like a per-entity add of a present component.
 * **Columns**: entity index column then components in ascending type index; each column aligned to 16 bytes, 64 bytes when the
   column is at least 1 KiB, or the component's alignment when larger. Per-column change versions (granules of 16 slots,
-  64 bytes) sit right after the 64-byte chunk header. For Position + Velocity (24 B) a chunk holds 576 rows.
+  64 bytes) start at byte 40, right after the 40-byte chunk header, so the first six slots share the header's cache line
+  (a per-chunk pass that reads the count and stamps or checks a version touches one line, not two); the metadata block is
+  rounded up to 16 bytes, 112 bytes for up to 16 columns. For Position + Velocity (24 B) a chunk holds 580 rows.
 * **Change versions**: structural changes, `SetComponent`, `ForEach`/`ForEachWithEntity` (for the columns they pass by ref),
   `ComponentLookup.SetComponent` and `ChunkView.MarkChanged` bump versions. `GetComponent` (ref), the lookup indexer and
   `ChunkView.GetComponents` do not; call `MarkChanged` after writing through raw pointers.
@@ -398,10 +400,15 @@ This section records the choices made while implementing the contract above. See
 * **Command buffer**: commands recorded directly on the buffer play first in recording order; parallel commands follow,
   stably sorted by sort key (runs of equal keys are sorted, not individual commands). Deferred entities are
   `Entity(-(id+1), 1)`. Playback empties the buffer but keeps its blocks; `ClearAndRelease()`/`Dispose()` free them.
-* **ScheduleParallel**: one pooled runner per job type, `ThreadPool.UnsafeQueueUserWorkItem(IThreadPoolWorkItem)` on .NET
-  Core 3+ (allocation-free); on netstandard2.1 it uses `WaitCallback`, which allocates one small object per helper.
-  The caller works too and then waits for every helper to finish. Exceptions are rethrown as `AggregateException`.
-  The runner's wait event is made to allocate its lock once at construction, so later runs never allocate.
+* **ScheduleParallel**: one pooled runner per job type; helpers are the `WorkerPool` threads, or thread-pool items
+  (`IThreadPoolWorkItem`, allocation-free on .NET Core 3+; on netstandard2.1 `WaitCallback`, one small object per helper)
+  when the pool is taken. The caller works too and then waits for every helper that joined. Exceptions are rethrown as
+  `AggregateException`. The runner's wait event is made to allocate its lock once at construction, and its counter
+  array grows once to the thread count, so later runs never allocate.
+* **ForEach row loops** (`ForEachRows` in `ForEach.g.cs`, shared by `ForEach*` and `ScheduleParallelForEach*`): one call
+  site per chunk (or per enabled run of a masked chunk) into an aggressively inlined loop that walks typed column pointers,
+  unrolled 4x, with `job.Execute(ref r1[0], ...)`; buffer parameters (`ParamKind<T>.IsBuffer`, a JIT-time constant) take
+  the indexed `ForEachArg.Get` path instead.
 * **Command buffer layout**: 193 byte buffers (slots), each one contiguous native block that doubles from 4 KiB: slot 0
   is the direct (main-thread) writer, slots 1..64 are lanes picked by a hash of the sort key (a writer takes the lane's
   spin lock with one CAS and releases it with a volatile store), slots 65..192 are per-thread buffers used by
@@ -424,17 +431,27 @@ This section records the choices made while implementing the contract above. See
   key is recorded by one thread at a time (one key per chunk or per job index). Mixing bound and unbound writers stays
   deterministic, but inside one key the unbound (lane) commands play before the thread-bound ones, so a job should use
   one kind of writer per key.
-* **Parallel scheduler** (`Internal/ParallelRunner.cs`, `QueryParallel.cs`): the matched chunks are flattened into one
-  entity range (prefix sums of chunk counts). The number of workers is `clamp(entities / MinItemsPerThread, 1,
-  MaxThreads)` (defaults: 16 Ki entities per worker, `Environment.ProcessorCount`), so small queries run inline on the
-  caller. Work is cut into about `BatchesPerThread` (8) batches per worker, at least 64 entities each, claimed through one
-  atomic counter; `ScheduleParallel` (chunk jobs) batches chunks, `ScheduleParallelForEach` batches entities and may split
-  a chunk. The caller works too. Helpers join through a state word (open bit + active-helper count): when the caller
-  runs out of batches it closes the state and waits only for helpers that actually joined, so a helper that the pool
-  starts late never blocks the caller, and nested or concurrent schedules cannot deadlock. One pooled runner per job type,
-  `ThreadPool.UnsafeQueueUserWorkItem(IThreadPoolWorkItem)` on .NET Core 3+ (allocation-free); on netstandard2.1 it uses
-  `WaitCallback`, which allocates one small object per helper. Exceptions are rethrown as `AggregateException` (also when
-  the job ran inline).
+* **Parallel scheduler** (`Internal/ParallelRunner.cs`, `QueryParallel.cs`): the number of workers is
+  `clamp(entities / MinItemsPerThread, 1, MaxThreads)` (defaults: 16 Ki entities per worker, `Environment.ProcessorCount`),
+  so small queries run inline on the caller, with two exceptions (`ScheduleOptions.PlanRun`): helpers that are still
+  awake from a run just before join from `MinItemsPerThread / 8` entities per worker (they cost no wake-up), and a stream
+  of small runs less than 50 µs apart wakes them once. Units: `ScheduleParallel` (chunk jobs) uses chunks;
+  `ScheduleParallelForEach*` uses whole chunks when there are at least `BatchesPerThread` per worker (no prefix sums, no
+  chunk search, enable masks resolved once per archetype run) and otherwise a flattened entity range (prefix sums of chunk
+  counts, batches of at least 64 entities that may split a chunk). Units are cut into one contiguous partition per worker,
+  each with its own atomic cursor on its own cache line, handing out about `BatchesPerThread` (8) batches per worker. The
+  caller starts on partition 0 and pool worker i on partition i + 1, so repeated runs over the same query give each core
+  the same chunks (a 100k-entity pass fits in four L2 caches but not one); a thread whose partition is empty steals
+  batches from the next partitions, so a late helper only shifts work. Helpers join through a state word (open bit +
+  active-helper count): when the caller runs out of batches it closes the state, spins up to 200 µs for the helpers that
+  joined, then blocks; a helper that starts late never blocks the caller, and nested or concurrent schedules cannot
+  deadlock. Exceptions are rethrown as `AggregateException` (also when the job ran inline).
+* **Worker pool** (`WorkerPool` in `Internal/ParallelRunner.cs`): `ProcessorCount - 1` (at most 64) background threads,
+  created on first use. After a run each one polls for the next run for 50 µs, then blocks on its own event. The caller
+  wakes at most one sleeper; every woken worker wakes the next before it starts (a wake cascade), so a futex wake costs
+  the caller one syscall at most. One run owns the pool at a time; a run that finds it taken (a nested call from a job,
+  or a second thread scheduling at the same time) queues thread-pool items instead. Pool threads are .NET threads with
+  their own `JobThreadIndex`; job bodies are unchanged and Burst-compatible.
 * **Thread index**: `JobThreadIndex` gives each thread that runs job code a small index in [0, 128) (thread-static,
   returned to a free list by a finalizer when the thread dies; -1 when all are taken). It is exposed as
   `ChunkView.ThreadIndex`, the `threadIndex` argument of `IParallelForJob.Execute` and `NativeJobs.CurrentThreadIndex`, and

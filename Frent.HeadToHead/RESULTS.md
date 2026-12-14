@@ -227,3 +227,48 @@ What counts as a change:
 - **API choice matters.** Each library uses one idiomatic fast path (listed above). Arch's and Friflo's SIMD and chunk APIs, and Frent's `EnumerateChunks`, were not measured.
 - **n/a cells.** Managed Frent (master and branch) has no bulk create or destroy API, so it has no CreateDestroyBulk row. It also has no by-query add/remove, so its QueryWide is the deferred per-entity path. That is a fair comparison of what the library offers, not of the same algorithm.
 - **Components.** Managed Frent's MultithreadIterate world holds Position + `MtVelocity : IUpdate<Position>` instead of Position + Velocity, because `world.Update<T>` is Frent's only parallel API. The layout is the same. Friflo uses mirror structs with its marker interfaces.
+
+## Wave 6: Frent.Native hot paths (2026-12-14)
+
+Frent.Native only, on the same 4-vCPU VM, branch `wave6-native-speed`. "Before" is the branch base `00eec0b`, "after" is
+`288c2e2`. Each side ran twice, alternating (before, after, before, after), with `--filter` on the FrentNative cells of
+Iterate, MultithreadIterate and QueryWide; the first "after" run also measured master, Arch and Friflo in the same
+process set. Means in µs, BDN default H2H job (2 launches × 10 iterations). Another agent's builds loaded the VM in
+bursts, so single cells carry 5 to 15 % StdDev; read the pairs, not the last digit.
+
+| Scenario | N | before (2 runs) | after (2 runs) | change | master | Arch | Friflo |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Iterate | 10k | 11.6 / 11.9 | 9.9 / 10.7 | -12 % | 12.5 | 10.7 | 11.2 |
+| Iterate | 100k | 155 / 183 | 143 / 159 | -10 % | 141 | 193 | 149 |
+| Iterate | 1M | 1601 / 1758 | 1593 / 1631 | -3 % | 1560 | 1924 | 1543 |
+| MultithreadIterate | 10k | 12.1 / 13.5 | 9.8 / 9.2 | -26 % | 14.9 | 13.5 | 7.5 |
+| MultithreadIterate | 100k | 81.6 / 79.2 | 44.8 / 42.5 | -46 % | 77.8 | 98.0 | 52.7 |
+| MultithreadIterate | 1M | 805 / 859 | 460 / 439 | -46 % | 741 | 758 | 530 |
+| QueryWide | 10k | 5.96 / 6.49 | 4.63 / 4.52 | -26 % | 2047 | 137 | 1145 |
+| QueryWide | 100k | 14.0 / 14.3 | 12.2 / 12.0 | -14 % | 20659 | 1735 | 12980 |
+| QueryWide | 1M | 109 / 135 | 93 / 73 | -32 % | 223918 | 30081 | 144046 |
+
+What changed and why:
+
+- **MultithreadIterate.** Three changes in `Internal/ParallelRunner.cs` and `QueryParallel.cs`. (1) Static partitions with
+  stealing: each thread starts on its own contiguous share of the chunks, and the same share on every call, so at 100k
+  (2.4 MB of Position + Velocity) each core's part stays in its own 2 MB L2 between iterations. The single shared batch
+  counter scattered chunks across cores on every call. This is most of the gain at 100k and 1M. (2) Whole chunks as
+  units for `ScheduleParallelForEach` when there are enough of them (no prefix sums or chunk search per batch). (3) A
+  dedicated worker pool whose threads poll for 50 µs after a run (woken by a cascade otherwise), a caller that spins for
+  its helpers' last batches instead of blocking, and helpers that are still awake joining small work (from 2 K entities
+  per thread instead of 16 K). That makes 10k parallel when calls come back to back, as in this benchmark. A wake-up on
+  this VM costs the waker about 10 µs and the wakee more than 20 µs, so cold small calls still run inline. Frent.Native
+  is now ahead of Friflo at 100k and 1M; Friflo stays faster at 10k (7.5 vs 9.2 to 9.8 µs).
+- **Iterate.** The generated `ForEach` row loop now walks typed pointers, unrolled 4x, behind one call site per chunk
+  (enable-mask runs included). In a same-process A/B against a plain managed-array loop the ratio went from 1.07 to 1.09
+  to 0.89 to 1.03. Against master in the same run the 100k/1M ratio is now 1.02x and 1.02x (was 1.17x and higher in the
+  previous run). The 1M cell is bound by memory bandwidth and moves little.
+- **QueryWide.** The 64-byte chunk header and the change versions after it used two cache lines per chunk; the header
+  is now 40 bytes and the first six version slots share its line. Relabelling every chunk of an archetype touches one
+  line per chunk instead of two. The 1M cell gained most; 100k is dominated by first-time archetype and edge creation
+  in the fresh world that each invocation builds. The earlier "about 40 % slower" reading (8.75 → 12.2 µs at 100k)
+  did not reproduce as a code regression in a same-VM A/B of `179bade` against `00eec0b`; the base numbers above are
+  this VM's current level.
+
+Package restore for this project needed the network (Arch and Friflo were not in the local NuGet cache) and succeeded.

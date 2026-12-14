@@ -274,11 +274,14 @@ moved.WithChangeVersion(since).ForEach<Redraw, Position>(ref redraw);   // only 
 
 ## Parallel jobs and command buffers
 
-`ScheduleParallel`, `ScheduleParallelForEach`, `ScheduleParallelForEachWithEntity` and `NativeJobs.ParallelFor` flatten
-the work into one range and cut it into batches that threads claim from one atomic counter. The calling thread works
-too and the call returns when everything is done. `ScheduleOptions` sets the thread cap (`MaxThreads`, default
-`Environment.ProcessorCount`), the minimum work per thread (`MinItemsPerThread`, default 16,384 entities, so a small
-query runs inline) and the number of batches per thread (`BatchesPerThread`, default 8).
+`ScheduleParallel`, `ScheduleParallelForEach`, `ScheduleParallelForEachWithEntity` and `NativeJobs.ParallelFor` cut the
+work (chunks, or entities when there are few chunks) into one contiguous part per thread. Each thread starts on its own
+part, so repeated calls over the same query keep each core's chunks in its cache, and takes batches from the other parts
+once its own is done. Helpers are a small pool of dedicated threads that keep polling for 50 µs after a call, so
+back-to-back calls do not pay for waking them. The calling thread works too and the call returns when everything is
+done. `ScheduleOptions` sets the thread cap (`MaxThreads`, default `Environment.ProcessorCount`), the minimum work per
+thread (`MinItemsPerThread`, default 16,384 entities, so a small query runs inline unless helpers are still awake from a
+call just before; those join from 1/8 of it) and the number of batches per thread (`BatchesPerThread`, default 8).
 
 `EntityCommandBuffer.AsParallelWriter()` gives a writer that any thread can use. It appends to one of 64 lane buffers
 picked by the sort key. Inside a job you can bind it to the worker's own buffer, which needs no atomic operation:
@@ -607,7 +610,7 @@ partial struct MoveJob : IJobEntity
 
 var job = new MoveJob { Dt = 1 / 60f, Ecb = ecb.AsParallelWriter() };
 job.Run(world);                                         // query from the signature, calling thread
-job.ScheduleParallel(MoveJob.CreateQuery(world));       // thread pool, one chunk at a time, blocks until done
+job.ScheduleParallel(MoveJob.CreateQuery(world));       // worker threads, one chunk at a time, blocks until done
 systems.Add(new MoveSystem(), MoveJob.GetSystemDesc()); // reads Velocity (and the query types), writes Position and Waypoint
 ```
 
@@ -693,7 +696,7 @@ yet. Generated jobs mark written columns with the world's current `GlobalVersion
 ## Using it from Unity with Burst (sketch)
 
 Before scheduling, refresh the query's flat chunk list on the main thread. The job then runs over chunk indices. The
-`ScheduleParallel` in this library uses the .NET ThreadPool, so Unity code would schedule its own jobs as below.
+`ScheduleParallel` in this library uses its own .NET worker threads, so Unity code would schedule its own jobs as below.
 
 ```csharp
 [BurstCompile]
