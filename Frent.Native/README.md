@@ -18,6 +18,9 @@ Burst compiler. It sits beside managed Frent and does not depend on it.
   spill to the native heap. See "Enableable components and dynamic buffers" below.
 * A transform hierarchy in the style of Unity's (`LocalTransform`, `PostTransformMatrix`, `Parent`, `Child`,
   `LocalToWorld`) with its own blittable math types laid out like Unity.Mathematics. See "Transforms" below.
+* World save and load (`WorldSerializer`): a versioned binary stream that loads into another process even when it
+  registered its component types in another order, with entity ids remapped, buffers, enabled bits and blob assets.
+  See "Saving and loading worlds" below.
 * `DESIGN.md` is the API contract. Its "As built" section lists the implementation choices and the small deviations.
 * `Frent.Native.Perf/results-native.md` holds the benchmark numbers. The harness mirrors `Frent.Perf`.
   `Frent.Native.Perf/results-storage-before-after.md` compares the storage rework with the previous layout.
@@ -25,6 +28,7 @@ Burst compiler. It sits beside managed Frent and does not depend on it.
   `results-parity.md` holds the enableable-component and buffer numbers (`-- <label> --parity`).
   `results-prefab.md` holds the instantiate, linked-group, singleton and blob numbers (`-- <label> --prefab`).
   `results-transforms.md` holds the transform hierarchy numbers (`-- --transforms <label>`).
+  `results-serialize.md` holds the save and load numbers (`-- --serialize <label>`).
 
 ## Quick start
 
@@ -335,6 +339,64 @@ parents.Dispose(); localToWorld.Dispose();
   40 us; 10k roots x 10 children all changed about 1.7 ms on one thread and 0.9 ms on four; 100k changed roots 0.7 ms /
   0.3 ms; a chain of 1000 about 22 us (serial). Attaching 100k children in one update costs about 9 ms once.
 
+## Saving and loading worlds
+
+`WorldSerializer` writes the entities of a world (or of a query) to a binary stream and loads them into an empty or a
+live world. It runs on the main thread and uses reflection for type identities; the world itself gains no managed state.
+
+```csharp
+// save: into a growable native stream, a byte[] or a Stream
+var writer = NativeByteWriter.Create();                  // pointer + length, grows; Dispose when done
+WorldSerializer.Write(world, writer);                    // every entity, prefabs included
+WorldSerializer.Write(world, world.Query().With<Saved>().Build(), writer);   // a subset (enabled filter applies)
+byte[] bytes = WorldSerializer.WriteToArray(world);
+WorldSerializer.Write(world, fileStream);
+
+// load: fresh entities, Entity fields remapped, blobs owned by the returned set
+WorldReadResult r = WorldSerializer.Read(other, bytes);
+var reader = new NativeByteReader(writer.GetUnsafePtr(), writer.Length);
+WorldSerializer.Read(other, ref reader);                 // advances past one world: several can be concatenated
+
+if (!WorldSerializer.TryRead(other, bytes, out r, out WorldReadFailure failure))
+    Console.WriteLine($"{failure.Error}: {failure.TypeName}");   // e.g. TypeChanged: MyGame.Health
+
+// "scene sections": load additively with a marker, unload by query
+WorldSerializer.Read(live, bytes, new WorldReadOptions().AddToEachEntity(new SectionTag3()));
+live.DestroyEntities(live.Query().With<SectionTag3>().Build());
+
+r.Blobs.Dispose();   // after the entities that use the loaded blobs are gone (e.g. after world.Dispose())
+```
+
+* **Type identity.** The stream names each component type by its namespace-qualified name (generic arguments spelled
+  out), its size, kind (tag, enableable, buffer) and a 64-bit layout hash over its field names, byte offsets and field
+  types (nested structs and generic arguments included). Loading resolves the name (through
+  `WorldReadOptions.TypeResolver` first, then the types registered so far, then the loaded assemblies), registers the type
+  if needed and compares size, kind and hash. Type indices and column order may differ between the two processes.
+  A missing type fails with `MissingType`, any difference with `TypeChanged`; both report the stored name. Generic
+  component types must be registered (touch `ComponentType<T>.Value`) before loading. A renamed type loads through
+  `TypeResolver` as long as its layout is the same.
+* **Entities.** Loaded entities get fresh ids. Every `Entity` field of the loaded components and buffer elements is
+  rewritten: a reference to a saved entity points at its copy, any other non-null reference (an entity that was not
+  saved, or already dead when saving) becomes `Entity.Null`. The fields are found by reflection on every type (nested
+  structs too), so nothing has to be registered; offsets registered with `EntityReferences` (for example an index and
+  version stored as two ints) are honoured as well. `Prefab` and `LinkedEntityGroup` are ordinary types here, so prefabs
+  and groups load as they were saved, and `Instantiate` works on them.
+* **Buffers and enabled bits.** Buffers are stored as their lengths and elements; on load a buffer that fits its inline
+  capacity goes inline, a longer one gets a heap block of exactly its length. Enabled bits are kept per entity.
+* **Blobs.** A `BlobAssetReference<T>` field (in a component or a buffer element) is stored as an index into the blob
+  table, which holds each distinct blob once: the writer deduplicates by pointer and then by content (hash, then bytes).
+  On load the blobs are copied into a `LoadedBlobAssets` set (`WorldReadResult.Blobs`, allocated with the world's
+  allocator) and the fields are patched to point into it. The world does not own them: dispose the set after the last
+  entity that uses them. Pass the set to later loads (`WorldReadOptions.Blobs`) to share blobs with equal contents.
+* **Validation.** The header carries a magic number, a format version, a byte-order mark, the total length and an
+  optional 64-bit checksum. Every count, length, type id, entity id and blob reference is checked before the world is
+  touched, so a rejected stream creates no entity and no blob (it may leave empty archetypes behind). `Read` throws
+  `WorldSerializationException` (an `IOException` with a constant message, plus `Error` and `TypeName`); `TryRead`
+  returns the same information.
+* **Cost** (`Frent.Native.Perf/results-serialize.md`, 1M entities with 3 components, 48 bytes per entity in the stream,
+  4-core VM, noisy): write about 10 ns/entity without the checksum and about 24 with it (2 to 4.5 GB/s); read into a
+  fresh world about 26 to 38 ns/entity; entity references add about 15 ns/entity on load.
+
 ## How it maps to Unity Entities
 
 | Unity Entities | Frent.Native |
@@ -366,6 +428,7 @@ parents.Dispose(); localToWorld.Dispose();
 | `LocalTransform`, `PostTransformMatrix`, `LocalToWorld`, `Parent`, `Child`, `PreviousParent` | same names in `Frent.Native.Transforms` |
 | `ParentSystem`, `LocalToWorldSystem` (TransformSystemGroup) | `ParentSystem`, `LocalToWorldSystem`, `TransformSystems.Add` |
 | `Unity.Mathematics` `float3`, `quaternion`, `float4x4`, `math` | same names and layouts in `Frent.Native.Mathematics` (a small subset) |
+| Entity serialization (`SerializeUtility`, subscenes and sections) | `WorldSerializer`, `NativeByteWriter` / `NativeByteReader`, `WorldReadOptions.AddToEachEntity` for section markers |
 | Shared components, cleanup components | not implemented |
 
 Some behaviour differs from Unity:
@@ -565,6 +628,11 @@ by reading `ComponentType<T>.Value` once on the main thread.
 * Prefabs: `Entity` values inside ordinary components are remapped only for types registered with
   `EntityReferences` (buffer elements are found automatically). Deferred entities stored inside component values in a
   command buffer are not remapped. Group destroy follows one level. Blob assets are not reference counted.
+* World serialization: the stream uses the machine's byte order (a mismatch is detected, not converted); `Entity` values
+  inside blob assets are not remapped; change versions of loaded chunks are the loading world's current version; a
+  subset save does not follow `LinkedEntityGroup` members that the query leaves out (their references load as Null);
+  the layout hash covers field names, offsets and types but not attributes such as `[InternalBufferCapacity]` (a changed
+  inline capacity loads fine). Generic component types must be registered before loading.
 * At most 128 components per archetype, 16 types per query list and 65,535 registered component types.
 * At most 1,048,576 chunks (16 GiB of chunk memory) per world, because an entity's location packs the chunk id into
   20 bits.

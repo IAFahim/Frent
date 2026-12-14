@@ -487,6 +487,40 @@ public unsafe class SerializationTests : WorldTest
     }
 
     [Test]
+    public void SparseSavedIdsAndEntitiesWithoutComponents()
+    {
+        // saved indices far above the saved entity count take the sparse remap table
+        World.CreateEntities(World.GetOrCreateArchetype(ComponentType<SerPos>.Value), 70_000);
+        var picked = new List<Entity>();
+        for (int i = 0; i < 20; i++) picked.Add(World.CreateEntity(new SerId(i), new SerTag()));
+        for (int i = 0; i < 20; i++) World.AddComponent(picked[i], new SerRef { Target = picked[(i + 3) % 20] });
+        Entity bare = World.CreateEntity(World.EmptyArchetype);
+
+        var target = NativeWorld.Create();
+        try
+        {
+            byte[] subset = WorldSerializer.WriteToArray(World, World.Query().With<SerTag>().Build());
+            WorldReadResult r = WorldSerializer.Read(target, subset, new WorldReadOptions { CollectEntities = true });
+            Assert.That(r.EntityCount, Is.EqualTo(20));
+            var map = ById(target, r.Entities!);
+            for (int i = 0; i < 20; i++)
+                Assert.That(target.GetComponent<SerRef>(map[i]).Target, Is.EqualTo(map[(i + 3) % 20]));
+
+            var target2 = NativeWorld.Create();
+            try
+            {
+                WorldReadResult all = WorldSerializer.Read(target2, WorldSerializer.WriteToArray(World), new WorldReadOptions { CollectEntities = true });
+                Assert.That(all.EntityCount, Is.EqualTo(70_021));
+                Assert.That(target2.EntityCount, Is.EqualTo(70_021));
+                Assert.That(all.Entities!.Count(e => !target2.HasComponent<SerPos>(e) && !target2.HasComponent<SerId>(e)), Is.EqualTo(1), "the entity without components");
+            }
+            finally { target2.Dispose(); }
+        }
+        finally { target.Dispose(); }
+        _ = bare;
+    }
+
+    [Test]
     public void SceneSectionsLoadAdditivelyAndUnloadByTag()
     {
         for (int i = 0; i < 700; i++) World.CreateEntity(new SerId(i), new SerPos { X = i });

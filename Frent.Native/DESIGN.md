@@ -247,6 +247,35 @@ public struct BlobBuilder : IDisposable                   // BlobBuilder(NativeA
 }
 public static class BlobHash { public static ulong Compute(void* data, long length); }
 
+// ---- World serialization (Unity: SerializeUtility, entity scenes; main thread only)
+public unsafe struct NativeByteWriter : IDisposable   // growable native byte stream: Create(capacity[, allocator]), Length,
+{ byte* GetUnsafePtr(); byte* Allocate(long); void Write<T>(in T); void WriteBytes(void*, long); void Align(int);   // Capacity,
+  void Clear(); byte[] ToArray(); void CopyTo(Stream); void Dispose(); }                                             // EnsureCapacity
+public unsafe struct NativeByteReader { NativeByteReader(byte* data, long length); long Position, Length, Remaining;
+  bool TryRead<T>(out T); T Read<T>(); byte* TryReadBytes(long); byte* ReadBytes(long); bool TryAlign(int); }
+public static class WorldSerializer
+{
+    public const uint Magic; public const int FormatVersion;
+    public static void Write(NativeWorld world, NativeByteWriter writer, WorldWriteOptions? options = null);
+    public static void Write(NativeWorld world, NativeQuery query, NativeByteWriter writer, WorldWriteOptions? options = null);
+    public static byte[] WriteToArray(NativeWorld world [, NativeQuery query], WorldWriteOptions? options = null);
+    public static void Write(NativeWorld world [, NativeQuery query], Stream stream, WorldWriteOptions? options = null);
+    public static WorldReadResult Read(NativeWorld world, ref NativeByteReader reader, WorldReadOptions? options = null);  // also byte*/length, byte[], Stream
+    public static bool TryRead(NativeWorld world, ref NativeByteReader reader, out WorldReadResult result,
+                               out WorldReadFailure failure, WorldReadOptions? options = null);                       // also byte[], Stream
+    public static string MessageOf(WorldReadError error);
+}
+public sealed class WorldWriteOptions { bool Checksum = true; }
+public sealed class WorldReadOptions { Func<string, Type?>? TypeResolver; bool VerifyChecksum = true; bool CollectEntities;
+                                       LoadedBlobAssets Blobs; WorldReadOptions AddToEachEntity<T>(in T value); }
+public struct WorldReadResult { int EntityCount, ArchetypeCount, BlobCount, NewBlobCount; LoadedBlobAssets Blobs; Entity[]? Entities; }
+public enum WorldReadError { None, InvalidHeader, UnsupportedVersion, ByteOrderMismatch, Truncated, ChecksumMismatch,
+                             CorruptData, MissingType, TypeChanged, InvalidBlob }
+public struct WorldReadFailure { WorldReadError Error; string? TypeName; string Message; }
+public sealed class WorldSerializationException : IOException { WorldReadError Error; string? TypeName; }   // constant Message
+public unsafe struct LoadedBlobAssets : IDisposable { static Create(NativeAllocator); bool IsCreated; int Count;
+                                                      BlobAssetReference<T> Get<T>(int index); void Dispose(); }
+
 // ---- Transform hierarchy (namespace Frent.Native.Transforms; math in Frent.Native.Mathematics)
 // float3, float4, quaternion, float3x3, float4x4: Unity.Mathematics names, field order and sizes (column-major float4x4);
 // static class math: dot, cross, length, normalize, mul (matrix, quaternion), rotate, transform, conjugate, inverse,
@@ -553,3 +582,41 @@ This section records the choices made while implementing the contract above. See
   structs whose native state is shared by copies, created with `Create` and freed with `Dispose` (the scheduler does not
   dispose systems). `LocalToWorldSystem.BeginUpdate`/`EndUpdate` expose the three jobs and queries so Unity can schedule
   them as its own jobs (`GetChunk(i)` after `UpdateChunkCache`).
+
+* **World serialization** (`Serialization/`, new files only; one line in `Frent.Native.Perf/Program.cs` adds the
+  `--serialize` switch). Main thread; managed bookkeeping (lists, dictionaries) lives only for the duration of a call.
+  Stream layout, machine byte order, every section 8-byte aligned relative to the header:
+  * header (64 bytes): magic `FNWD`, format version 1, header size, byte-order mark `0x01020304`, flags (bit 0 =
+    checksum present), total length, checksum, type count, archetype count, blob count, entity count.
+  * type table, per type: stable name and assembly name (UTF-8, ushort length), size (element size for buffers),
+    kind (1 enableable, 2 buffer, 4 tag), 64-bit layout hash, the `Entity` field offsets and the
+    `BlobAssetReference` field offsets of one component or element.
+  * blob table, per distinct blob: content hash, payload length, root size, payload (the blob format is position
+    independent, so it is copied as is).
+  * per archetype with entities: type count, entity count, block length, type ids (indices into the type table), the
+    saved `Entity` (index and version) of every row, then per type in that order: a data column (`count * size` bytes
+    copied chunk by chunk, blob pointers replaced by blob id + 1), or a buffer (lengths, total element count, the
+    elements); then one bitset of `count` bits per enableable type.
+  The type identity (`TypeIdentity`) is computed once per type by reflection the first time the serializer meets it (not
+  inside `TypeRegistry.Register`, which stays unchanged and cheap): every leaf field (primitive, enum, pointer, `Entity`)
+  is found by walking nested structs, its byte offset is measured by writing a pattern without zero bytes into a boxed
+  default value and finding the first changed byte, and the hash is `BlobHash` over a canonical text of kind, size and
+  `path@offset:type` per leaf (generic arguments add their own layout hash to the path). The same walk yields the
+  `Entity` offsets (merged with `EntityReferences`) and the `BlobAssetReference` root-pointer offsets. The checksum is
+  a 4-lane multiply-add-rotate over 32-byte blocks plus a final avalanche (one multiply per 8 bytes, the same scalar code
+  on every target, so streams are portable between the netstandard2.1 and net8+ builds).
+  Load runs in two passes. Pass 1 parses and validates the whole stream without creating entities: header, checksum,
+  type resolution and identity checks, blob lengths and content hashes (and lookups in the blob set passed in), every
+  archetype block (type ids, entity ids with positive versions, buffer lengths against the element count, blob ids
+  against the blob count, the block length), then the saved-id table (dense, 16 bytes per saved index, or an
+  open-addressing table when the saved indices are sparse; skipped when no loaded type holds an `Entity` field, since
+  ids are then never looked up), which also rejects an id saved twice, and the local archetypes. Pass 2 adds the new
+  blobs to the set, then per block creates the rows with the bulk `CreateEntities(clear: false)` at the archetype's tail
+  (every chunk but the last is full, so the block's rows are the tail and are found by row arithmetic), copies each
+  column chunk by chunk, rebuilds buffer headers (inline when the length fits, else a heap block of exactly the length),
+  copies the enabled bits with a shift-aware bit copy and adds the disabled rows to each chunk's count, and finally
+  rewrites the `Entity` fields of all loaded rows (saved id with the same version -> the new entity; any other value
+  with a positive version -> `Entity.Null`; null, deferred and non-positive versions untouched). Loaded chunks carry the
+  world's current change version. `WorldReadOptions.AddToEachEntity` adds one type to every loaded archetype and fills
+  its column. A subset save walks the query's matching archetypes and, where the query filters on enabled state, the
+  runs of passing rows (`EnableOps.NextRun`).

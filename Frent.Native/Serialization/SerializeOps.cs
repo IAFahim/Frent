@@ -223,7 +223,7 @@ namespace Frent.Native
             hdr->ArchetypeCount = sels.Count;
             hdr->BlobCount = blobs.Roots.Count;
             hdr->EntityCount = entities;
-            if (checksum) hdr->Checksum = BlobHash.Compute((byte*)hdr + HeaderSize, total - HeaderSize);
+            if (checksum) hdr->Checksum = Checksum((byte*)hdr + HeaderSize, total - HeaderSize);
         }
 
         private static List<Selection> Select(WorldData* w, QueryData* q)
@@ -461,6 +461,40 @@ namespace Frent.Native
             if (pad > 0) Mem.Clear(writer.Allocate(pad), pad);
         }
 
+        // ================================================================== checksum
+
+        private const ulong C1 = 0x87C37B91114253D5UL, C2 = 0x4CF5AD432745937FUL;
+
+        private static ulong Rotl(ulong v, int r) => (v << r) | (v >> (64 - r));
+
+        /// <summary>
+        /// 64-bit checksum of the stream (corruption detection, not cryptographic): four independent lanes over 32-byte
+        /// blocks, each word multiplied by an odd constant, added and rotated (one multiply per 8 bytes, so it runs at
+        /// memory speed), the tail through <see cref="BlobHash.Compute"/>, then a final avalanche. Plain scalar code, so
+        /// every target framework computes the same value.
+        /// </summary>
+        public static ulong Checksum(byte* p, long length)
+        {
+            ulong h0 = 0x9E3779B97F4A7C15UL ^ (ulong)length * C1, h1 = h0 + C2, h2 = h0 ^ C1, h3 = h0 - C2;
+            long blocks = length >> 5;
+            ulong* q = (ulong*)p;
+            for (long i = 0; i < blocks; i++, q += 4)
+            {
+                h0 = Rotl(h0 + q[0] * C1, 29);
+                h1 = Rotl(h1 + q[1] * C1, 29);
+                h2 = Rotl(h2 + q[2] * C1, 29);
+                h3 = Rotl(h3 + q[3] * C1, 29);
+            }
+            ulong h = (h0 * C2) ^ Rotl(h1 * C1, 17) ^ Rotl(h2 * C2, 31) ^ Rotl(h3 * C1, 47);
+            h ^= BlobHash.Compute(p + (blocks << 5), length - (blocks << 5));
+            h ^= h >> 33;
+            h *= 0xFF51AFD7ED558CCDUL;
+            h ^= h >> 33;
+            h *= 0xC4CEB9FE1A85EC53UL;
+            h ^= h >> 33;
+            return h;
+        }
+
         // ================================================================== bits
 
         /// <summary>Copies <paramref name="count"/> bits from src[srcStart..] to dst[dstStart..].</summary>
@@ -585,7 +619,7 @@ namespace Frent.Native
             try
             {
                 if ((h.Flags & FlagChecksum) != 0 && options.VerifyChecksum
-                    && BlobHash.Compute(basePtr + HeaderSize, h.TotalLength - HeaderSize) != h.Checksum)
+                    && Checksum(basePtr + HeaderSize, h.TotalLength - HeaderSize) != h.Checksum)
                     throw Fail(WorldReadError.ChecksumMismatch);
 
                 var r = new NativeByteReader(basePtr, h.TotalLength);
@@ -626,12 +660,16 @@ namespace Frent.Native
                 if (r.Position != h.TotalLength || entityTotal != h.EntityCount || (long)w->EntityCount + entityTotal > int.MaxValue)
                     throw Fail(WorldReadError.CorruptData);
 
-                remap = LoadRemapTable.Create(alloc, maxIndex, entityTotal);
+                // saved id -> new entity, needed only when some loaded type holds Entity fields (a saved id appearing twice
+                // is corrupt only then: without references the loader never looks ids up)
+                bool needRemap = false;
+                foreach (FileType ft in types) needRemap |= ft.EntityOffsets.Length != 0;
+                if (needRemap) remap = LoadRemapTable.Create(alloc, maxIndex, entityTotal);
                 int maxCount = 0;
                 foreach (FileArch fa in archs)
                 {
                     var ents = (Entity*)(basePtr + fa.EntityPos);
-                    for (int i = 0; i < fa.Count; i++)
+                    for (int i = 0; needRemap && i < fa.Count; i++)
                     {
                         LoadRemapEntry* m = remap.GetOrAdd(ents[i].Index);
                         if (m->SavedVersion != 0) throw Fail(WorldReadError.CorruptData); // the same entity saved twice
@@ -685,7 +723,7 @@ namespace Frent.Native
                     {
                         Apply(w, fa, basePtr, types, blobRoots, tmp, options);
                         var ents = (Entity*)(basePtr + fa.EntityPos);
-                        for (int i = 0; i < fa.Count; i++)
+                        for (int i = 0; needRemap && i < fa.Count; i++)
                         {
                             LoadRemapEntry* m = remap.Find(ents[i].Index);
                             m->NewIndex = tmp[i].Index;
@@ -700,8 +738,9 @@ namespace Frent.Native
                     Mem.Free(alloc, tmp, tmpBytes);
                 }
 
-                foreach (FileArch fa in archs)
-                    RemapEntities(fa, types, remap);
+                if (needRemap)
+                    foreach (FileArch fa in archs)
+                        RemapEntities(fa, types, remap);
 
                 result.EntityCount = (int)entityTotal;
                 result.ArchetypeCount = archs.Length;
