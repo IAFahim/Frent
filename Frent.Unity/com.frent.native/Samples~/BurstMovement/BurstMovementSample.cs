@@ -9,6 +9,8 @@ using UnityEngine;
 
 namespace Frent.Native.UnityBridge.Samples
 {
+    using JobHandle = global::Unity.Jobs.JobHandle;
+
     public struct SamplePosition { public float X, Y; }
 
     public struct SampleVelocity { public float X, Y; }

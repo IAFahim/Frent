@@ -4,6 +4,8 @@ using Unity.Jobs;
 
 namespace Frent.Native.UnityBridge
 {
+    using JobHandle = global::Unity.Jobs.JobHandle;
+
     /// <summary>
     /// A system that runs on Unity's job system: once per frame <see cref="OnUpdate"/> is called on the main thread,
     /// schedules its jobs with <see cref="FrentSystemContext.Dependency"/> as their input dependency, and returns the

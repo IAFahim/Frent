@@ -158,6 +158,13 @@ namespace Frent.Native
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static InstantiatePlan* GetPlan(WorldData* w, ArchetypeData* src)
         {
+            if (w->Jobs != null && w->Jobs->InFlight != 0) SyncPlan(w, src);
+            return GetPlanCore(w, src);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static InstantiatePlan* GetPlanCore(WorldData* w, ArchetypeData* src)
+        {
             WorldExtras* c = w->Extras;
             if (c != null && src->Index < c->Capacity && c->RefVersion == EntityReferences.Version)
             {
@@ -165,6 +172,14 @@ namespace Frent.Native
                 if (p != null) return p;
             }
             return GetPlanSlow(w, src);
+        }
+
+        /// <summary>Completes the jobs that write the source's types (its row is copied) or touch the destination (rows are appended).</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void SyncPlan(WorldData* w, ArchetypeData* src)
+        {
+            JobSync.Archetype(w, src);
+            JobSync.Archetype(w, GetPlanCore(w, src)->Dst);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -733,11 +748,28 @@ namespace Frent.Native
         /// <summary>Destroys a root and every live member of its <see cref="LinkedEntityGroup"/> (one level: members' own groups are not followed).</summary>
         public static void DestroyGroup(WorldData* w, Entity root)
         {
+            if (w->Jobs != null && w->Jobs->InFlight != 0) JobSync.Archetype(w, w->ChunkTable[WorldOps.GetRecordChecked(w, root)->ChunkId].Archetype); // its group buffer is read first
             Entity* stack = stackalloc Entity[StackGroup];
             Entity* members = ReadGroup(w, root, stack, StackGroup, out int g, out long bytes);
             try
             {
                 WorldOps.DestroySingle(w, root);
+                for (int j = 1; j < g; j++)
+                    if (WorldOps.TryGetRecord(w, members[j]) != null) WorldOps.DestroySingle(w, members[j]);
+            }
+            finally
+            {
+                if (bytes != 0) Mem.Free(w->Allocator, members, bytes);
+            }
+        }
+
+        /// <summary>Destroys every live member of a root's <see cref="LinkedEntityGroup"/> but not the root (command buffer playback).</summary>
+        public static void DestroyMembers(WorldData* w, Entity root)
+        {
+            Entity* stack = stackalloc Entity[StackGroup];
+            Entity* members = ReadGroup(w, root, stack, StackGroup, out int g, out long bytes);
+            try
+            {
                 for (int j = 1; j < g; j++)
                     if (WorldOps.TryGetRecord(w, members[j]) != null) WorldOps.DestroySingle(w, members[j]);
             }

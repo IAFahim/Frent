@@ -111,14 +111,28 @@ public unsafe struct NativeQuery                         // blittable; valid unt
 
 public struct ScheduleOptions { public int MaxThreads; public int MinItemsPerThread; public int BatchesPerThread; }
 public interface IParallelForJob { void Execute(int start, int end, int threadIndex); }
-public static class NativeJobs { ParallelFor<TJob>(ref TJob job, int count[, in ScheduleOptions]); int CurrentThreadIndex { get; } }
+public static class NativeJobs { ParallelFor<TJob>(ref TJob job, int count[, in ScheduleOptions]); int CurrentThreadIndex { get; }
+                                 JobHandle Schedule<TJob>(TJob job, int count, JobHandle dependsOn = default[, in ScheduleOptions]); } // untracked
+
+// async jobs (see "Jobs and dependency tracking" below)
+public readonly unsafe struct JobHandle { bool IsCompleted { get; } void Complete();       // default = complete; IsCompleted job-callable
+    static JobHandle CombineDependencies(a, b[, c]) / (JobHandle*, int) / (ReadOnlySpan<JobHandle>); static void CompleteAll(...); }
+public unsafe struct ComponentAccess { Read<T>(); Write<T>(); Read(ComponentType); Write(ComponentType); FromQuery(in QueryDesc);
+    FromSystem(in SystemDesc); AndRead/AndWrite/AndQuery; operator |; bool ConflictsWith(in ComponentAccess); }  // empty = everything
+// NativeQuery: JobHandle Schedule<TJob>(TJob chunkJob, in ComponentAccess access, JobHandle dependsOn = default[, in ScheduleOptions]);
+//              JobHandle ScheduleForEach<TJob, T1..T4>(job, dependsOn = default) / (job, dependsOn, in options) / (job, in ComponentAccess extra, dependsOn, in options);
+//              JobHandle ScheduleForEachWithEntity<TJob, T1..T4>(...);   same overloads
+// NativeWorld: JobHandle ScheduleParallelFor<TJob>(TJob job, int count, in ComponentAccess access, JobHandle dependsOn = default[, in ScheduleOptions]);
+//              void CompleteAllJobs(); void CompleteJobs(in ComponentAccess access); int JobsInFlight { get; }
 
 // systems (.NET-side orchestration; descriptions and handles are blittable)
 public unsafe struct SystemDesc { FromQuery(in QueryDesc); Read(ComponentType); Write(ComponentType); Read<T>(); Write<T>();
                                   Exclusive(); After(SystemId); bool ConflictsWith(in SystemDesc other); }
 public interface ISystem { void Update(ref SystemContext context); }   // struct functor
 public struct SystemContext { NativeWorld World; SystemId System; DependencyHandle Dependency;
-                              EntityCommandBuffer CommandBuffer; ScheduleOptions Options; }
+                              EntityCommandBuffer CommandBuffer; ScheduleOptions Options;
+                              EntityCommandBuffer GetCommandBuffer(PlaybackPoint point);   // pipeline playback points
+                              void AddJobHandleForProducer(JobHandle job); }               // jobs writing into those buffers
 public readonly unsafe struct DependencyHandle { bool IsCompleted { get; } void Complete(); int Count { get; } }
 public sealed class SystemScheduler : IDisposable
 {
@@ -128,6 +142,24 @@ public sealed class SystemScheduler : IDisposable
     public DependencyHandle GetHandle(SystemId id); public DependencyHandle GetHandleForAll();
     public SystemId[] GetDependencies(SystemId id); public int LevelCount { get; } public SystemId[] GetSystemsOnLevel(int level);
     public ref T Get<T>(SystemId id) where T : struct, ISystem;
+}
+
+// system groups (SystemGroups.cs, SystemPipeline.cs)
+public interface ISystemGroup { }                 // marker on an empty struct: a group
+public interface ICommandBufferPoint { }          // marker on an empty struct: a playback point
+[UpdateInGroup(typeof(G), OrderFirst = .., OrderLast = ..)] [UpdateBefore(typeof(X))] [UpdateAfter(typeof(X))]
+// built in: InitializationGroup -> SimulationGroup -> PresentationGroup, each with Begin*/End*CommandBuffer points
+public sealed class SystemPipeline : IDisposable
+{
+    public PipelineSystemId Add<T>(T system, in SystemDesc desc[, Type group]) where T : struct, ISystem; // default: SimulationGroup
+    public void AddGroup<TGroup>() where TGroup : struct, ISystemGroup;
+    public PlaybackPoint GetPlaybackPoint<TPoint>() where TPoint : struct, ICommandBufferPoint;
+    public void Build();                                                            // sorted once, cached until Add
+    public void Update(NativeWorld world, in ScheduleOptions options = default);   // every stage
+    public void Update<TGroup>(NativeWorld world, in ScheduleOptions options = default) where TGroup : struct, ISystemGroup;
+    public ref T Get<T>(PipelineSystemId id) where T : struct, ISystem;
+    public IReadOnlyList<string> Warnings { get; } public int StageCount { get; }
+    public string[] GetExecutionOrder(); public string[] GetGroupOrder<TGroup>(); public SystemScheduler GetScheduler(PipelineSystemId id);
 }
 
 public unsafe struct ChunkView                           // what a job sees for one chunk
@@ -431,6 +463,35 @@ This section records the choices made while implementing the contract above. See
   key is recorded by one thread at a time (one key per chunk or per job index). Mixing bound and unbound writers stays
   deterministic, but inside one key the unbound (lane) commands play before the thread-bound ones, so a job should use
   one kind of writer per key.
+* **Cleanup components**: a component struct that implements the empty `ICleanupComponent` interface is a cleanup
+  component (`ComponentType.IsCleanup`, kind flag `FlagCleanup` = 16 in `_info`, recorded at registration; a buffer is
+  a cleanup buffer when its element type implements it, and a type may also be enableable). Destroying an entity that holds
+  cleanup components does not free it: it moves to its cleanup archetype (its cleanup types plus the zero-size
+  `CleanupEntity` tag), keeps its handle, version and cleanup values, drops every other component and still counts in
+  `EntityCount`. Destroying it again is a no-op. Removing its last cleanup component frees it (handle dead, slot reused);
+  adding a non-cleanup component to it throws; adding or setting cleanup components is allowed. User code cannot add or
+  remove `CleanupEntity` or create an archetype with it (direct, by query and by command buffer: constant-message
+  `InvalidOperationException`), but queries may filter on it. Each archetype stores `CleanupCount`, `HasCleanupTag`,
+  `IsCleanupEmpty` (CleanupEntity alone) and a lazily built `CleanupEdge` (an ordinary multi-type edge with a column
+  copy plan); the world stores the `CleanupEntity` type index, so playback reads no managed statics. The destroy path
+  without cleanup costs one int compare. Bulk: `DestroyEntities(query)` moves cleanup archetypes to their cleanup
+  archetype with `MoveAllInArchetype` (relabel or run copy); a bulk remove that lands in the CleanupEntity-only archetype
+  frees it with `DestroyAllInArchetype`; a bulk add of a non-cleanup type that would reach a destroyed entity throws before
+  anything moves. Command buffer playback keeps one archetype change per entity: a destroy of an entity whose walked
+  archetype has cleanup types walks the cleanup edge instead of destroying, a remove that reaches the CleanupEntity-only
+  archetype marks the entity destroyed (later commands on it act as on a dead entity), and pending values of dropped
+  columns are ignored. Deferred entities follow the same rules (a deferred entity whose cleanup ends in the same playback
+  is never created).
+  Enableable cleanup components keep their enable bit across the move (`EnableOps.CopyRow`/`CopyRange`, or the relabel
+  when the layouts match); a disabled cleanup component still keeps the entity alive, since cleanup is structural.
+  Queries treat pending entities like any other: `With<C>` sees only those with C enabled, `WithDisabled<C>`,
+  `WithPresent<C>` and `IgnoreEnabledState` work as usual, and bulk destroy/add/remove by a filtering query only touch
+  the rows that pass (the bulk-add check ignores pending rows the filter skips). Buffers: the move to the cleanup
+  archetype frees the heap of the dropped (non-cleanup) buffers through `BufferOps.FreeDropped` and keeps the cleanup
+  buffers' headers and heap blocks as they are; freeing a pending entity (last cleanup component removed, directly, in
+  bulk or by playback) frees the buffers of its row. Command buffers: SetEnabled and Append on a pending entity work
+  for cleanup types and throw for the dropped ones (missing component), like Set; AddBuffer of a non-cleanup buffer
+  throws like any non-cleanup add.
 * **Parallel scheduler** (`Internal/ParallelRunner.cs`, `QueryParallel.cs`): the number of workers is
   `clamp(entities / MinItemsPerThread, 1, MaxThreads)` (defaults: 16 Ki entities per worker, `Environment.ProcessorCount`),
   so small queries run inline on the caller, with two exceptions (`ScheduleOptions.PlanRun`): helpers that are still
@@ -445,7 +506,8 @@ This section records the choices made while implementing the contract above. See
   batches from the next partitions, so a late helper only shifts work. Helpers join through a state word (open bit +
   active-helper count): when the caller runs out of batches it closes the state, spins up to 200 µs for the helpers that
   joined, then blocks; a helper that starts late never blocks the caller, and nested or concurrent schedules cannot
-  deadlock. Exceptions are rethrown as `AggregateException` (also when the job ran inline).
+  deadlock. Up to 8 pooled runners per job type, so async jobs of one type that run at the same time do not allocate.
+  Exceptions are rethrown as `AggregateException` (also when the job ran inline).
 * **Worker pool** (`WorkerPool` in `Internal/ParallelRunner.cs`): `ProcessorCount - 1` (at most 64) background threads,
   created on first use. After a run each one polls for the next run for 50 µs, then blocks on its own event. The caller
   wakes at most one sleeper; every woken worker wakes the next before it starts (a wake cascade), so a futex wake costs
@@ -510,6 +572,42 @@ This section records the choices made while implementing the contract above. See
   to enabled, as a fresh add would), and appends apply after the move in recording order, skipped when a later command
   in the group removes the buffer. Removing and re-adding a buffer in one playback frees the old heap block and starts
   empty. `AddBuffer` on an entity that already has the buffer is a no-op (it does not clear).
+* **Jobs and dependency tracking** (`Jobs.cs`, `JobsForEach.g.cs`, `Internal/JobSystem.cs`, `Internal/JobTracker.cs`):
+  `JobHandle` is `{ JobRecord*, int generation }`. Records (192 bytes) live in process-wide native pages that are
+  never freed (so a stale handle can always read its generation) and hold one 64-bit state word `generation << 32 |
+  state` (Free, Pending, Running, Done); claiming is a CAS on the whole word, so a recycled record cannot be claimed
+  through an old handle. `Pending` counts a start guard plus unfinished dependencies (up to 8 per record; more are
+  folded into "combine" records without a body). A finishing job closes its continuation list under a per-record spin
+  lock, hands each dependent its count, publishes Done and recycles the record; a dependent registered while the list
+  is closing spins until Done, which keeps "Pending == 0 implies every dependency is Done". Ready jobs go to one
+  native ring queue under a spin lock, drained by up to `max(2, ProcessorCount)` pump work items on the .NET thread
+  pool (`IThreadPoolWorkItem`, one cached object); the last pump to run dry lingers about 20 us so bursts of schedules
+  do not wake a pool thread per job, and a pool thread that finishes a job runs one dependent that became ready
+  inline. The job body runs through the same `ParallelRunner` as the blocking calls (pooled runners per body type, 8
+  slots), so one async job still fans out over helpers. `Complete` is claim-or-wait: a depth-first walk with an
+  explicit stack runs unclaimed dependencies on the calling thread and waits (spin, then a monitor with a 1 ms
+  timeout) for ones another thread runs. The managed side of a job (`JobItem<TBody>`: the job struct, the split plan
+  and a native snapshot of the query's chunk list) comes from a per-type pool and goes back as soon as the job
+  finishes, so after warm-up Schedule and Complete allocate nothing on .NET Core. Exceptions are kept in a managed map
+  keyed by record (error path only); an errored record is not recycled until its error is taken by `Complete`,
+  absorbed by a dependent that finished, or swept by `CompleteAllJobs`/`Dispose` of its world. The per-world tracker
+  (`WorldData.Jobs`, created by the first tracked schedule) keeps, under a native spin lock, the last writer and up to
+  8 readers per type index (more fold into a combine record), a "last everything" job for empty access sets, and one
+  in-flight entry per job with its type indices (access plus the query's All, Any, WithDisabled and WithPresent types
+  and the types of its enable-bit constraints, which covers enableable Without types unless the query ignores the
+  enabled state; a query that requires no type marks the entry as touching everything). Structural entry points call a
+  hook guarded by `w->Jobs != null && w->Jobs->InFlight != 0`; the hook waits only for entries whose types meet the
+  archetype(s) being changed (for `AddComponent` also the added type, for command buffer playback the archetypes the
+  commands' entities live in or are created in, plus every type the commands add, remove or set; Set, SetEnabled and
+  AppendToBuffer commands add only their type, since they move nothing). Non-structural main-thread writes that cover
+  one type call the same hook with that type alone (`JobSync.Type`): `SetComponentEnabled<T>` (enable bits a filtering
+  job reads) and `GetBuffer<T>` (a resize reallocates a heap block a job may read); the `ComponentType` overloads stay
+  job-callable and do not sync. `DestroyAll` on a query syncs the query's archetypes before it evaluates enable bits.
+  Async ForEach reuses the blocking range bodies (`ForEachParallel.g.cs`), which carry the query pointer and resolve
+  the enabled-state filter per archetype and chunk while the job runs, so async and blocking ForEach visit the same
+  rows. A per-world bitset of types known to be free of in-flight jobs, stamped with a registration epoch, makes
+  repeated syncs cheap. Entity and chunk tables that grow while jobs are in flight are retired instead of freed (a
+  running `ComponentLookup` may still read them) and freed when the in-flight count reaches zero.
 * **Systems** (`Systems.cs`, `Internal/SystemGraph.cs`, `SystemScheduler.cs`): `SystemDesc` is a 304-byte blittable
   struct with sorted read and write type lists (32 each; declaring a write removes the read), an exclusive flag and up to
   8 explicit `After` predecessors. Two systems conflict when either is exclusive or one writes a type the other reads or
@@ -525,6 +623,33 @@ This section records the choices made while implementing the contract above. See
   the scheduler refreshes every query's chunk cache, so systems running at the same time only read shared queries.
   A system exception stops dispatch (systems already running finish), clears the command buffers and is rethrown as
   `AggregateException` from `Run`/`Complete`.
+  With one worker (`MaxThreads = 1`, or a single system) `Run` walks an order computed at Build (the FIFO order the
+  dispatcher produces with one worker) with no locks or hand-offs: about 17 ns per empty system. With more workers the
+  scheduler keeps a moving average of each system's run time and wakes pool helpers only when the ready systems' total
+  pays for a wake-up (about 10 µs; unmeasured systems count as big), so measured tiny systems run on the threads already
+  working; idle workers spin up to 20 µs on a completion counter before sleeping or leaving. Before a system starts, it
+  completes only the in-flight async jobs that touch its declared types (`JobSync.CompleteConflicting`).
+* **System groups and playback points** (`SystemGroups.cs`, `SystemPipeline.cs`, `Internal/SystemSorter.cs`): a
+  `SystemPipeline` is a tree of groups (empty structs implementing `ISystemGroup`), systems and command-buffer playback
+  points (`ICommandBufferPoint`). `UpdateInGroup`, `UpdateBefore` and `UpdateAfter` attributes (read by reflection once
+  per type and cached process-wide) place and order them; `OrderFirst`/`OrderLast` put a child in the first or last of
+  three buckets. Each group's children are sorted once by `SystemSorter` (pointer-only Kahn sort with registration-index
+  tie break per bucket; a cross-bucket edge that agrees with the buckets is implied, one that contradicts them is ignored
+  with a warning; a cycle throws with the names). An order between nodes in different groups moves their ancestors
+  under the closest common group; ordering a node against its own ancestor throws; an unknown target is a warning
+  (silently skipped for the built-in groups and points). The sorted tree is flattened into stages: runs of consecutive
+  systems inside one group form a segment, run by its own `SystemScheduler` (non-conflicting systems in parallel;
+  bucket order and explicit orders inside the segment become graph edges), and each point is a stage that plays the
+  buffers recorded for it. A point plays every system's buffer for it, starting with the first system after the point
+  and wrapping around, so commands from systems after the point play at the next update in the same position. Before a
+  buffer plays, the jobs registered with `AddJobHandleForProducer` complete. A system's own `ctx.CommandBuffer` plays at
+  the end of its segment. The plan is cached until the next `Add`; system structs, their point buffers and their own
+  buffers (all owned by the pipeline, not the segment schedulers) survive rebuilds. Segment graphs are built on the
+  thread pool when the pipeline has at least 64 systems. Steady-state `Update` allocates nothing.
+* **Command buffer used-slot mask**: `EcbData` keeps a 4-word bitmask of slots written since the last reset (set with a
+  CAS on a slot's first write) and allocates its 193-slot array (12 KiB) on the first command. Empty checks, playback,
+  reset and counting walk only marked slots, so an unused buffer costs a few loads and about 100 bytes; scheduler and
+  pipeline runs with many systems that record nothing no longer scan 193 slots per system.
 
 * **Prefabs and Instantiate** (`Prefabs.cs`, `Internal/PrefabOps.cs`): the world registers `Prefab` and
   `LinkedEntityGroup` at creation and keeps their type indices in three new `WorldData` fields (`PrefabTypeIndex`,

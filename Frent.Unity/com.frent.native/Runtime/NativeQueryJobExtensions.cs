@@ -3,6 +3,8 @@ using Unity.Jobs;
 
 namespace Frent.Native.UnityBridge
 {
+    using JobHandle = global::Unity.Jobs.JobHandle;
+
     /// <summary>
     /// Schedules Frent.Native queries on Unity's job system. Every method is main-thread only and takes the world the query
     /// belongs to: the ForEach wrappers read its change version, and with <c>ENABLE_UNITY_COLLECTIONS_CHECKS</c> every

@@ -5,6 +5,8 @@ using Unity.Jobs;
 
 namespace Frent.Native.UnityBridge
 {
+    using JobHandle = global::Unity.Jobs.JobHandle;
+
     public unsafe struct JobBlock<TJob> where TJob : unmanaged
     {
         public byte* Memory;

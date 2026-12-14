@@ -12,6 +12,8 @@ using UnityEngine.TestTools;
 
 namespace Frent.Native.UnityBridge.PlayModeTests
 {
+    using JobHandle = global::Unity.Jobs.JobHandle;
+
     /// <summary>The Burst witness of FrentWorldBehaviourPlayModeTests, for the single-threaded <see cref="ChunkJob{TJob}"/>.</summary>
     public sealed class SingleThreadedBurstPlayModeTests
     {

@@ -10,6 +10,8 @@ using UnityEngine;
 
 namespace Frent.Native.UnityBridge.Samples.JobSystems
 {
+    using JobHandle = global::Unity.Jobs.JobHandle;
+
     public struct SystemsPosition { public float X, Y; }
 
     public struct SystemsVelocity { public float X, Y; }

@@ -11,6 +11,8 @@ using UnityEngine.TestTools;
 
 namespace Frent.Native.UnityBridge.PlayModeTests
 {
+    using JobHandle = global::Unity.Jobs.JobHandle;
+
     /// <summary>Runs before FrentWorldBehaviour.Update and records whether the watched entity still exists then.</summary>
     [DefaultExecutionOrder(-20000)]
     public sealed class EntityProbeBeforeFrentUpdate : MonoBehaviour

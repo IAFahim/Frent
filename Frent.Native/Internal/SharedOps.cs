@@ -247,6 +247,7 @@ namespace Frent.Native
         public static void AddComponent(WorldData* w, Entity e, ComponentType type, void* value)
         {
             EntityRecord* r = WorldOps.GetRecordChecked(w, e);
+            WorldOps.BeforeSpecialAdd(w, w->ChunkTable[r->ChunkId].Archetype, type);
             int idx = Intern(w, type, value);
             ChunkSlot slot = w->ChunkTable[r->ChunkId];
             ArchetypeData* src = slot.Archetype;
@@ -271,6 +272,7 @@ namespace Frent.Native
             if (col < 0) WorldOps.ThrowMissing(e, type.TypeIndex);
             int idx = Intern(w, type, value);
             if (src->SharedValues[col] == idx) return;
+            if (w->Jobs != null && w->Jobs->InFlight != 0) JobSync.ArchetypeAndType(w, src, type.TypeIndex);
             WorldOps.MoveEntity(w, r, e, slot.Chunk, src, GetEdge(w, src, type, idx), out _);
         }
 
@@ -346,6 +348,8 @@ namespace Frent.Native
             var mask = (ulong*)Mem.AlignUp8(scratch + sizeof(ArchFilter));
             try
             {
+                if (w->Jobs != null && w->Jobs->InFlight != 0) JobSync.Archetypes(w, snapshot, n, type.TypeIndex);
+                if (addMissing) WorldOps.CheckBulkAddForCleanup(w, q, snapshot, n, type, filter, mask);
                 for (int i = 0; i < n; i++)
                 {
                     ArchetypeData* a = snapshot[i];

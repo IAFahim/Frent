@@ -10,6 +10,8 @@ using Unity.Jobs;
 
 namespace Frent.Native.UnityBridge.EditorTests
 {
+    using JobHandle = global::Unity.Jobs.JobHandle;
+
     public struct EditorTestSequence { public int Number; }
 
     /// <summary>Numbers rows from one running count, so a second job copy (a count restarting at 1) shows as a repeat.</summary>

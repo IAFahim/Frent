@@ -4,6 +4,8 @@ using UnityEngine;
 
 namespace Frent.Native.UnityBridge
 {
+    using JobHandle = global::Unity.Jobs.JobHandle;
+
     /// <summary>Where <see cref="FrentWorldBehaviour"/> completes the frame's jobs and plays the command buffers back.</summary>
     public enum FrentSyncPoint
     {

@@ -4,6 +4,8 @@ using Unity.Jobs;
 
 namespace Frent.Native.UnityBridge
 {
+    using JobHandle = global::Unity.Jobs.JobHandle;
+
     /// <summary>
     /// An <see cref="IJob"/> that runs your <see cref="IChunkJob"/> over every chunk of a query, in
     /// <c>chunkIndexInQuery</c> order, on one worker thread. Unlike <see cref="ChunkJobParallel{TJob}"/> it calls one copy

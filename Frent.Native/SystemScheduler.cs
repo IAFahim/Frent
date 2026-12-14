@@ -30,16 +30,21 @@ namespace Frent.Native
     /// </para>
     /// </summary>
     public sealed unsafe class SystemScheduler : IDisposable
+#if NETCOREAPP3_0_OR_GREATER
+        , IThreadPoolWorkItem
+#endif
     {
-        private abstract class Box
+        internal abstract class Box
         {
             public abstract void Update(ref SystemContext context);
+            public abstract Type SystemType { get; }
         }
 
-        private sealed class Box<T> : Box where T : struct, ISystem
+        internal sealed class Box<T> : Box where T : struct, ISystem
         {
             public T System;
             public override void Update(ref SystemContext context) => System.Update(ref context);
+            public override Type SystemType => typeof(T);
         }
 
         private readonly NativeAllocator _allocator;
@@ -47,7 +52,13 @@ namespace Frent.Native
         private readonly List<EntityCommandBuffer> _buffers = new List<EntityCommandBuffer>();
         private SystemDesc* _descs;
         private int _descCapacity;
+        private SystemExtra** _extras;            // [_descCapacity] per system (owned or the pipeline's)
+        private readonly List<bool> _ownsExtra = new List<bool>();
+        private readonly List<int> _orderEdges = new List<int>(); // extra (before, after) pairs
+        private ComponentAccess* _access;         // [_accessCount] built with the graph: what each system touches
+        private int _accessCount;
         private SystemGraphData* _graph;
+        private int[] _serial = Array.Empty<int>(); // one-worker order (FIFO Kahn over the graph), built with it
         private int _generation;
         private uint[] _lastVersion = new uint[8]; // per system: the world version when it last finished
 
@@ -56,6 +67,9 @@ namespace Frent.Native
         private readonly Queue<int> _ready = new Queue<int>();
         private int _running;
         private int _finished;
+        private long _readyCost;  // sum of CostOf over _ready
+        private long[] _cost = Array.Empty<long>(); // per system: moving average of its run time in Stopwatch ticks, -1 unknown
+        private int _signal;  // bumped (under the lock) whenever a system finishes; spinning workers watch it
         private int _workers; // live worker count (helpers + caller); not reset between runs
         private int _maxWorkers;
         private bool _inRun;
@@ -81,6 +95,10 @@ namespace Frent.Native
 
         /// <summary>Registers a system. Systems registered later run after the earlier ones they conflict with.</summary>
         public SystemId Add<T>(T system, in SystemDesc desc) where T : struct, ISystem
+            => AddBox(new Box<T> { System = system }, desc, null);
+
+        /// <summary>Registers a boxed system; <paramref name="extra"/> is the caller's per-system state (null = own one).</summary>
+        internal SystemId AddBox(Box box, in SystemDesc desc, SystemExtra* extra)
         {
             ThrowIfRunning();
             int index = _systems.Count;
@@ -91,14 +109,38 @@ namespace Frent.Native
                 int cap = _descCapacity == 0 ? 8 : _descCapacity * 2;
                 _descs = (SystemDesc*)Mem.Realloc(_allocator, _descs, (long)_descCapacity * sizeof(SystemDesc),
                     (long)cap * sizeof(SystemDesc), (long)index * sizeof(SystemDesc));
+                _extras = (SystemExtra**)Mem.Realloc(_allocator, _extras, (long)_descCapacity * sizeof(void*),
+                    (long)cap * sizeof(void*), (long)index * sizeof(void*));
                 _descCapacity = cap;
             }
             _descs[index] = desc;
-            _systems.Add(new Box<T> { System = system });
+            _ownsExtra.Add(extra == null);
+            if (extra == null)
+            {
+                extra = (SystemExtra*)Mem.AllocZeroed(_allocator, sizeof(SystemExtra));
+                extra->Allocator = _allocator;
+            }
+            _extras[index] = extra;
+            _systems.Add(box);
             if (index == _lastVersion.Length) Array.Resize(ref _lastVersion, index * 2);
-            _buffers.Add(EntityCommandBuffer.Create(_allocator));
+            // a pipeline keeps each system's own buffer across rebuilds; a plain scheduler owns it
+            _buffers.Add(extra->Own != null ? new EntityCommandBuffer(extra->Own) : EntityCommandBuffer.Create(_allocator));
             FreeGraph();
             return new SystemId(index);
+        }
+
+        /// <summary>
+        /// Makes <paramref name="after"/> run after <paramref name="before"/> (registered earlier) without using one of the
+        /// description's eight After slots.
+        /// </summary>
+        internal void AddOrderEdge(SystemId before, SystemId after)
+        {
+            ThrowIfRunning();
+            if ((uint)before.Index >= (uint)after.Index || after.Index >= _systems.Count)
+                throw new ArgumentException("The first system must be registered before the second.");
+            _orderEdges.Add(before.Index);
+            _orderEdges.Add(after.Index);
+            FreeGraph();
         }
 
         /// <summary>The system's struct, by reference (to read or change its state between runs).</summary>
@@ -114,7 +156,41 @@ namespace Frent.Native
         /// <summary>Builds the dependency graph now (it is built on demand otherwise).</summary>
         public void Build()
         {
-            if (_graph == null) _graph = SystemGraph.Build(_allocator, _descs, _systems.Count);
+            if (_graph != null) return;
+            int n = _systems.Count;
+            int pairs = _orderEdges.Count / 2;
+            int* edges = stackalloc int[Math.Max(2, pairs <= 256 ? _orderEdges.Count : 2)];
+            if (pairs > 256) edges = (int*)Mem.Alloc(_allocator, _orderEdges.Count * sizeof(int));
+            try
+            {
+                for (int i = 0; i < _orderEdges.Count; i++) edges[i] = _orderEdges[i];
+                _graph = SystemGraph.Build(_allocator, _descs, n, edges, pairs);
+            }
+            finally
+            {
+                if (pairs > 256) Mem.Free(_allocator, edges, _orderEdges.Count * sizeof(int));
+            }
+            _access = (ComponentAccess*)Mem.Alloc(_allocator, Math.Max(1, n) * (long)sizeof(ComponentAccess));
+            _accessCount = Math.Max(1, n);
+            for (int i = 0; i < n; i++) _access[i] = ComponentAccess.FromSystem(_descs[i]);
+
+            // the order the dispatcher produces with one worker: ready systems in FIFO order, starting in registration order
+            _serial = new int[n];
+            _cost = new long[n];
+            for (int i = 0; i < n; i++) _cost[i] = -1;
+            int[] rem = new int[n];
+            int head = 0, tail = 0;
+            for (int i = 0; i < n; i++)
+            {
+                rem[i] = _graph->DepStart[i + 1] - _graph->DepStart[i];
+                if (rem[i] == 0) _serial[tail++] = i;
+            }
+            while (head < tail)
+            {
+                int sys = _serial[head++];
+                for (int k = _graph->SuccStart[sys]; k < _graph->SuccStart[sys + 1]; k++)
+                    if (--rem[_graph->Succs[k]] == 0) _serial[tail++] = _graph->Succs[k];
+            }
         }
 
         /// <summary>Number of levels: level 0 holds the systems with no dependency; systems on one level never conflict.</summary>
@@ -193,14 +269,23 @@ namespace Frent.Native
                 throw new AggregateException("A system threw.", error);
             }
             NativeWorld world = _world;
-            foreach (var b in _buffers) b.Playback(ref world);
+            for (int i = 0; i < _buffers.Count; i++)
+            {
+                EntityCommandBuffer b = _buffers[i];
+                _extras[i]->Producer.Complete(); // jobs that write into the buffer
+                if (!EcbOps.IsEmpty(b._data)) b.Playback(ref world);
+            }
         }
 
         /// <summary>Runs every system once (the calling thread helps), waits, and plays back the command buffers.</summary>
         public void Run(NativeWorld world, in ScheduleOptions options = default)
         {
             Start(world, options);
-            if (_systems.Count > 0)
+            if (_systems.Count == 1 || (_systems.Count > 0 && _maxWorkers <= 1))
+            {
+                RunSerial();
+            }
+            else if (_systems.Count > 0)
             {
                 lock (_lock) _workers++; // the caller is one of the workers
                 KickHelpers(reserve: 1);
@@ -224,6 +309,7 @@ namespace Frent.Native
                 _generation = unchecked(_generation + 1); // handles compare with wrap-around arithmetic
                 if (_generation == 0) _generation = 1;     // 0 is the initial Done value
                 _ready.Clear();
+                _readyCost = 0;
                 _running = 0;
                 _finished = 0;
                 _error = null;
@@ -231,13 +317,17 @@ namespace Frent.Native
                 for (int i = 0; i < n; i++)
                 {
                     _graph->Remaining[i] = _graph->DepStart[i + 1] - _graph->DepStart[i];
-                    if (_graph->Remaining[i] == 0) _ready.Enqueue(i);
+                    if (_graph->Remaining[i] == 0) { _ready.Enqueue(i); _readyCost += CostOf(i); }
                 }
                 if (n > 0) _allDone.Reset();
             }
         }
 
-        /// <summary>Queues one helper per ready system beyond <paramref name="reserve"/> (taken by the calling thread).</summary>
+        /// <summary>
+        /// Queues one helper per ready system beyond <paramref name="reserve"/> (taken by the calling thread), but no more
+        /// than the ready systems' measured run time pays for: waking a pool thread costs about <see cref="KickTicks"/>,
+        /// so systems known to be tiny run on the threads that are already working. Systems not yet measured count as big.
+        /// </summary>
         private void KickHelpers(int reserve)
         {
             int toStart;
@@ -245,32 +335,54 @@ namespace Frent.Native
             {
                 toStart = Math.Min(_ready.Count - reserve, _maxWorkers - _workers);
                 if (toStart <= 0) return;
+                long worth = _readyCost / KickTicks;
+                if (worth < toStart) toStart = (int)worth;
+                if (toStart <= 0 && _workers == 0) toStart = 1; // Schedule: someone has to run them
+                if (toStart <= 0) return;
                 _workers += toStart;
             }
+#if NETCOREAPP3_0_OR_GREATER
+            for (int i = 0; i < toStart; i++) ThreadPool.UnsafeQueueUserWorkItem(this, preferLocal: false);
+#else
             for (int i = 0; i < toStart; i++) ThreadPool.UnsafeQueueUserWorkItem(_helper, null);
+#endif
         }
 
         private void Work(bool helper)
         {
             int n = _systems.Count;
+            bool spun = false;
             while (true)
             {
-                int sys = -1;
+                int sys = -1, seen = 0;
                 lock (_lock)
                 {
                     if (_error == null && _ready.Count > 0)
                     {
                         sys = _ready.Dequeue();
+                        _readyCost -= CostOf(sys);
                         _running++;
                     }
-                    else if (helper || _finished == n || (_error != null && _running == 0))
+                    else if ((helper && spun) || _finished == n || (_error != null && _running == 0))
                     {
                         _workers--;
                         return;
                     }
+                    else
+                    {
+                        seen = _signal;
+                    }
                 }
                 if (sys < 0)
                 {
+                    // Nothing ready yet, but running systems may release more soon: spin briefly rather than give the
+                    // thread back (a helper) or sleep (the caller), since a pool hand-off or a wake-up costs microseconds.
+                    if (SpinFor(seen)) continue;
+                    if (helper)
+                    {
+                        spun = true; // leaves on the next pass unless work appeared meanwhile
+                        continue;
+                    }
                     // the caller waits for running systems; one of them may make more systems ready
                     lock (_lock)
                     {
@@ -280,32 +392,24 @@ namespace Frent.Native
                     continue;
                 }
 
+                spun = false;
                 Exception? failure = null;
+                long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
                 try
                 {
-                    var ctx = new SystemContext
-                    {
-                        World = _world,
-                        System = new SystemId(sys),
-                        Dependency = new DependencyHandle(_graph->Done, _graph->Deps + _graph->DepStart[sys],
-                            _graph->DepStart[sys + 1] - _graph->DepStart[sys], _generation),
-                        CommandBuffer = _buffers[sys],
-                        Options = _options,
-                        LastSystemVersion = _lastVersion[sys],
-                    };
-                    _systems[sys].Update(ref ctx);
-                    // an exclusive system may have changed the structure; refresh before its successors start
-                    if (_descs[sys].IsExclusive) RefreshQueries(_world._data);
+                    RunOne(sys);
                 }
                 catch (Exception ex)
                 {
                     failure = ex;
                 }
 
+                long took = System.Diagnostics.Stopwatch.GetTimestamp() - t0;
                 int newlyReady = 0;
                 lock (_lock)
                 {
                     _running--;
+                    _cost[sys] = _cost[sys] < 0 ? took : (_cost[sys] * 3 + took) >> 2; // moving average
                     if (failure != null)
                     {
                         _error ??= failure;
@@ -323,6 +427,7 @@ namespace Frent.Native
                             if (--_graph->Remaining[succ] == 0)
                             {
                                 _ready.Enqueue(succ);
+                                _readyCost += CostOf(succ);
                                 newlyReady++;
                             }
                         }
@@ -336,9 +441,95 @@ namespace Frent.Native
                         for (int i = 0; i < n; i++) Volatile.Write(ref _graph->Done[i], _generation);
                         _allDone.Set();
                     }
+                    Volatile.Write(ref _signal, _signal + 1);
                     Monitor.PulseAll(_lock);
                 }
                 if (newlyReady > 1) KickHelpers(reserve: 1); // this thread takes one; helpers for the rest
+            }
+        }
+
+        /// <summary>Spins up to about 20 µs for <see cref="_signal"/> to move past <paramref name="seen"/>.</summary>
+        private bool SpinFor(int seen)
+        {
+            long until = System.Diagnostics.Stopwatch.GetTimestamp() + SpinTicks;
+            do
+            {
+                for (int i = 0; i < 16; i++)
+                {
+                    if (Volatile.Read(ref _signal) != seen) return true;
+                    Thread.SpinWait(4);
+                }
+            } while (System.Diagnostics.Stopwatch.GetTimestamp() < until);
+            return Volatile.Read(ref _signal) != seen;
+        }
+
+        private static readonly long SpinTicks = System.Diagnostics.Stopwatch.Frequency / 50_000;
+
+        /// <summary>About what a helper's wake-up costs (10 µs): ready work below this is not worth another thread.</summary>
+        private static readonly long KickTicks = Math.Max(1, System.Diagnostics.Stopwatch.Frequency / 100_000);
+
+        private long CostOf(int sys) => _cost[sys] < 0 ? KickTicks : _cost[sys];
+
+        private void RunOne(int sys)
+        {
+            // wait only for the async jobs that touch what this system reads or writes
+            WorldData* wd = _world._data;
+            if (wd->Jobs != null && wd->Jobs->InFlight != 0) JobSync.CompleteConflicting(wd, _access[sys]);
+            SystemExtra* extra = _extras[sys];
+            extra->Producer = default;
+            var ctx = new SystemContext
+            {
+                World = _world,
+                System = new SystemId(sys),
+                Dependency = new DependencyHandle(_graph->Done, _graph->Deps + _graph->DepStart[sys],
+                    _graph->DepStart[sys + 1] - _graph->DepStart[sys], _generation),
+                CommandBuffer = _buffers[sys],
+                Options = _options,
+                LastSystemVersion = _lastVersion[sys],
+                _extra = extra,
+            };
+            _systems[sys].Update(ref ctx);
+            // an exclusive system may have changed the structure; refresh before its successors start
+            if (_descs[sys].IsExclusive) RefreshQueries(_world._data);
+        }
+
+        /// <summary>
+        /// One worker: runs every system on the calling thread in the order the dispatcher would use with one worker
+        /// (computed at Build), with no locks or hand-offs between systems.
+        /// </summary>
+        private void RunSerial()
+        {
+            int n = _systems.Count;
+            int[] order = _serial;
+            Exception? failure = null;
+            for (int k = 0; k < n; k++)
+            {
+                int sys = order[k];
+                try
+                {
+                    RunOne(sys);
+                }
+                catch (Exception ex)
+                {
+                    failure = ex;
+                    break;
+                }
+                _lastVersion[sys] = AdvanceVersion(_world._data) - 1; // see Work
+                Volatile.Write(ref _graph->Done[sys], _generation);
+            }
+            lock (_lock)
+            {
+                if (failure != null)
+                {
+                    _error = failure;
+                    for (int i = 0; i < n; i++) Volatile.Write(ref _graph->Done[i], _generation);
+                }
+                else
+                {
+                    _finished = n;
+                }
+                _ready.Clear();
+                _allDone.Set();
             }
         }
 
@@ -375,10 +566,16 @@ namespace Frent.Native
             if (_inRun) throw new InvalidOperationException("The scheduler is running; call Complete first.");
         }
 
+#if NETCOREAPP3_0_OR_GREATER
+        void IThreadPoolWorkItem.Execute() => Work(helper: true);
+#endif
+
         private void FreeGraph()
         {
             SystemGraph.Free(_allocator, _graph);
             _graph = null;
+            if (_access != null) Mem.Free(_allocator, _access, _accessCount * (long)sizeof(ComponentAccess));
+            _access = null;
         }
 
         /// <summary>Frees the graph, the descriptions and every system's command buffer.</summary>
@@ -388,15 +585,24 @@ namespace Frent.Native
             {
                 try { Complete(); } catch (AggregateException) { }
             }
-            FreeGraph();
-            Mem.Free(_allocator, _descs, (long)_descCapacity * sizeof(SystemDesc));
-            _descs = null;
-            _descCapacity = 0;
+            int count = _systems.Count;
+            if (_access != null) { Mem.Free(_allocator, _access, _accessCount * (long)sizeof(ComponentAccess)); _access = null; }
+            SystemGraph.Free(_allocator, _graph);
+            _graph = null;
             for (int i = 0; i < _buffers.Count; i++)
             {
+                if (!_ownsExtra[i]) continue; // the pipeline's
                 var b = _buffers[i];
                 b.Dispose();
             }
+            for (int i = 0; i < count; i++)
+                if (_ownsExtra[i]) Mem.Free(_allocator, _extras[i], sizeof(SystemExtra));
+            Mem.Free(_allocator, _extras, (long)_descCapacity * sizeof(void*));
+            _extras = null;
+            _ownsExtra.Clear();
+            Mem.Free(_allocator, _descs, (long)_descCapacity * sizeof(SystemDesc));
+            _descs = null;
+            _descCapacity = 0;
             _buffers.Clear();
             _systems.Clear();
         }

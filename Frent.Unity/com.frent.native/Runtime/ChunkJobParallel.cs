@@ -4,6 +4,8 @@ using Unity.Jobs;
 
 namespace Frent.Native.UnityBridge
 {
+    using JobHandle = global::Unity.Jobs.JobHandle;
+
     /// <summary>
     /// Runs an <see cref="IChunkJob"/> once per chunk of a query: <c>Execute(i)</c> handles chunk <c>i</c> of the query's
     /// flat chunk list. Schedule it through <see cref="NativeQueryJobExtensions.ScheduleBurst{TJob}(NativeQuery, TJob, in NativeWorld, JobHandle)"/>.

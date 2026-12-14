@@ -8,6 +8,8 @@ using Unity.Jobs;
 
 namespace Frent.Native.UnityBridge
 {
+    using JobHandle = global::Unity.Jobs.JobHandle;
+
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
     /// <summary>
     /// One access right a wrapper job holds: Unity's job reflection finds every <c>[NativeContainer]</c> field of a job

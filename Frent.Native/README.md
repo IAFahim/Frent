@@ -306,6 +306,60 @@ order inside one key. Use one sort key per chunk or per job index, so that one t
 the commands per entity, so an entity that gains three components moves to its final archetype once. A buffer that
 only sets values skips the grouping.
 
+## Async jobs and dependency tracking
+
+The `Schedule*` calls start a job on the thread pool and return a `JobHandle` at once. The blocking calls above stay as
+they are.
+
+```csharp
+// The world tracks what each job reads and writes, so the second job waits for the first one by itself.
+JobHandle move = moving.ScheduleForEach<Move, Position, Velocity>(default);          // writes Position, Velocity
+JobHandle damp = moving.ScheduleForEach<Damp, Velocity, Position>(default);          // runs after move
+JobHandle cull = living.Schedule(new Reap { Writer = ecb.AsParallelWriter(), Health = ComponentType<Health>.Value },
+                                 ComponentAccess.Read<Health>());                    // may run next to both
+world.CreateEntity(new Bullet());       // another archetype: does not wait for any of the jobs
+damp.Complete();                        // runs it here if no thread has started it yet, else waits
+cull.Complete();
+ecb.Playback(ref world);                // complete the jobs that record into a buffer before playing it back
+world.CompleteAllJobs();                // end of frame: wait for the rest and rethrow anything they threw
+```
+
+* `JobHandle` is a blittable pointer plus generation; `default` is complete. `IsCompleted` is job-callable.
+  `Complete()` runs the job (and any dependency nobody started) on the calling thread or waits for the thread that runs
+  it, then rethrows the job's exceptions, and those of finished dependencies that nobody saw, in one `AggregateException`.
+  Each exception is thrown once.
+* `JobHandle.CombineDependencies(a, b)` (also three handles, a pointer and count, or a span) gives one handle for
+  several jobs; `JobHandle.CompleteAll` completes several.
+* Entry points: `query.Schedule(chunkJob, access, dependsOn)`, `query.ScheduleForEach<TJob, T1..T4>` and
+  `ScheduleForEachWithEntity`, `world.ScheduleParallelFor(job, count, access, dependsOn)`, and
+  `NativeJobs.Schedule(job, count, dependsOn)` for work that no world tracks. Each has an overload that takes
+  `ScheduleOptions`. The query's chunk list is copied when the job is scheduled. `ScheduleForEach` applies the query's
+  enabled-state filter row by row at run time, exactly like `ScheduleParallelForEach`; a scheduled chunk job sees the
+  query through `ChunkView.GetEnabledMask`.
+* `ComponentAccess` lists the types a job reads and writes (up to 32 each): `ComponentAccess.Read<T>()`, `Write<T>()`,
+  `FromQuery(desc)`, `AndRead`, `AndWrite`, `|`. `FromQuery` reads the same types as `SystemDesc.ReadQuery`: All, Any,
+  WithDisabled, WithPresent and the enableable Without types (their enable bits), unless the query ignores the enabled
+  state. A job waits for the last writer of every type it reads and for the last
+  writer and the readers of every type it writes. ForEach jobs use the query's types as reads and their `T1..T4` as
+  writes, plus an optional extra set, for example types read through a `ComponentLookup`. An empty set means "touches
+  everything": the job waits for every job in flight and every later job waits for it.
+* Structural changes (create, destroy, add, remove, bulk changes by query, command buffer playback) complete only the jobs
+  whose types or query types meet the archetypes being changed. Jobs on other archetypes keep running. The check is one
+  null check and one counter read when no job is in flight.
+* Writes that move nothing complete only the jobs that read or write their type (or touch everything):
+  `world.SetComponentEnabled<T>`, `world.GetBuffer<T>` (growing a buffer may reallocate memory a job reads), and the
+  command buffer's `SetComponent`, `SetComponentEnabled` and `AppendToBuffer`. A job counts as reading a type when its
+  access set or its query names it, enable-bit filters included. The `ComponentType` overloads
+  (`SetComponentEnabled(e, type, on)`, `GetBuffer<T>(e, type)`), `ComponentLookup`, `BufferLookup` and a
+  `DynamicBuffer<T>` kept from before the job was scheduled are job-callable and complete nothing: call
+  `world.CompleteJobs(ComponentAccess.Write(type))` first when you use them on the main thread while jobs run. The
+  completing calls must not be made from inside a job.
+* `world.CompleteJobs(access)` completes the jobs that conflict with an access set, for example before main-thread
+  component reads. `world.CompleteAllJobs()` completes everything and rethrows unobserved exceptions.
+  `world.JobsInFlight` counts unfinished jobs. `Dispose` completes all jobs first.
+* After warm-up, `Schedule` and `Complete` allocate nothing on `net8.0`/`net10.0`. Job records, continuation nodes and
+  the ready queue live in native memory with generation counters, so a stale handle reads as complete.
+
 ## Systems
 
 A system is a struct that implements `ISystem`. You register it with a `SystemDesc` that lists what it reads and
@@ -531,6 +585,78 @@ r.Blobs.Dispose();   // after the entities that use the loaded blobs are gone (e
   4-core VM, noisy): write about 10 ns/entity without the checksum and about 24 with it (2 to 4.5 GB/s); read into a
   fresh world about 26 to 38 ns/entity; entity references add about 15 ns/entity on load.
 
+## System groups and playback points
+
+`SystemPipeline` arranges systems the way Unity's system groups do. Groups are empty structs that implement
+`ISystemGroup`; attributes place systems and groups and order them. The pipeline sorts the tree once, caches the plan
+and runs it every `Update`.
+
+```csharp
+[UpdateInGroup(typeof(SimulationGroup))]                       public struct PhysicsGroup : ISystemGroup { }
+[UpdateInGroup(typeof(SimulationGroup)), UpdateAfter(typeof(PhysicsGroup))] public struct AiGroup : ISystemGroup { }
+
+[UpdateInGroup(typeof(PhysicsGroup), OrderFirst = true)] struct Integrate : ISystem { ... }
+[UpdateInGroup(typeof(AiGroup)), UpdateBefore(typeof(Steer))] struct Sense : ISystem { ... }
+
+struct Spawner : ISystem
+{
+    public PlaybackPoint EndSim; public Archetype Arch;
+    public void Update(ref SystemContext ctx) => ctx.GetCommandBuffer(EndSim).CreateEntity(Arch);
+}
+
+using var pipeline = new SystemPipeline();
+var endSim = pipeline.GetPlaybackPoint<EndSimulationCommandBuffer>();
+pipeline.Add(new Integrate { ... }, SystemDesc.FromQuery(bodies.Desc).Write<Position>());
+pipeline.Add(new Sense { ... }, desc);
+pipeline.Add(new Spawner { EndSim = endSim, Arch = arch }, default);   // no group attribute: SimulationGroup
+pipeline.Update(world);                       // or pipeline.Update<SimulationGroup>(world) for one phase
+```
+
+* The built-in root groups run `InitializationGroup`, `SimulationGroup`, `PresentationGroup`. Each has
+  `Begin…CommandBuffer` (first) and `End…CommandBuffer` (last) playback points, created on first use.
+* `OrderFirst` and `OrderLast` win over `UpdateBefore`/`UpdateAfter`. An order against a system in another group moves
+  the two groups. A cycle throws with the names. An unknown target or a contradiction ends up in `Warnings`.
+* Consecutive systems in one group form a segment that runs on a `SystemScheduler`, so the ones that do not conflict run
+  at the same time; declared orders inside the segment are kept. `GetExecutionOrder()` shows the sorted plan.
+* `ctx.GetCommandBuffer(point)` records into a playback point. The point replays the buffers of the systems after it
+  first and of those before it last, so commands from a later system play at the next update. A job that writes into
+  such a buffer goes to `ctx.AddJobHandleForProducer(handle)`; the point completes it before playing.
+* `ctx.CommandBuffer` still plays at the end of the system's segment.
+* Before a system starts, the pipeline completes only the async jobs that touch the types in its `SystemDesc`.
+* The plan is rebuilt after an `Add`; system state and recorded commands survive. `Update` allocates nothing after
+  warm-up. Numbers are in `Frent.Native.Perf/results-pipeline.md` (`--pipeline` mode).
+
+## Cleanup components
+
+A component struct that implements the empty `ICleanupComponent` interface survives destruction. Destroying an entity
+that holds one keeps the entity alive with only its cleanup components plus the `CleanupEntity` tag, so a system can
+find it, release what it owns and then remove the cleanup component, which frees the entity for real.
+
+```csharp
+struct NativeHandle : ICleanupComponent { public long Id; }
+
+Entity e = world.CreateEntity(new Position(), new NativeHandle { Id = 42 });
+world.DestroyEntity(e);                 // e still exists: NativeHandle + CleanupEntity, Position is gone
+world.DestroyEntity(e);                 // no-op
+
+NativeQuery dead = world.Query().With<NativeHandle>().With<CleanupEntity>().Build();
+foreach (ChunkView chunk in dead.GetChunkIterator()) { /* release chunk.GetComponents<NativeHandle>(...)[i].Id */ }
+world.RemoveComponent<NativeHandle>(dead); // last cleanup component removed: the entities are freed
+```
+
+* The pending entity keeps its handle and version, still counts in `EntityCount` and `Exists` returns true.
+* Live code usually filters with `Without<CleanupEntity>()` when it queries a cleanup type.
+* Adding a non-cleanup component to a pending entity throws; adding or setting cleanup components is allowed.
+* `CleanupEntity` cannot be added or removed by user code, or used to build an archetype; queries may use it.
+* The same rules hold for `DestroyEntities(query)`, bulk remove by query and command buffer playback (a destroy and a
+  later remove of the last cleanup component in one buffer free the entity in one step).
+* A cleanup component may also be enableable. Its enabled state survives the destroy, a disabled cleanup component
+  still keeps the entity alive, and queries see pending entities with the usual enabled-state rules (`With<C>` only
+  while C is enabled, `WithDisabled<C>`, `WithPresent<C>`).
+* A dynamic buffer is a cleanup buffer when its element type implements `ICleanupComponent`
+  (`struct Handle : IBufferElementData, ICleanupComponent`). Destroying the entity frees the heap of its other buffers
+  and keeps the cleanup buffers' contents; the entity's buffers are freed when it is freed for real.
+
 ## How it maps to Unity Entities
 
 | Unity Entities | Frent.Native |
@@ -549,7 +675,11 @@ r.Blobs.Dispose();   // after the entities that use the loaded blobs are gone (e
 | Change filters (`WithChangeFilter`, `DidChange`, `LastSystemVersion`) | `QueryBuilder.WithChangeFilter<T>()` with `query.WithChangeVersion(v)`, `ChunkView.DidChange(type, v)`, `MarkChanged`, `SystemContext.LastSystemVersion` |
 | `ComponentLookup<T>` | `ComponentLookup<T>` |
 | `EntityCommandBuffer`, `.AsParallelWriter()` with sort keys | `EntityCommandBuffer`, `.AsParallelWriter()` with sort keys |
-| `ISystem`, system groups, `JobHandle` dependencies | `ISystem`, `SystemDesc`, `SystemScheduler`, `DependencyHandle` |
+| `ISystem`, `JobHandle` dependencies between systems | `ISystem`, `SystemDesc`, `SystemScheduler`, `DependencyHandle` |
+| `ComponentSystemGroup`, `[UpdateInGroup]`, `[UpdateBefore]`, `[UpdateAfter]`, `OrderFirst`/`OrderLast` | `ISystemGroup`, same attribute names, `SystemPipeline` |
+| `InitializationSystemGroup`, `SimulationSystemGroup`, `PresentationSystemGroup` | `InitializationGroup`, `SimulationGroup`, `PresentationGroup` |
+| `EntityCommandBufferSystem` (`EndSimulationEntityCommandBufferSystem`, …), `AddJobHandleForProducer` | `ICommandBufferPoint` (`EndSimulationCommandBuffer`, …), `ctx.GetCommandBuffer(point)`, `ctx.AddJobHandleForProducer` |
+| `JobHandle`, `IJobChunk.Schedule`, `CompleteDependency` | `JobHandle`, `query.Schedule` / `ScheduleForEach`, `ComponentAccess`, `world.CompleteJobs` |
 | `IJobParallelFor` | `IParallelForJob` with `NativeJobs.ParallelFor` |
 | `IEnableableComponent`, `SetComponentEnabled`, `IsComponentEnabled` | same names, on `NativeWorld`, `ComponentLookup<T>`, `ChunkView` and the command buffer |
 | `WithDisabled`, `WithPresent`, `EntityQueryOptions.IgnoreComponentEnabledState` | `WithDisabled`, `WithPresent`, `QueryOptions.IgnoreEnabledState` |
@@ -565,7 +695,7 @@ r.Blobs.Dispose();   // after the entities that use the loaded blobs are gone (e
 | `ParentSystem`, `LocalToWorldSystem` (TransformSystemGroup) | `ParentSystem`, `LocalToWorldSystem`, `TransformSystems.Add` |
 | `Unity.Mathematics` `float3`, `quaternion`, `float4x4`, `math` | same names and layouts in `Frent.Native.Mathematics` (a small subset) |
 | Entity serialization (`SerializeUtility`, subscenes and sections) | `WorldSerializer`, `NativeByteWriter` / `NativeByteReader`, `WorldReadOptions.AddToEachEntity` for section markers |
-| Cleanup components | not implemented |
+| Cleanup components (`ICleanupComponentData`, `ICleanupBufferElementData`, `CleanupEntity`) | `ICleanupComponent` (on a component, or on a buffer element type), `CleanupEntity` |
 
 Some behaviour differs from Unity:
 
@@ -574,7 +704,8 @@ Some behaviour differs from Unity:
 * `chunk.Entities[i]` builds the `Entity` from the 4-byte index stored in the chunk and the version in the entity
   table. `chunk.Entities.Indices` is the raw `int*` index column.
 * Systems declare their access by hand in a `SystemDesc`; nothing checks that a system stays inside it. Safety handles
-  do not exist here. `ScheduleParallel` blocks until the job is done.
+  do not exist here. `ScheduleParallel` blocks until the job is done; the async `Schedule*` calls return a `JobHandle`,
+  and the world derives their dependencies from the `ComponentAccess` you declare, which nothing checks either.
 * Debug builds define `FRENT_NATIVE_CHECKS`, which turns on bounds and liveness checks in `ComponentLookup` and
   `ChunkView`. Release builds compile those checks away. The world's own public methods always check their arguments.
 
@@ -687,8 +818,8 @@ yet. Generated jobs mark written columns with the world's current `GlobalVersion
   compile, so job code should use the `ComponentType` overloads and stay off these error paths.
 * Job-callable members: `NativeQuery.GetChunk(i)`, `NativeQuery.CachedChunkCount`, everything on `ChunkView` and
   `Archetype`, `ComponentLookup<T>` (indexer, `TryGetComponent`, `HasComponent`, `Exists`, `SetComponent`),
-  `EntityCommandBuffer.ParallelWriter` (with the `ComponentType` overloads, `ForThread`), `SystemDesc.ConflictsWith` and
-  `DependencyHandle.IsCompleted`.
+  `EntityCommandBuffer.ParallelWriter` (with the `ComponentType` overloads, `ForThread`), `SystemDesc.ConflictsWith`,
+  `DependencyHandle.IsCompleted`, `JobHandle.IsCompleted` and `ComponentAccess` (a blittable struct).
 * Main-thread only: anything that creates or destroys entities, changes components or builds queries on `NativeWorld`,
   `NativeQuery.UpdateChunkCache()`, `ForEach`/`RunChunks`/`ScheduleParallel*`, `EntityCommandBuffer.Playback` and
   `SystemScheduler` (a managed class). `ScheduleParallel*` may also be called from inside a running system.
@@ -746,7 +877,7 @@ by reading `ComponentType<T>.Value` once on the main thread.
 ## Not done yet
 
 * It has not been compiled or run under Unity or Burst. Burst compatibility follows the rules above but is unverified.
-* Cleanup components and safety handles (job conflict detection) are not implemented.
+* Safety handles (job conflict detection) are not implemented.
   The system scheduler trusts each `SystemDesc`.
 * Enableable components: at most 48 enabled-state constraints per query (16 per list). Bulk add, remove and destroy
   on a query that filters rows move the passing entities one at a time; only queries whose chunks pass whole use the
@@ -765,9 +896,21 @@ by reading `ComponentType<T>.Value` once on the main thread.
 * Queries and archetypes are never freed before the world is disposed. Empty chunks are pooled until `TrimFreeChunks()`.
 * `ScheduleParallel` on the `netstandard2.1` build allocates one small object per helper thread, through the
   `WaitCallback` overload. The `net8.0` and `net10.0` builds do not allocate.
-* `SystemScheduler` is .NET-side orchestration, not a Burst path: it allocates a small work item each time it wakes a
-  pool thread, and a run costs about 4 microseconds for 8 empty systems on the test machine (mostly per-system command
-  buffer bookkeeping), so it suits tens of systems per frame, not thousands.
+* `SystemScheduler` and `SystemPipeline` are .NET-side orchestration, not a Burst path. On the `netstandard2.1` build
+  the scheduler allocates a small work item each time it wakes a pool thread. A run costs about 17 ns per empty system on
+  one thread and about 130 ns per empty system with helpers on the test machine (`results-pipeline.md`).
+* The scheduler decides whether a system is worth a helper thread from its measured run time in earlier runs, so a
+  system that is usually tiny and suddenly slow runs on the threads already working for that update.
+* At most 128 components per archetype, 16 types per query list and 65,535 registered component types.
+* At most 1,048,576 chunks (16 GiB of chunk memory) per world, because an entity's location packs the chunk id into
+  20 bits.
+* The async job system runs on the .NET thread pool, not on Unity's job system. Blocking calls
+  (`ScheduleParallel`, `ForEach`, `GetComponent`, `SetComponent`, `ComponentLookup` on the main thread) do not wait for
+  async jobs: call `CompleteJobs(access)` first. Systems run by `SystemScheduler` and `SystemPipeline` do: each completes
+  the in-flight jobs that touch its declared types before it starts. Jobs from `NativeJobs.Schedule` are not tracked by any
+  world. A command buffer that jobs record into must have those jobs completed before `Playback`.
+* An empty async job costs about 0.6 to 1 microsecond end to end on the test machine (see
+  `Frent.Native.Perf/results-jobs.md`), so a job should cover at least tens of microseconds of work.
 * Prefabs: `Entity` values inside ordinary components are remapped only for types registered with
   `EntityReferences` (buffer elements are found automatically). Deferred entities stored inside component values in a
   command buffer are not remapped. Group destroy follows one level. Blob assets are not reference counted.
@@ -776,10 +919,7 @@ by reading `ComponentType<T>.Value` once on the main thread.
   subset save does not follow `LinkedEntityGroup` members that the query leaves out (their references load as Null);
   the layout hash covers field names, offsets and types but not attributes such as `[InternalBufferCapacity]` (a changed
   inline capacity loads fine). Generic component types must be registered before loading.
-* At most 128 components per archetype, 16 types per query list and 65,535 registered component types.
-* At most 1,048,576 chunks (16 GiB of chunk memory) per world, because an entity's location packs the chunk id into
-  20 bits.
-* Transforms: `PreviousParent` is an ordinary component (no cleanup components here), so destroyed children and parents
+* Transforms: `PreviousParent` is an ordinary component (not yet a cleanup component), so destroyed children and parents
   are found from entity counts and chunk versions; after a destroy the next update validates every `Child` buffer or
   checks every child (linear in the hierarchy size, on the main thread). There is no helper to reparent while keeping the
   world position, no `TransformAspect`-style helper and no static-transform optimization. A deep chain is walked by one

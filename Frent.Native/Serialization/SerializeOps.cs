@@ -138,6 +138,7 @@ namespace Frent.Native
 
         public static void Write(WorldData* w, QueryData* q, NativeByteWriter writer, bool checksum)
         {
+            if (w->Jobs != null && w->Jobs->InFlight != 0) JobSync.CompleteAll(w); // a running job could change rows while they are copied
             List<Selection> sels = Select(w, q);
 
             var typeIds = new Dictionary<int, int>();

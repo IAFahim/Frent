@@ -244,7 +244,7 @@ namespace Frent.Native
     }
 
     /// <summary>What a running system gets: the world, its own command buffer and the handle of its dependencies.</summary>
-    public struct SystemContext
+    public unsafe struct SystemContext
     {
         /// <summary>The world the scheduler runs on.</summary>
         public NativeWorld World;
@@ -271,6 +271,47 @@ namespace Frent.Native
         /// scheduler advances the version after every system, so later writes always carry a newer version than this.
         /// </summary>
         public uint LastSystemVersion;
+
+        internal SystemExtra* _extra;
+
+        /// <summary>
+        /// This system's buffer for a playback point of a <see cref="SystemPipeline"/>: the commands play back when the
+        /// pipeline reaches the point (the next time it does, so a point sorted before this system plays them in the next
+        /// update). Each system has its own buffer per point, so systems running at the same time never share one; the point
+        /// plays the buffers in system order. Pointer code only after the first call per point (which allocates the buffer).
+        /// </summary>
+        public readonly EntityCommandBuffer GetCommandBuffer(PlaybackPoint point)
+        {
+            SystemExtra* x = _extra;
+            if (x == null || (uint)point.Index >= (uint)x->PointCount) ThrowNoPoint();
+            EcbData* d = x->Points[point.Index];
+            if (d == null) x->Points[point.Index] = d = EcbOps.Create(x->Allocator);
+            return new EntityCommandBuffer(d);
+        }
+
+        /// <summary>
+        /// Registers a job that writes into this system's command buffers (its own or a playback point's). The scheduler
+        /// completes it before it plays those buffers back. Combine several jobs, or call this once per job.
+        /// </summary>
+        public readonly void AddJobHandleForProducer(JobHandle job)
+        {
+            SystemExtra* x = _extra;
+            if (x == null) ThrowNoPoint();
+            x->Producer = x->Producer.Equals(default(JobHandle)) ? job : JobHandle.CombineDependencies(x->Producer, job);
+        }
+
+        private static void ThrowNoPoint()
+            => throw new InvalidOperationException("Frent.Native: this playback point is not part of the system's pipeline.");
+    }
+
+    /// <summary>Per-system native state the scheduler keeps beside the description (playback point buffers, producer jobs).</summary>
+    internal unsafe struct SystemExtra
+    {
+        public EcbData** Points;      // [PointCount] lazily created buffers, one per playback point
+        public int PointCount;
+        public NativeAllocator Allocator;
+        public JobHandle Producer;    // jobs writing into this system's buffers since it last started
+        public EcbData* Own;          // the system's own buffer when a pipeline keeps it (null: the scheduler owns one)
     }
 
     /// <summary>A system: a struct functor the scheduler calls once per run. State in the struct persists between runs.</summary>

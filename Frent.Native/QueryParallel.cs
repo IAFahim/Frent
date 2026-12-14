@@ -14,7 +14,7 @@ namespace Frent.Native
     }
 
     /// <summary>.NET thread-pool parallel loops over plain index ranges (main thread entry points).</summary>
-    public static class NativeJobs
+    public static partial class NativeJobs
     {
         /// <summary>
         /// Runs <paramref name="job"/> over [0, <paramref name="count"/>) on the calling thread plus thread-pool threads and

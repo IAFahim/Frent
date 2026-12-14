@@ -20,13 +20,14 @@ namespace Frent.Native
         /// <summary>Alignment in bytes (1 for tags).</summary>
         public readonly int Alignment;
 
-        /// <summary>Kind flags (low 8 bits, <see cref="FlagEnableable"/>, <see cref="FlagBuffer"/>) and the buffer element size (high 24 bits).</summary>
+        /// <summary>Kind flags (low 8 bits, <see cref="FlagEnableable"/>, <see cref="FlagBuffer"/>, <see cref="FlagCleanup"/>) and the buffer element size (high 24 bits).</summary>
         private readonly int _info;
 
         internal const int FlagEnableable = 1;
         internal const int FlagBuffer = 2;
         internal const int FlagShared = 4;
         internal const int FlagChunk = 8;
+        internal const int FlagCleanup = 16;
 
         internal ComponentType(int typeIndex, int size, int alignment)
         {
@@ -57,6 +58,12 @@ namespace Frent.Native
         /// 16-byte header plus the inline elements; <see cref="Size"/> is that column size.
         /// </summary>
         public bool IsBuffer => (_info & FlagBuffer) != 0;
+
+        /// <summary>
+        /// True when the type implements <see cref="ICleanupComponent"/> (for a buffer: its element type does): a destroyed
+        /// entity that holds it keeps it and stays alive until it is removed.
+        /// </summary>
+        public bool IsCleanup => (_info & FlagCleanup) != 0;
 
         /// <summary>Size of one buffer element in bytes (0 when not a buffer).</summary>
         public int BufferElementSize => (int)((uint)_info >> 8);
@@ -126,7 +133,7 @@ namespace Frent.Native
         public static bool operator !=(ComponentType a, ComponentType b) => a.TypeIndex != b.TypeIndex;
 
         /// <inheritdoc/>
-        public override string ToString() => $"ComponentType({TypeIndex}: {GetManagedType(TypeIndex)?.Name ?? "?"}, size {Size}{(IsEnableable ? ", enableable" : "")}{(IsBuffer ? ", buffer" : "")}{(IsShared ? ", shared" : "")}{(IsChunkComponent ? ", chunk" : "")})";
+        public override string ToString() => $"ComponentType({TypeIndex}: {GetManagedType(TypeIndex)?.Name ?? "?"}, size {Size}{(IsEnableable ? ", enableable" : "")}{(IsBuffer ? ", buffer" : "")}{(IsShared ? ", shared" : "")}{(IsChunkComponent ? ", chunk" : "")}{(IsCleanup ? ", cleanup" : "")})";
     }
 
     /// <summary>
@@ -309,6 +316,7 @@ namespace Frent.Native
 
                 int info = 0;
                 if (typeof(IEnableableComponent).IsAssignableFrom(type)) info |= ComponentType.FlagEnableable;
+                if (typeof(ICleanupComponent).IsAssignableFrom(type)) info |= ComponentType.FlagCleanup;
                 if (typeof(IBufferElementData).IsAssignableFrom(type))
                 {
                     if (empty) throw new ArgumentException($"{type} is an empty struct and cannot be a buffer element.", nameof(type));

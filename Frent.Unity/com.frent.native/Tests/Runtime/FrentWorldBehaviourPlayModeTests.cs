@@ -12,6 +12,8 @@ using UnityEngine.TestTools;
 
 namespace Frent.Native.UnityBridge.PlayModeTests
 {
+    using JobHandle = global::Unity.Jobs.JobHandle;
+
     public struct PlayModeTestHealth { public int Value; }
 
     public struct PlayModeTestBurstWitness { public int RanManaged; }

@@ -10,6 +10,8 @@ using Unity.Jobs;
 
 namespace Frent.Native.UnityBridge.EditorTests
 {
+    using JobHandle = global::Unity.Jobs.JobHandle;
+
     public struct EditorTestPosition { public float X; }
 
     public struct EditorTestVelocity { public float X; }

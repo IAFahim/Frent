@@ -11,6 +11,8 @@ using Unity.Jobs;
 
 namespace Frent.Native.UnityBridge.EditorTests
 {
+    using JobHandle = global::Unity.Jobs.JobHandle;
+
     public struct ScaleVelocity : IForEach<EditorTestVelocity>
     {
         public float Factor;

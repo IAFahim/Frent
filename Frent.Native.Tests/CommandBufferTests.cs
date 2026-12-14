@@ -256,4 +256,43 @@ public unsafe class CommandBufferTests : WorldTest
         }
         finally { ecb.Dispose(); }
     }
+
+    [Test]
+    public void IsEmptyAndPlaybackSeeEveryWriterSlot()
+    {
+        var e = World.CreateEntity(new Health(0));
+        var ecb = World.CreateCommandBuffer();
+        try
+        {
+            Assert.That(ecb.IsEmpty);
+            var pw = ecb.AsParallelWriter();
+            // the direct slot, every lane (sort keys spread over the 64 lanes) and the first and last thread slots
+            ecb.SetComponent(e, new Health(1));
+            for (int key = 0; key < 4096; key++) pw.SetComponent(key, e, new Health(2 + key));
+            pw.ForThread(0).SetComponent(5000, e, new Health(7000));
+            pw.ForThread(EntityCommandBuffer.ThreadSlotCount - 1).SetComponent(5001, e, new Health(7001));
+            Assert.That(ecb.IsEmpty, Is.False);
+            Assert.That(ecb.CountCommands(), Is.EqualTo(1 + 4096 + 2));
+            ecb.Playback(ref World);
+            Assert.That(World.GetComponent<Health>(e).Value, Is.EqualTo(7001), "the highest sort key, in the last thread slot, wins");
+            Assert.That(ecb.IsEmpty, "playback resets every slot it used");
+            Assert.That(ecb.CountCommands(), Is.EqualTo(0));
+
+            pw.ForThread(EntityCommandBuffer.ThreadSlotCount - 1).SetComponent(1, e, new Health(9));
+            Assert.That(ecb.IsEmpty, Is.False);
+            ecb.Clear();
+            Assert.That(ecb.IsEmpty);
+            ecb.Playback(ref World);
+            Assert.That(World.GetComponent<Health>(e).Value, Is.EqualTo(7001), "a cleared buffer plays nothing");
+
+            ecb.ClearAndRelease();
+            ecb.SetComponent(e, new Health(3));
+            ecb.Playback(ref World);
+            Assert.That(World.GetComponent<Health>(e).Value, Is.EqualTo(3), "a released buffer records again");
+        }
+        finally
+        {
+            ecb.Dispose();
+        }
+    }
 }

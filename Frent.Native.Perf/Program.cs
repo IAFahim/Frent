@@ -4,6 +4,8 @@
 //        --parity runs only b. iteration and i. enableable/buffer scenarios; --prefab only j. prefab scenarios;
 //        --jobentity only generated IJobEntity jobs against hand-written loops; --transforms [label] runs TransformBench.cs;
 //        --serialize [label] runs SerializeBench.cs)
+// Async jobs: dotnet run -c Release --project Frent.Native.Perf -- --jobs [label] [--quick]   (see JobBench.cs)
+// System pipeline: dotnet run -c Release --project Frent.Native.Perf -- --pipeline [label] [--quick]   (see PipelineBench.cs)
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime;
@@ -87,6 +89,10 @@ public static unsafe partial class Program
             return MemChild(args[1], int.Parse(args[2], CultureInfo.InvariantCulture));
         if (args.Length >= 1 && args[0] == "--mt")
             return MtMain(args.Skip(1).ToArray());
+        if (args.Length >= 1 && args[0] == "--jobs")
+            return JobsMain(args.Skip(1).ToArray());
+        if (args.Length >= 1 && args[0] == "--pipeline")
+            return PipelineMain(args.Skip(1).ToArray());
         if (args.Length >= 1 && args[0] == "--transforms")
             return TransformsMain(args.Skip(1).ToArray());
         if (args.Length >= 1 && args[0] == "--serialize")

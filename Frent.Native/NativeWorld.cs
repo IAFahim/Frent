@@ -117,10 +117,17 @@ namespace Frent.Native
                 WorldOps.CreateEntities(_data, archetype._data, p, output.Length);
         }
 
-        /// <summary>Destroys an entity. Throws when it does not exist.</summary>
+        /// <summary>
+        /// Destroys an entity. Throws when it does not exist. An entity holding cleanup components
+        /// (<see cref="ICleanupComponent"/>) is not freed: it keeps only those components plus <see cref="CleanupEntity"/>
+        /// and is freed once its last cleanup component is removed (destroying it again is a no-op).
+        /// </summary>
         public readonly void DestroyEntity(Entity entity) => WorldOps.DestroyEntity(_data, entity);
 
-        /// <summary>Destroys every entity matching <paramref name="query"/> without moving any component data.</summary>
+        /// <summary>
+        /// Destroys every entity matching <paramref name="query"/> without moving any component data. Archetypes with
+        /// cleanup components move to their cleanup archetype in bulk instead (see <see cref="DestroyEntity"/>).
+        /// </summary>
         public readonly void DestroyEntities(NativeQuery query) => query.DestroyAll();
 
         // ------------------------------------------------------------------ bulk structural changes by query
@@ -192,7 +199,7 @@ namespace Frent.Native
         public readonly void AddComponent(Entity entity, ComponentType type, void* value)
             => WorldOps.AddComponent(_data, entity, type, value);
 
-        /// <summary>Removes a component. No-op when absent.</summary>
+        /// <summary>Removes a component. No-op when absent. Removing the last cleanup component of a destroyed entity frees it.</summary>
         public readonly void RemoveComponent(Entity entity, ComponentType type)
             => WorldOps.RemoveComponent(_data, entity, type);
 
@@ -303,7 +310,9 @@ namespace Frent.Native
         /// <summary>
         /// Enables or disables an enableable component (<see cref="IEnableableComponent"/>) of an entity. No structural
         /// change: the entity stays in its chunk and only its bit flips. Bumps the column's change version when the state
-        /// changes. Throws when the entity is dead, lacks the component or the type is not enableable.
+        /// changes. Throws when the entity is dead, lacks the component or the type is not enableable. Job-callable, so it
+        /// does not complete scheduled jobs: on the main thread prefer <see cref="SetComponentEnabled{T}(Entity, bool)"/>,
+        /// or call <see cref="CompleteJobs"/> with <see cref="ComponentAccess.Write(ComponentType)"/> first.
         /// </summary>
         public readonly void SetComponentEnabled(Entity entity, ComponentType type, bool enabled)
         {
@@ -318,9 +327,17 @@ namespace Frent.Native
                 ((uint*)((byte*)slot.Chunk + ChunkHeader.VersionsOffset))[col] = _data->GlobalVersion;
         }
 
-        /// <summary>Enables or disables the entity's <typeparamref name="T"/> (see <see cref="SetComponentEnabled(Entity, ComponentType, bool)"/>).</summary>
+        /// <summary>
+        /// Enables or disables the entity's <typeparamref name="T"/> (see <see cref="SetComponentEnabled(Entity, ComponentType, bool)"/>).
+        /// Main thread: first completes the scheduled jobs of this world that read or write <typeparamref name="T"/> (they
+        /// may read its enable bits), and no other job.
+        /// </summary>
         public readonly void SetComponentEnabled<T>(Entity entity, bool enabled) where T : unmanaged
-            => SetComponentEnabled(entity, ComponentType<T>.Value, enabled);
+        {
+            ComponentType t = ComponentType<T>.Value;
+            if (_data->Jobs != null && _data->Jobs->InFlight != 0) JobSync.Type(_data, t.TypeIndex);
+            SetComponentEnabled(entity, t, enabled);
+        }
 
         // ------------------------------------------------------------------ dynamic buffers
 
@@ -333,11 +350,16 @@ namespace Frent.Native
             return GetBuffer<T>(entity, t);
         }
 
-        /// <summary>The entity's buffer of element type <typeparamref name="T"/>. Throws when dead or absent. Valid until the next structural change.</summary>
+        /// <summary>
+        /// The entity's buffer of element type <typeparamref name="T"/>. Throws when dead or absent. Valid until the next
+        /// structural change. Main thread: first completes the scheduled jobs of this world that read or write the buffer
+        /// type (growing the buffer may reallocate memory they read), and no other job.
+        /// </summary>
         public readonly DynamicBuffer<T> GetBuffer<T>(Entity entity) where T : unmanaged
         {
             ComponentType t = ComponentType<T>.Value;
             if (!t.IsBuffer) ThrowNotBuffer();
+            if (_data->Jobs != null && _data->Jobs->InFlight != 0) JobSync.Type(_data, t.TypeIndex);
             return GetBuffer<T>(entity, t);
         }
 

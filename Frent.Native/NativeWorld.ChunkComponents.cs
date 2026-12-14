@@ -67,6 +67,7 @@ namespace Frent.Native
         public readonly void SetChunkComponent<T>(Entity entity, in T value) where T : unmanaged
         {
             ComponentType type = ChunkComponentType<T>.Value;
+            if (_data->Jobs != null && _data->Jobs->InFlight != 0) JobSync.Type(_data, type.TypeIndex);
             EntityRecord* r = WorldOps.GetRecordChecked(_data, entity);
             ChunkSlot slot = _data->ChunkTable[r->ChunkId];
             T copy = value;
