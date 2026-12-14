@@ -9,8 +9,13 @@ Burst compiler. It sits beside managed Frent and does not depend on it.
 * Components are `unmanaged` structs. Empty structs are zero-size tags.
 * Hot paths (create, destroy, add, remove, get, iteration, lookups, command buffer recording and playback) do not
   allocate on the GC heap. The tests check this with `GC.GetAllocatedBytesForCurrentThread`.
+* Each entity costs its component bytes plus 12 bytes: a 4-byte index in its chunk and an 8-byte record (packed chunk id
+  and row, plus version) in the entity table. The `Entity` handle is 8 bytes (32-bit index, 32-bit version).
+* Bulk operations work on whole chunks: `CreateEntities`, `DestroyEntities(query)`, and `AddComponent`/`RemoveComponent`
+  by query, which relabels chunks in place when only a tag changes.
 * `DESIGN.md` is the API contract. Its "As built" section lists the implementation choices and the small deviations.
 * `Frent.Native.Perf/results-native.md` holds the benchmark numbers. The harness mirrors `Frent.Perf`.
+  `Frent.Native.Perf/results-storage-before-after.md` compares the storage rework with the previous layout.
 
 ## Quick start
 
@@ -51,6 +56,14 @@ unsafe struct MoveChunks : IChunkJob
 moving.ScheduleParallel(new MoveChunks { Pos = ComponentType<Position>.Value, Vel = ComponentType<Velocity>.Value, Dt = 1 / 60f,
     Version = world.GlobalVersion });
 
+// Bulk structural changes work on whole chunks
+NativeQuery positioned = world.Query().With<Position>().Build();
+world.AddComponent<Frozen>(positioned);            // tag: chunks are relabelled, no row is copied
+world.RemoveComponent<Frozen>(positioned);
+world.AddComponent(positioned, new Velocity());    // data: one memcpy per column per run of rows
+world.CreateEntities(world.GetOrCreateArchetype(ComponentType<Position>.Value), 10_000);   // zeroed, column clears
+world.DestroyEntities(positioned);                 // whole chunks go back to the pool
+
 // Deferred structural changes
 var ecb = world.CreateCommandBuffer();
 ecb.DestroyEntity(e);
@@ -70,7 +83,8 @@ world.Dispose();   // frees every chunk, table and query
 | `IComponentData` (unmanaged) | any `unmanaged` struct |
 | Tag component (empty `IComponentData`) | empty struct, zero size |
 | `EntityArchetype` | `Archetype` |
-| `ArchetypeChunk` (16 KiB) | `ChunkView` (16 KiB chunk, SoA columns) |
+| `ArchetypeChunk` (16 KiB) | `ChunkView` (16 KiB chunk, SoA columns, no 128-entity cap) |
+| `EntityManager.AddComponent(query, type)` and friends | `world.AddComponent<T>(query)`, `RemoveComponent<T>(query)`, `DestroyEntities(query)` |
 | `EntityQuery`, `EntityQueryBuilder` | `NativeQuery`, `QueryBuilder` / `QueryDesc` (All, None, Any) |
 | `IJobEntity` / `SystemAPI.Query` foreach | `IForEach<T1..T4>`, `IForEachWithEntity<T1..T4>` with `query.ForEach` |
 | `IJobChunk` | `IChunkJob` with `query.RunChunks` / `query.ScheduleParallel` |
@@ -82,6 +96,9 @@ world.Dispose();   // frees every chunk, table and query
 Some behaviour differs from Unity:
 
 * Removing an entity fills its row with the archetype's last row, so every chunk except the last is full.
+* A chunk holds as many entities as fit in 16 KiB (576 for a 24-byte row), with no cap of 128.
+* `chunk.Entities[i]` builds the `Entity` from the 4-byte index stored in the chunk and the version in the entity
+  table. `chunk.Entities.Indices` is the raw `int*` index column.
 * Systems, a dependency graph and safety handles do not exist here. `ScheduleParallel` blocks until the job is done.
 * Debug builds define `FRENT_NATIVE_CHECKS`, which turns on bounds and liveness checks in `ComponentLookup` and
   `ChunkView`. Release builds compile those checks away. The world's own public methods always check their arguments.
@@ -163,3 +180,7 @@ by reading `ComponentType<T>.Value` once on the main thread.
 * `ScheduleParallel` on the `netstandard2.1` build allocates one small object per helper thread, through the
   `WaitCallback` overload. The `net8.0` and `net10.0` builds do not allocate.
 * At most 128 components per archetype, 16 types per query list and 65,535 registered component types.
+* At most 1,048,576 chunks (16 GiB of chunk memory) per world, because an entity's location packs the chunk id into
+  20 bits.
+* Bulk add, remove and destroy by query run on the main thread. The command buffer has no query-level commands.
+* The tag fast path needs both archetypes to have at most 16 component types. Above that a tag change copies rows.

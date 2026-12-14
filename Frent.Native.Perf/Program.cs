@@ -22,6 +22,9 @@ public struct Velocity
     public Velocity(float x, float y, float z) { X = x; Y = y; Z = z; }
 }
 
+/// <summary>Zero-size tag.</summary>
+public struct Frozen { }
+
 /// <summary>Third, 16-byte component.</summary>
 public struct Rotation
 {
@@ -107,6 +110,9 @@ public static unsafe class Program
 
         // d. structural changes
         rows.AddRange(AddRemove());
+
+        // h. bulk structural changes by query
+        rows.AddRange(BulkChanges());
 
         // e. destroy
         rows.AddRange(Destroy());
@@ -353,6 +359,43 @@ public static unsafe class Program
             }, null, "ns/pair"),
         };
         world.Dispose();
+        return list;
+    }
+
+    // ------------------------------------------------------------ h. bulk structural changes by query
+    private static IEnumerable<Row> BulkChanges()
+    {
+        var list = new List<Row>();
+
+        // per-entity tag add, for comparison with the query version
+        {
+            var world = NativeWorld.Create();
+            var entities = new Entity[AddRemoveN];
+            for (int i = 0; i < entities.Length; i++)
+                entities[i] = world.CreateEntity(new Position(i, 0, 0), new Velocity(1, 1, 1));
+            void AddTag() { var w = world; foreach (var e in entities) w.AddComponent<Frozen>(e); }
+            void RemoveTag() { var w = world; foreach (var e in entities) w.RemoveComponent<Frozen>(e); }
+            list.Add(Measure("h. Add tag (per entity)", "world.AddComponent<Frozen>(e) on Pos+Vel entity", AddRemoveN, 3, 31, null, AddTag, RemoveTag, "ns/op"));
+            world.Dispose();
+        }
+
+        {
+            var world = NativeWorld.Create();
+            var arch = world.GetOrCreateArchetype(ComponentType<Position>.Value, ComponentType<Velocity>.Value);
+            world.CreateEntities(arch, N);
+            NativeQuery all = world.Query().With<Position>().Build();
+            NativeQuery frozen = world.Query().With<Frozen>().Build();
+            NativeQuery rotated = world.Query().With<Rotation>().Build();
+            list.Add(Measure("h. Add tag (query, bulk)", "world.AddComponent<Frozen>(query) on N Pos+Vel entities (chunk relabel)", N, 3, 21,
+                null, () => world.AddComponent<Frozen>(all), () => world.RemoveComponent<Frozen>(frozen), "ns/entity"));
+            list.Add(Measure("h. Remove tag (query, bulk)", "world.RemoveComponent<Frozen>(query) (chunk relabel)", N, 3, 21,
+                () => world.AddComponent<Frozen>(all), () => world.RemoveComponent<Frozen>(frozen), null, "ns/entity"));
+            list.Add(Measure("h. Add data (query, bulk)", "world.AddComponent(query, default(Rotation)) on N Pos+Vel entities (memcpy runs)", N, 3, 11,
+                null, () => world.AddComponent(all, default(Rotation)), () => world.RemoveComponent<Rotation>(rotated), "ns/entity"));
+            list.Add(Measure("h. Remove data (query, bulk)", "world.RemoveComponent<Rotation>(query) (memcpy runs)", N, 3, 11,
+                () => world.AddComponent(all, default(Rotation)), () => world.RemoveComponent<Rotation>(rotated), null, "ns/entity"));
+            world.Dispose();
+        }
         return list;
     }
 

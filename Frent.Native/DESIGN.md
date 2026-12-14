@@ -67,6 +67,8 @@ public unsafe struct NativeWorld : IDisposable             // handle over a nati
     public Entity CreateEntity<T1>(in T1 c1) where T1 : unmanaged;                       // ... up to <T1..T4>
     public void DestroyEntity(Entity entity);
     public void DestroyEntities(NativeQuery query);                                   // bulk by query
+    public void AddComponent<T>(NativeQuery query, in T value) where T : unmanaged;     // bulk by query (also zeroed / ComponentType overloads)
+    public void RemoveComponent<T>(NativeQuery query) where T : unmanaged;              // bulk by query
     public bool Exists(Entity entity);
 
     // components (main thread; structural ones move the entity between archetypes)
@@ -107,7 +109,7 @@ public unsafe struct NativeQuery                         // blittable; valid unt
 public unsafe struct ChunkView                           // what a job sees for one chunk
 {
     public int Count;
-    public Entity* Entities;
+    public ChunkEntities Entities;                       // Entities[row] -> Entity; Entities.Indices -> int* index column
     public T* GetComponents<T>(ComponentType type) where T : unmanaged;   // null if absent
     public bool Has(ComponentType type);
     public bool DidChange(ComponentType type, uint sinceVersion);        // per-chunk, per-column change version
@@ -144,28 +146,42 @@ public unsafe struct EntityCommandBuffer : IDisposable    // record structural c
 ## Storage model
 
 * Chunks are 16 KiB native blocks (constant `Chunk.Size`). An archetype computes its per-chunk capacity from the sum of
-  its component sizes plus 8 bytes per entity; columns are laid out struct-of-arrays inside the chunk, each column start
-  aligned to 16 bytes (64 when the column is large enough).
+  its component sizes plus 4 bytes per entity (no fixed row cap); columns are laid out struct-of-arrays inside the chunk,
+  each column start aligned to 16 bytes (64 when the column is large enough).
 * Per chunk header: count, capacity, archetype pointer, per-column change versions, index in archetype's chunk list.
-* Entity table: one 12-byte record per entity slot `{ Chunk* chunk; ushort indexInChunk... }` or
-  `{ int archetypeChunkIndex; int indexInChunk; int version }` — implementer's choice, documented; free list for reuse.
-* Removal is swap-back within the chunk; empty chunks go to a per-world free chunk pool.
-* Archetype lookup by a sorted type-index set hash; add/remove edges cached per archetype in native hash maps.
-* Tag components (size 0) take no column space but participate in archetype identity.
+* Entity table: one 8-byte record per entity slot `{ uint location (chunk id 20 bits | row 12 bits); int version }`;
+  the chunk stores only the 4-byte entity index per row. The public `Entity` handle stays 64-bit (32-bit index +
+  32-bit version) so versions do not wrap in practice. Free list for reuse.
+* Removal moves the archetype's last row into the hole (only the last chunk is ever partial); empty chunks go to a
+  per-world free chunk pool, released on an explicit trim.
+* Archetype lookup by a sorted type-index set hash; add/remove edges found in O(1) through dense per-archetype arrays by
+  type index (hash map fallback for large indices), each with a precomputed column copy plan.
+* Tag components (size 0) take no column space but participate in archetype identity. Archetypes that differ only by
+  tags have byte-identical chunk layouts, so whole-query tag changes relabel chunks instead of moving rows.
+* Bulk APIs work on whole chunks: bulk create clears column ranges, destroy-by-query returns whole chunks to the pool,
+  add/remove-by-query relabels (same layout) or copies contiguous runs (one memcpy per column per run).
 
 ## Memory target
 
-Per entity: payload + 8 bytes (entity id in chunk) + 12 bytes (entity table) ≈ payload + 20 bytes,
+Per entity: payload + 4 bytes (entity index in chunk) + 8 bytes (entity table) ≈ payload + 12 bytes,
 versus managed Frent at roughly payload + 24–40 bytes plus GC headroom.
 
 ## As built (implementation notes and deviations)
 
 This section records the choices made while implementing the contract above. See README.md for usage.
 
-* **Entity table**: 12-byte records `{ int ChunkId; int IndexInChunk; int Version }`. A free slot stores the *negated*
-  next version (live versions are 1..int.MaxValue), so a single compare checks liveness and version. Free slot indices
-  live on a separate free stack (4 bytes per freed slot, allocated only once entities are destroyed) instead of an
-  intrusive list, so bulk creation from freed slots has no dependent loads.
+* **Entity table**: 8-byte records `{ uint Location; int Version }`, with `Location = chunkId << 12 | row`. 12 row bits
+  cover the largest chunk (at most 4,064 rows of 4 bytes); 20 chunk-id bits allow 1,048,576 chunks (16 GiB of chunk
+  memory) per world, and creating more throws. Location and version are interleaved in one table rather than two
+  parallel arrays, so a random `Get` costs one cache miss for the record. A free slot stores the *negated* next version
+  (live versions are 1..int.MaxValue), so a single compare checks liveness and version. Free slot indices live on a
+  separate free stack (4 bytes per freed slot, allocated only once entities are destroyed) instead of an intrusive list,
+  so bulk creation from freed slots has no dependent loads.
+* **Entity column**: chunks store the 4-byte entity index per row, not the 8-byte `Entity`. `ChunkView.Entities` is a
+  `ChunkEntities` struct (index column pointer + entity table pointer) whose indexer builds the `Entity` from the index
+  and the version in the table; `Entities.Indices` is the raw `int*` column. `ForEachWithEntity` does the same per row.
+  This is a breaking change from the earlier `Entity* Entities`; code that indexes `chunk.Entities[i]` or uses `var`
+  compiles unchanged.
 * **Chunk table**: `ChunkSlot { Chunk*, Archetype* }` (16 bytes per chunk) indexed by chunk id, so a random
   `Get`/lookup never touches the chunk header.
 * **Swap-back is archetype-wide**: a removed row is filled with the archetype's last row (possibly from another chunk),
@@ -177,10 +193,25 @@ This section records the choices made while implementing the contract above. See
 * **Allocator**: `NativeAllocator` is a pair of `delegate* unmanaged[Cdecl]` function pointers stored in the world and
   in every command buffer; `NativeWorld.Create(capacity, allocator)` takes a custom one (Unity glue can pass Burst function
   pointers over `UnsafeUtility.Malloc/Free`). `NativeAllocator.DefaultLiveBytes` tracks the default allocator.
-* **Archetype edges** cache a column copy plan (`dst offset, src offset, size` per shared column) next to the target.
-* **Columns**: entity column then components in ascending type index; each column aligned to 16 bytes, 64 bytes when the
-  column is at least 1 KiB, or the component's alignment when larger. Per-column change versions sit right after the
-  64-byte chunk header.
+* **Archetype edges** cache a column copy plan (`dst offset, src offset, size` per shared column) next to the target,
+  plus the offset of the column the target adds and a same-layout flag. Each archetype has two dense edge arrays
+  (add, remove) indexed by type index for the first 256 type indices (bounded by the types registered when the
+  archetype was created), so a structural change finds its edge with one load; larger type indices fall back to a
+  per-archetype hash map.
+* **Chunk layout and tags**: the per-chunk change-version slots are rounded up to 16, so archetypes whose types differ
+  only by tags (up to 16 types per archetype) get the same entity-column offset, capacity and data-column offsets. An
+  edge between two such archetypes is marked same-layout.
+* **Bulk add/remove by query** (`NativeWorld.AddComponent/RemoveComponent(NativeQuery, ...)`): the matching archetypes
+  are snapshotted first (moves can create archetypes that match). For each archetype that needs the change: on a
+  same-layout edge every chunk is relabelled (header, chunk table entry, change versions) without touching rows or entity
+  locations; if the destination already had a partial chunk, rows move from the emptier of the two partial chunks into
+  the fuller one so only the last chunk stays partial. Otherwise source chunks are drained in order into the
+  destination's tail in contiguous runs, one memcpy per shared column plus a clear or fill of the new column, and each
+  drained source chunk goes straight back to the pool (peak extra memory is one chunk). Entities that already have the
+  added type stay put; a non-null value overwrites theirs, like a per-entity add of a present component.
+* **Columns**: entity index column then components in ascending type index; each column aligned to 16 bytes, 64 bytes when the
+  column is at least 1 KiB, or the component's alignment when larger. Per-column change versions (granules of 16 slots,
+  64 bytes) sit right after the 64-byte chunk header. For Position + Velocity (24 B) a chunk holds 576 rows.
 * **Change versions**: structural changes, `SetComponent`, `ForEach`/`ForEachWithEntity` (for the columns they pass by ref),
   `ComponentLookup.SetComponent` and `ChunkView.MarkChanged` bump versions. `GetComponent` (ref), the lookup indexer and
   `ChunkView.GetComponents` do not; call `MarkChanged` after writing through raw pointers.
@@ -198,3 +229,4 @@ This section records the choices made while implementing the contract above. See
 * **ScheduleParallel**: one pooled runner per job type, `ThreadPool.UnsafeQueueUserWorkItem(IThreadPoolWorkItem)` on .NET
   Core 3+ (allocation-free); on netstandard2.1 it uses `WaitCallback`, which allocates one small object per helper.
   The caller works too and then waits for every helper to finish. Exceptions are rethrown as `AggregateException`.
+  The runner's wait event is made to allocate its lock once at construction, so later runs never allocate.
