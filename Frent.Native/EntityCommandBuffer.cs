@@ -355,6 +355,10 @@ namespace Frent.Native
         /// <summary>Ops that never change an entity's archetype: a buffer made of only these plays in place, with no grouping.</summary>
         private const int InPlaceOps = (1 << OpSet) | (1 << OpSetEnabled) | (1 << OpAppend);
         public const int TypedHeader = 13;
+        /// <summary>OpMask bit of a slot that recorded a shared or chunk component command (no in-place fast path).</summary>
+        public const int SpecialKindBit = 1 << 20;
+        /// <summary>Bit 7 of a typed command's op byte: the type is a shared or chunk component (alignment needs bits 4..6).</summary>
+        public const int SpecialKindFlag = 0x80;
         private const int MaxPending = 256;
 
         public static EcbData* Create(in NativeAllocator alloc)
@@ -461,10 +465,10 @@ namespace Frent.Native
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void End(EcbSlot* s, int slot, int op)
+        private static void End(EcbSlot* s, int slot, int op, int extraMask = 0)
         {
             s->Commands++;
-            s->OpMask |= 1 << op;
+            s->OpMask |= (1 << op) | extraMask;
             if (IsLane(slot)) Volatile.Write(ref s->Lock, 0); // release
         }
 
@@ -532,14 +536,18 @@ namespace Frent.Native
         {
             if (type.TypeIndex <= 0 | type.TypeIndex > ushort.MaxValue) ThrowInvalidType();
             if (type.IsBuffer && (op == OpAdd || op == OpSet)) ThrowBufferValue();
-            int payload = op == OpAdd || op == OpSet ? type.Size : 0;
+            // shared and chunk components carry their value (ElementSize bytes); they have no per-entity column (Size 0)
+            int special = (type.Info & (ComponentType.FlagShared | ComponentType.FlagChunk)) != 0 ? SpecialKindBit : 0;
+            int valueSize = special != 0 ? type.ElementSize : type.Size;
+            if (valueSize > ushort.MaxValue) ThrowInvalidType();
+            int payload = op == OpAdd || op == OpSet ? valueSize : 0;
             byte* p = Begin(d, slot, sortKey, TypedHeader + payload, out EcbSlot* s);
-            *p = (byte)(op | (Log2(type.Alignment) << 4));
+            *p = (byte)(op | (Log2(type.Alignment) << 4) | (special != 0 ? SpecialKindFlag : 0));
             *(Entity*)(p + 1) = e;
             *(ushort*)(p + 9) = (ushort)type.TypeIndex;
-            *(ushort*)(p + 11) = (ushort)type.Size;
+            *(ushort*)(p + 11) = (ushort)valueSize; // Add/Set: SizeOf() skips the payload by this field
             if (payload > 0) Mem.CopySmall(p + TypedHeader, value, payload);
-            End(s, slot, op);
+            End(s, slot, op, special); // shared and chunk commands never take the in-place (set-only) fast path
         }
 
         /// <summary>Set-enabled: the typed header without payload; the state rides in the op byte's high bits.</summary>
@@ -597,7 +605,11 @@ namespace Frent.Native
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static ComponentType TypeOf(byte* p)
-            => new ComponentType(*(ushort*)(p + 9), *(ushort*)(p + 11), 1 << (*p >> 4));
+        {
+            // playback is main-thread: a shared or chunk component command takes the registry's full type (with its kind)
+            if ((*p & SpecialKindFlag) != 0) return TypeRegistry.Get(*(ushort*)(p + 9));
+            return new ComponentType(*(ushort*)(p + 9), *(ushort*)(p + 11), 1 << ((*p >> 4) & 7));
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int SizeOf(byte* p)

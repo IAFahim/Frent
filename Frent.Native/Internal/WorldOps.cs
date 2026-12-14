@@ -189,7 +189,7 @@ namespace Frent.Native
 
         // ------------------------------------------------------------------ archetypes
 
-        private static int HashTypes(ComponentType* sorted, int count)
+        private static int HashTypes(ComponentType* sorted, int count, int* sharedValues)
         {
             uint h = 0x811C9DC5u ^ (uint)count;
             for (int i = 0; i < count; i++)
@@ -197,6 +197,13 @@ namespace Frent.Native
                 h ^= (uint)sorted[i].TypeIndex;
                 h *= 0x01000193u;
                 h ^= h >> 15;
+                // a shared value index > 0 (0 = default, -1 = not shared) makes a distinct archetype
+                if (sharedValues != null && sharedValues[i] > 0)
+                {
+                    h ^= (uint)sharedValues[i] * 0x9E3779B1u;
+                    h *= 0x01000193u;
+                    h ^= h >> 13;
+                }
             }
             int r = (int)h;
             return r == IntMap.EmptyKey ? 0 : r;
@@ -225,9 +232,15 @@ namespace Frent.Native
             return GetOrCreateArchetypeSorted(w, sorted, count);
         }
 
-        public static ArchetypeData* GetOrCreateArchetypeSorted(WorldData* w, ComponentType* sorted, int count)
+        /// <summary>
+        /// Finds or creates the archetype for a sorted type set. <paramref name="sharedValues"/> (parallel to
+        /// <paramref name="sorted"/>, may be null = every shared component at its default value 0; entries of non-shared
+        /// columns are ignored) gives the shared value index of each shared column. Archetypes with the same types but
+        /// different shared values are distinct, which is what groups entities into chunks by shared value.
+        /// </summary>
+        public static ArchetypeData* GetOrCreateArchetypeSorted(WorldData* w, ComponentType* sorted, int count, int* sharedValues = null)
         {
-            int hash = HashTypes(sorted, count);
+            int hash = HashTypes(sorted, count, sharedValues);
             if (w->ArchetypeByHash.TryGet(hash, out long first))
             {
                 int idx = (int)first;
@@ -240,6 +253,7 @@ namespace Frent.Native
                         for (int i = 0; i < count; i++)
                         {
                             if (a->Types[i] != sorted[i].TypeIndex) { same = false; break; }
+                            if (a->SharedValues[i] >= 0 && a->SharedValues[i] != SharedValueAt(sharedValues, i)) { same = false; break; }
                         }
                         if (same) return a;
                     }
@@ -247,13 +261,17 @@ namespace Frent.Native
                 }
             }
 
-            ArchetypeData* created = CreateArchetype(w, sorted, count, hash);
+            ArchetypeData* created = CreateArchetype(w, sorted, count, hash, sharedValues);
             created->NextSameHash = (int)(w->ArchetypeByHash.TryGet(hash, out long prev) ? prev : -1);
             w->ArchetypeByHash.Set(w->Allocator, hash, created->Index);
             return created;
         }
 
-        private static ArchetypeData* CreateArchetype(WorldData* w, ComponentType* sorted, int count, int hash)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int SharedValueAt(int* sharedValues, int i)
+            => sharedValues == null || sharedValues[i] < 0 ? 0 : sharedValues[i];
+
+        private static ArchetypeData* CreateArchetype(WorldData* w, ComponentType* sorted, int count, int hash, int* sharedValues)
         {
             int maxType = count == 0 ? 0 : sorted[count - 1].TypeIndex;
             int lookupLen = Math.Max(TypeRegistry.Count, maxType) + 1;
@@ -261,20 +279,23 @@ namespace Frent.Native
             int maskWords = (maxType >> 6) + 1;
             int dataCols = 0, enableCols = 0, bufferCols = 0;
             int* infos = stackalloc int[count == 0 ? 1 : count];
+            int* sizes = stackalloc int[count == 0 ? 1 : count];
             for (int i = 0; i < count; i++)
             {
-                if (sorted[i].Size > 0) dataCols++;
                 // the registry is authoritative (command buffers rebuild ComponentType values without the kind flags)
                 infos[i] = TypeRegistry.GetInfo(sorted[i].TypeIndex);
+                // shared and chunk components never take a per-entity column
+                sizes[i] = (infos[i] & (ComponentType.FlagShared | ComponentType.FlagChunk)) != 0 ? 0 : sorted[i].Size;
+                if (sizes[i] > 0) dataCols++;
                 if ((infos[i] & ComponentType.FlagEnableable) != 0) enableCols++;
                 if ((infos[i] & ComponentType.FlagBuffer) != 0) bufferCols++;
             }
 
-            // one block: header + 2 dense edge arrays + 6 int arrays [count] + DataColumns + EnableColumns + BufferColumns
+            // one block: header + 2 dense edge arrays + 7 int arrays [count] + DataColumns + EnableColumns + BufferColumns
             // + 2 int arrays [lookupLen] + mask
             long bytes = Mem.AlignUp(sizeof(ArchetypeData), 16)
                 + 2L * denseLen * sizeof(void*)
-                + 6L * count * sizeof(int) + (long)(dataCols + enableCols + bufferCols) * sizeof(int)
+                + 7L * count * sizeof(int) + (long)(dataCols + enableCols + bufferCols) * sizeof(int)
                 + 2L * lookupLen * sizeof(int)
                 + 8 + (long)maskWords * sizeof(ulong);
             var a = (ArchetypeData*)Mem.AllocZeroed(w->Allocator, bytes, 64);
@@ -290,6 +311,7 @@ namespace Frent.Native
             a->Offsets = (int*)p; p += count * sizeof(int);
             a->Infos = (int*)p; p += count * sizeof(int);
             a->EnableSlot = (int*)p; p += count * sizeof(int);
+            a->SharedValues = (int*)p; p += count * sizeof(int);
             a->DataColumns = (int*)p; p += dataCols * sizeof(int);
             a->EnableColumns = (int*)p; p += enableCols * sizeof(int);
             a->BufferColumns = (int*)p; p += bufferCols * sizeof(int);
@@ -312,14 +334,17 @@ namespace Frent.Native
             for (int i = 0; i < count; i++)
             {
                 a->Types[i] = sorted[i].TypeIndex;
-                a->Sizes[i] = sorted[i].Size;
+                a->Sizes[i] = sizes[i];
                 a->Aligns[i] = sorted[i].Alignment;
                 a->Infos[i] = infos[i];
                 a->EnableSlot[i] = -1;
+                a->SharedValues[i] = -1;
                 if ((infos[i] & ComponentType.FlagEnableable) != 0) { a->EnableSlot[i] = en; a->EnableColumns[en++] = i; }
                 if ((infos[i] & ComponentType.FlagBuffer) != 0) a->BufferColumns[bu++] = i;
-                rowSize += sorted[i].Size;
-                if (sorted[i].Size > 0) a->DataColumns[d++] = i;
+                if ((infos[i] & ComponentType.FlagShared) != 0) { a->SharedValues[i] = SharedValueAt(sharedValues, i); a->SharedCount++; }
+                if ((infos[i] & ComponentType.FlagChunk) != 0) a->ChunkColumnCount++;
+                rowSize += sizes[i];
+                if (sizes[i] > 0) a->DataColumns[d++] = i;
                 a->Mask[sorted[i].TypeIndex >> 6] |= 1UL << (sorted[i].TypeIndex & 63);
             }
             for (int i = 0; i < lookupLen; i++)
@@ -328,7 +353,28 @@ namespace Frent.Native
                 a->ColumnByType[i] = -1;
             }
 
-            a->EntityOffset = ChunkHeader.VersionsOffset + VersionSlots(count) * sizeof(uint);
+            // chunk component values: one per chunk, between the change-version slots and the entity column
+            int chunkData = ChunkHeader.VersionsOffset + VersionSlots(count) * sizeof(uint);
+            a->ChunkDataOffset = chunkData;
+            if (a->ChunkColumnCount > 0)
+            {
+                int cur = chunkData;
+                for (int i = 0; i < count; i++)
+                {
+                    if ((infos[i] & ComponentType.FlagChunk) == 0) continue;
+                    int al = sorted[i].Alignment < 16 ? 16 : sorted[i].Alignment;
+                    cur = Mem.AlignUp(cur, al);
+                    a->Offsets[i] = cur;
+                    cur += (int)((uint)infos[i] >> 8);
+                }
+                a->ChunkDataBytes = Mem.AlignUp(cur, 16) - chunkData;
+            }
+            a->EntityOffset = chunkData + a->ChunkDataBytes;
+            if (a->EntityOffset + 2 * sizeof(int) > ChunkSize)
+            {
+                Mem.Free(w->Allocator, a, bytes, 64);
+                throw new ArgumentException("Chunk component values do not fit into a 16 KiB chunk.");
+            }
             int available = ChunkSize - a->EntityOffset;
             int cap = available / rowSize;
             while (cap > 0 && !Layout(a, cap, apply: false)) cap--;
@@ -373,7 +419,8 @@ namespace Frent.Native
                 int size = a->Sizes[i];
                 if (size == 0)
                 {
-                    if (apply) a->Offsets[i] = a->EntityOffset;
+                    // tags and shared components point at the entity column; chunk components keep their value offset
+                    if (apply && (a->Infos[i] & ComponentType.FlagChunk) == 0) a->Offsets[i] = a->EntityOffset;
                     continue;
                 }
                 int colBytes = size * cap;
@@ -431,19 +478,22 @@ namespace Frent.Native
             if (n + 1 > MaxComponentsPerArchetype) throw new InvalidOperationException("Too many component types for one archetype.");
             if (type.TypeIndex <= 0) throw new ArgumentException("Invalid component type (TypeIndex 0).");
             ComponentType* types = stackalloc ComponentType[n + 1];
+            int* shared = stackalloc int[n + 1];
             int k = 0;
             bool inserted = false;
             for (int i = 0; i < n; i++)
             {
                 if (!inserted && type.TypeIndex < src->Types[i])
                 {
+                    shared[k] = 0; // a newly added shared component starts at its default value
                     types[k++] = type;
                     inserted = true;
                 }
+                shared[k] = src->SharedValues[i];
                 types[k++] = GetComponentType(src, i);
             }
-            if (!inserted) types[k++] = type;
-            ArchetypeData* dst = GetOrCreateArchetypeSorted(w, types, k);
+            if (!inserted) { shared[k] = 0; types[k++] = type; }
+            ArchetypeData* dst = GetOrCreateArchetypeSorted(w, types, k, shared);
             LinkEdges(w, src, dst, type.TypeIndex);
             return FindEdge(src->AddEdgesDense, src->DenseEdgeLength, ref src->AddEdges, type.TypeIndex);
         }
@@ -467,13 +517,17 @@ namespace Frent.Native
         {
             int n = src->TypeCount;
             ComponentType* types = stackalloc ComponentType[n == 0 ? 1 : n];
+            int* shared = stackalloc int[n == 0 ? 1 : n];
             int k = 0;
             for (int i = 0; i < n; i++)
             {
                 if (src->Types[i] != type.TypeIndex)
+                {
+                    shared[k] = src->SharedValues[i];
                     types[k++] = GetComponentType(src, i);
+                }
             }
-            ArchetypeData* dst = GetOrCreateArchetypeSorted(w, types, k);
+            ArchetypeData* dst = GetOrCreateArchetypeSorted(w, types, k, shared);
             LinkEdges(w, dst, src, type.TypeIndex);
             return FindEdge(src->RemoveEdgesDense, src->DenseEdgeLength, ref src->RemoveEdges, type.TypeIndex);
         }
@@ -481,7 +535,9 @@ namespace Frent.Native
         /// <summary>Creates both edges between <paramref name="small"/> and <paramref name="big"/> = small + type.</summary>
         private static void LinkEdges(WorldData* w, ArchetypeData* small, ArchetypeData* big, int typeIndex)
         {
-            if (FindEdge(small->AddEdgesDense, small->DenseEdgeLength, ref small->AddEdges, typeIndex) == null)
+            // adding a shared component lands on its default value, so only a big archetype at value 0 is small's add target
+            bool addTarget = big->SharedValues[ColumnOf(big, typeIndex)] <= 0;
+            if (addTarget && FindEdge(small->AddEdgesDense, small->DenseEdgeLength, ref small->AddEdges, typeIndex) == null)
                 StoreEdge(w, small->AddEdgesDense, small->DenseEdgeLength, ref small->AddEdges, typeIndex, BuildEdge(w, small, big));
             if (FindEdge(big->RemoveEdgesDense, big->DenseEdgeLength, ref big->RemoveEdges, typeIndex) == null)
                 StoreEdge(w, big->RemoveEdgesDense, big->DenseEdgeLength, ref big->RemoveEdges, typeIndex, BuildEdge(w, big, small));
@@ -539,6 +595,7 @@ namespace Frent.Native
                 && src->DataColumnCount == dst->DataColumnCount && count == dst->DataColumnCount;
             for (int i = 0; same && i < count; i++)
                 same = e->Copies[i].DstOffset == e->Copies[i].SrcOffset;
+            same = same && SameChunkData(src, dst);
             // enable bitsets must line up too (an enableable tag adds one)
             same = same && src->EnableableCount == dst->EnableableCount
                 && (src->EnableableCount == 0 || src->EnableOffset == dst->EnableOffset && src->EnableBitsOffset == dst->EnableBitsOffset);
@@ -546,6 +603,19 @@ namespace Frent.Native
                 same = src->Types[src->EnableColumns[i]] == dst->Types[dst->EnableColumns[i]];
             e->SameLayout = same ? 1 : 0;
             return e;
+        }
+
+        /// <summary>True when both archetypes have the same chunk components at the same offsets (or none).</summary>
+        private static bool SameChunkData(ArchetypeData* src, ArchetypeData* dst)
+        {
+            if (src->ChunkColumnCount != dst->ChunkColumnCount || src->ChunkDataBytes != dst->ChunkDataBytes) return false;
+            if (src->ChunkColumnCount == 0) return true;
+            for (int i = 0; i < dst->TypeCount; i++)
+            {
+                if ((dst->Infos[i] & ComponentType.FlagChunk) == 0) continue;
+                if (OffsetOf(src, dst->Types[i]) != dst->Offsets[i]) return false;
+            }
+            return true;
         }
 
         /// <summary>Archetype for CreateEntity&lt;T1..T4&gt;: direct-mapped cache keyed by the packed (unsorted) type indices.</summary>
@@ -622,6 +692,7 @@ namespace Frent.Native
             c->IndexInArchetype = a->ChunkCount;
             MarkAllChanged(c, a->TypeCount, w->GlobalVersion);
             if (a->EnableableCount != 0) EnableOps.InitChunk(a, c);
+            if (a->ChunkDataBytes != 0) Mem.Clear((byte*)c + a->ChunkDataOffset, a->ChunkDataBytes); // chunk components start at default
             w->ChunkTable[c->ChunkId].Chunk = c;
             w->ChunkTable[c->ChunkId].Archetype = a;
 
