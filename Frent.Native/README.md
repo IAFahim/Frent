@@ -90,6 +90,35 @@ ecb.Dispose();
 world.Dispose();   // frees every chunk, table and query
 ```
 
+## Typed queries
+
+`world.Query<T1, ...>()` (one to four types) builds a `NativeQuery<T1, ...>` that knows the types it hands out. Per-entity
+jobs then need no type arguments, and `Chunks` gives typed spans over runs of matching rows.
+
+```csharp
+NativeQuery<Position, Velocity> moving = world.Query<Position, Velocity>().Without<Frozen>().Build();
+
+moving.ForEach(new Move { Dt = 1 / 60f });            // same as moving.Query.ForEach<Move, Position, Velocity>(ref job)
+moving.ScheduleParallelForEach(new Move { Dt = 1 / 60f });
+JobHandle h = moving.ScheduleForEach(new Move { Dt = 1 / 60f });
+
+foreach (var (pos, vel) in moving.Chunks)             // Span<Position>, Span<Velocity> of equal length
+    for (int i = 0; i < pos.Length; i++) pos[i].X += vel[i].X;
+
+foreach (var run in moving.Chunks)                    // the run also gives entities and its chunk
+    for (int i = 0; i < run.Length; i++) Use(run.EntityAt(i), ref run.Span1[i]);
+```
+
+* A run is a stretch of consecutive rows in one chunk that pass the query's enabled-state constraints and change filter,
+  so the loop body needs no checks. Each visited chunk's columns of the query's types are marked changed, like `ForEach`.
+* The builder takes the same filters as `QueryBuilder` (`With`, `Without`, `WithAny`, `WithDisabled`, `WithPresent`,
+  `WithChangeFilter`, shared components, options). `With<T>()` on a typed builder adds a filter only.
+* `NativeQuery<...>` is one handle wide and converts to `NativeQuery` for every other API. `WithChangeVersion`,
+  `WithSharedComponentFilter` and `WithoutFilter` return typed copies. `new NativeQuery<T>(query)` wraps an untyped query
+  and checks that it requires each type.
+* `Chunks` runs on the main thread and only over plain data columns (no tags, buffers, shared or chunk components); use
+  `ForEach` for buffers. No structural change may happen while it enumerates.
+
 ## Enableable components and dynamic buffers
 
 ```csharp
