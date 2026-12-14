@@ -23,13 +23,28 @@ namespace Frent.Native
                 filter = &scratch.Filter;
                 mask = scratch.Mask;
             }
-            int c = Space.FindChunk(start);
-            while (start < end)
+            ArchetypeData* resolved = null; // archetype the filter was last resolved for
+            bool byChunk = Space.Starts == null;
+            int c = byChunk ? start : Space.FindChunk(start);
+            int at = start; // next flat entity index (entity ranges)
+            while (byChunk ? c < end : at < end)
             {
                 ChunkHeader* chunk = Space.Chunks[c];
-                int cs = Space.Starts[c];
-                int ce = Space.Starts[c + 1];
-                int stop = end < ce ? end : ce;
+                int first, last;
+                if (byChunk)
+                {
+                    first = 0;
+                    last = chunk->Count;
+                }
+                else
+                {
+                    int cs = Space.Starts[c];
+                    int ce = Space.Starts[c + 1];
+                    int stop = end < ce ? end : ce;
+                    first = at - cs;
+                    last = stop - cs;
+                    at = stop;
+                }
                 ArchetypeData* a = chunk->Archetype;
                 int col1 = WorldOps.ColumnOf(a, Type1);
                 if (col1 >= 0)
@@ -37,7 +52,11 @@ namespace Frent.Native
                     bool masked = false, skip = false;
                     if (filter != null && (a->EnableableCount | Query->ChangeCount) != 0)
                     {
-                        EnableOps.Resolve(Query, a, filter, Since);
+                        if (a != resolved)
+                        {
+                            EnableOps.Resolve(Query, a, filter, Since);
+                            resolved = a;
+                        }
                         int r = EnableOps.Evaluate(filter, a, chunk, mask);
                         skip = r == 0;
                         masked = r > 0;
@@ -48,7 +67,6 @@ namespace Frent.Native
                         WorldData* world = a->World;
                         byte* p1 = cb + a->Offsets[col1];
                         int s1 = a->Sizes[col1];
-                        int last = stop - cs, first = start - cs;
                         int pos = first, runStart = first, runEnd = last;
                         bool more = !masked || EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
                         while (more)
@@ -60,7 +78,6 @@ namespace Frent.Native
                         versions[col1] = Version;
                     }
                 }
-                start = stop;
                 c++;
             }
         }
@@ -87,13 +104,28 @@ namespace Frent.Native
                 filter = &scratch.Filter;
                 mask = scratch.Mask;
             }
-            int c = Space.FindChunk(start);
-            while (start < end)
+            ArchetypeData* resolved = null; // archetype the filter was last resolved for
+            bool byChunk = Space.Starts == null;
+            int c = byChunk ? start : Space.FindChunk(start);
+            int at = start; // next flat entity index (entity ranges)
+            while (byChunk ? c < end : at < end)
             {
                 ChunkHeader* chunk = Space.Chunks[c];
-                int cs = Space.Starts[c];
-                int ce = Space.Starts[c + 1];
-                int stop = end < ce ? end : ce;
+                int first, last;
+                if (byChunk)
+                {
+                    first = 0;
+                    last = chunk->Count;
+                }
+                else
+                {
+                    int cs = Space.Starts[c];
+                    int ce = Space.Starts[c + 1];
+                    int stop = end < ce ? end : ce;
+                    first = at - cs;
+                    last = stop - cs;
+                    at = stop;
+                }
                 ArchetypeData* a = chunk->Archetype;
                 int col1 = WorldOps.ColumnOf(a, Type1);
                 int col2 = WorldOps.ColumnOf(a, Type2);
@@ -102,7 +134,11 @@ namespace Frent.Native
                     bool masked = false, skip = false;
                     if (filter != null && (a->EnableableCount | Query->ChangeCount) != 0)
                     {
-                        EnableOps.Resolve(Query, a, filter, Since);
+                        if (a != resolved)
+                        {
+                            EnableOps.Resolve(Query, a, filter, Since);
+                            resolved = a;
+                        }
                         int r = EnableOps.Evaluate(filter, a, chunk, mask);
                         skip = r == 0;
                         masked = r > 0;
@@ -115,7 +151,6 @@ namespace Frent.Native
                         int s1 = a->Sizes[col1];
                         byte* p2 = cb + a->Offsets[col2];
                         int s2 = a->Sizes[col2];
-                        int last = stop - cs, first = start - cs;
                         int pos = first, runStart = first, runEnd = last;
                         bool more = !masked || EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
                         while (more)
@@ -128,7 +163,6 @@ namespace Frent.Native
                         versions[col2] = Version;
                     }
                 }
-                start = stop;
                 c++;
             }
         }
@@ -156,13 +190,28 @@ namespace Frent.Native
                 filter = &scratch.Filter;
                 mask = scratch.Mask;
             }
-            int c = Space.FindChunk(start);
-            while (start < end)
+            ArchetypeData* resolved = null; // archetype the filter was last resolved for
+            bool byChunk = Space.Starts == null;
+            int c = byChunk ? start : Space.FindChunk(start);
+            int at = start; // next flat entity index (entity ranges)
+            while (byChunk ? c < end : at < end)
             {
                 ChunkHeader* chunk = Space.Chunks[c];
-                int cs = Space.Starts[c];
-                int ce = Space.Starts[c + 1];
-                int stop = end < ce ? end : ce;
+                int first, last;
+                if (byChunk)
+                {
+                    first = 0;
+                    last = chunk->Count;
+                }
+                else
+                {
+                    int cs = Space.Starts[c];
+                    int ce = Space.Starts[c + 1];
+                    int stop = end < ce ? end : ce;
+                    first = at - cs;
+                    last = stop - cs;
+                    at = stop;
+                }
                 ArchetypeData* a = chunk->Archetype;
                 int col1 = WorldOps.ColumnOf(a, Type1);
                 int col2 = WorldOps.ColumnOf(a, Type2);
@@ -172,7 +221,11 @@ namespace Frent.Native
                     bool masked = false, skip = false;
                     if (filter != null && (a->EnableableCount | Query->ChangeCount) != 0)
                     {
-                        EnableOps.Resolve(Query, a, filter, Since);
+                        if (a != resolved)
+                        {
+                            EnableOps.Resolve(Query, a, filter, Since);
+                            resolved = a;
+                        }
                         int r = EnableOps.Evaluate(filter, a, chunk, mask);
                         skip = r == 0;
                         masked = r > 0;
@@ -187,7 +240,6 @@ namespace Frent.Native
                         int s2 = a->Sizes[col2];
                         byte* p3 = cb + a->Offsets[col3];
                         int s3 = a->Sizes[col3];
-                        int last = stop - cs, first = start - cs;
                         int pos = first, runStart = first, runEnd = last;
                         bool more = !masked || EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
                         while (more)
@@ -201,7 +253,6 @@ namespace Frent.Native
                         versions[col3] = Version;
                     }
                 }
-                start = stop;
                 c++;
             }
         }
@@ -230,13 +281,28 @@ namespace Frent.Native
                 filter = &scratch.Filter;
                 mask = scratch.Mask;
             }
-            int c = Space.FindChunk(start);
-            while (start < end)
+            ArchetypeData* resolved = null; // archetype the filter was last resolved for
+            bool byChunk = Space.Starts == null;
+            int c = byChunk ? start : Space.FindChunk(start);
+            int at = start; // next flat entity index (entity ranges)
+            while (byChunk ? c < end : at < end)
             {
                 ChunkHeader* chunk = Space.Chunks[c];
-                int cs = Space.Starts[c];
-                int ce = Space.Starts[c + 1];
-                int stop = end < ce ? end : ce;
+                int first, last;
+                if (byChunk)
+                {
+                    first = 0;
+                    last = chunk->Count;
+                }
+                else
+                {
+                    int cs = Space.Starts[c];
+                    int ce = Space.Starts[c + 1];
+                    int stop = end < ce ? end : ce;
+                    first = at - cs;
+                    last = stop - cs;
+                    at = stop;
+                }
                 ArchetypeData* a = chunk->Archetype;
                 int col1 = WorldOps.ColumnOf(a, Type1);
                 int col2 = WorldOps.ColumnOf(a, Type2);
@@ -247,7 +313,11 @@ namespace Frent.Native
                     bool masked = false, skip = false;
                     if (filter != null && (a->EnableableCount | Query->ChangeCount) != 0)
                     {
-                        EnableOps.Resolve(Query, a, filter, Since);
+                        if (a != resolved)
+                        {
+                            EnableOps.Resolve(Query, a, filter, Since);
+                            resolved = a;
+                        }
                         int r = EnableOps.Evaluate(filter, a, chunk, mask);
                         skip = r == 0;
                         masked = r > 0;
@@ -264,7 +334,6 @@ namespace Frent.Native
                         int s3 = a->Sizes[col3];
                         byte* p4 = cb + a->Offsets[col4];
                         int s4 = a->Sizes[col4];
-                        int last = stop - cs, first = start - cs;
                         int pos = first, runStart = first, runEnd = last;
                         bool more = !masked || EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
                         while (more)
@@ -279,7 +348,6 @@ namespace Frent.Native
                         versions[col4] = Version;
                     }
                 }
-                start = stop;
                 c++;
             }
         }
@@ -305,13 +373,28 @@ namespace Frent.Native
                 filter = &scratch.Filter;
                 mask = scratch.Mask;
             }
-            int c = Space.FindChunk(start);
-            while (start < end)
+            ArchetypeData* resolved = null; // archetype the filter was last resolved for
+            bool byChunk = Space.Starts == null;
+            int c = byChunk ? start : Space.FindChunk(start);
+            int at = start; // next flat entity index (entity ranges)
+            while (byChunk ? c < end : at < end)
             {
                 ChunkHeader* chunk = Space.Chunks[c];
-                int cs = Space.Starts[c];
-                int ce = Space.Starts[c + 1];
-                int stop = end < ce ? end : ce;
+                int first, last;
+                if (byChunk)
+                {
+                    first = 0;
+                    last = chunk->Count;
+                }
+                else
+                {
+                    int cs = Space.Starts[c];
+                    int ce = Space.Starts[c + 1];
+                    int stop = end < ce ? end : ce;
+                    first = at - cs;
+                    last = stop - cs;
+                    at = stop;
+                }
                 ArchetypeData* a = chunk->Archetype;
                 int col1 = WorldOps.ColumnOf(a, Type1);
                 if (col1 >= 0)
@@ -319,7 +402,11 @@ namespace Frent.Native
                     bool masked = false, skip = false;
                     if (filter != null && (a->EnableableCount | Query->ChangeCount) != 0)
                     {
-                        EnableOps.Resolve(Query, a, filter, Since);
+                        if (a != resolved)
+                        {
+                            EnableOps.Resolve(Query, a, filter, Since);
+                            resolved = a;
+                        }
                         int r = EnableOps.Evaluate(filter, a, chunk, mask);
                         skip = r == 0;
                         masked = r > 0;
@@ -332,7 +419,6 @@ namespace Frent.Native
                         int s1 = a->Sizes[col1];
                         int* pe = (int*)(cb + a->EntityOffset);
                         EntityRecord* table = world->Entities;
-                        int last = stop - cs, first = start - cs;
                         int pos = first, runStart = first, runEnd = last;
                         bool more = !masked || EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
                         while (more)
@@ -344,7 +430,6 @@ namespace Frent.Native
                         versions[col1] = Version;
                     }
                 }
-                start = stop;
                 c++;
             }
         }
@@ -371,13 +456,28 @@ namespace Frent.Native
                 filter = &scratch.Filter;
                 mask = scratch.Mask;
             }
-            int c = Space.FindChunk(start);
-            while (start < end)
+            ArchetypeData* resolved = null; // archetype the filter was last resolved for
+            bool byChunk = Space.Starts == null;
+            int c = byChunk ? start : Space.FindChunk(start);
+            int at = start; // next flat entity index (entity ranges)
+            while (byChunk ? c < end : at < end)
             {
                 ChunkHeader* chunk = Space.Chunks[c];
-                int cs = Space.Starts[c];
-                int ce = Space.Starts[c + 1];
-                int stop = end < ce ? end : ce;
+                int first, last;
+                if (byChunk)
+                {
+                    first = 0;
+                    last = chunk->Count;
+                }
+                else
+                {
+                    int cs = Space.Starts[c];
+                    int ce = Space.Starts[c + 1];
+                    int stop = end < ce ? end : ce;
+                    first = at - cs;
+                    last = stop - cs;
+                    at = stop;
+                }
                 ArchetypeData* a = chunk->Archetype;
                 int col1 = WorldOps.ColumnOf(a, Type1);
                 int col2 = WorldOps.ColumnOf(a, Type2);
@@ -386,7 +486,11 @@ namespace Frent.Native
                     bool masked = false, skip = false;
                     if (filter != null && (a->EnableableCount | Query->ChangeCount) != 0)
                     {
-                        EnableOps.Resolve(Query, a, filter, Since);
+                        if (a != resolved)
+                        {
+                            EnableOps.Resolve(Query, a, filter, Since);
+                            resolved = a;
+                        }
                         int r = EnableOps.Evaluate(filter, a, chunk, mask);
                         skip = r == 0;
                         masked = r > 0;
@@ -401,7 +505,6 @@ namespace Frent.Native
                         int s2 = a->Sizes[col2];
                         int* pe = (int*)(cb + a->EntityOffset);
                         EntityRecord* table = world->Entities;
-                        int last = stop - cs, first = start - cs;
                         int pos = first, runStart = first, runEnd = last;
                         bool more = !masked || EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
                         while (more)
@@ -414,7 +517,6 @@ namespace Frent.Native
                         versions[col2] = Version;
                     }
                 }
-                start = stop;
                 c++;
             }
         }
@@ -442,13 +544,28 @@ namespace Frent.Native
                 filter = &scratch.Filter;
                 mask = scratch.Mask;
             }
-            int c = Space.FindChunk(start);
-            while (start < end)
+            ArchetypeData* resolved = null; // archetype the filter was last resolved for
+            bool byChunk = Space.Starts == null;
+            int c = byChunk ? start : Space.FindChunk(start);
+            int at = start; // next flat entity index (entity ranges)
+            while (byChunk ? c < end : at < end)
             {
                 ChunkHeader* chunk = Space.Chunks[c];
-                int cs = Space.Starts[c];
-                int ce = Space.Starts[c + 1];
-                int stop = end < ce ? end : ce;
+                int first, last;
+                if (byChunk)
+                {
+                    first = 0;
+                    last = chunk->Count;
+                }
+                else
+                {
+                    int cs = Space.Starts[c];
+                    int ce = Space.Starts[c + 1];
+                    int stop = end < ce ? end : ce;
+                    first = at - cs;
+                    last = stop - cs;
+                    at = stop;
+                }
                 ArchetypeData* a = chunk->Archetype;
                 int col1 = WorldOps.ColumnOf(a, Type1);
                 int col2 = WorldOps.ColumnOf(a, Type2);
@@ -458,7 +575,11 @@ namespace Frent.Native
                     bool masked = false, skip = false;
                     if (filter != null && (a->EnableableCount | Query->ChangeCount) != 0)
                     {
-                        EnableOps.Resolve(Query, a, filter, Since);
+                        if (a != resolved)
+                        {
+                            EnableOps.Resolve(Query, a, filter, Since);
+                            resolved = a;
+                        }
                         int r = EnableOps.Evaluate(filter, a, chunk, mask);
                         skip = r == 0;
                         masked = r > 0;
@@ -475,7 +596,6 @@ namespace Frent.Native
                         int s3 = a->Sizes[col3];
                         int* pe = (int*)(cb + a->EntityOffset);
                         EntityRecord* table = world->Entities;
-                        int last = stop - cs, first = start - cs;
                         int pos = first, runStart = first, runEnd = last;
                         bool more = !masked || EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
                         while (more)
@@ -489,7 +609,6 @@ namespace Frent.Native
                         versions[col3] = Version;
                     }
                 }
-                start = stop;
                 c++;
             }
         }
@@ -518,13 +637,28 @@ namespace Frent.Native
                 filter = &scratch.Filter;
                 mask = scratch.Mask;
             }
-            int c = Space.FindChunk(start);
-            while (start < end)
+            ArchetypeData* resolved = null; // archetype the filter was last resolved for
+            bool byChunk = Space.Starts == null;
+            int c = byChunk ? start : Space.FindChunk(start);
+            int at = start; // next flat entity index (entity ranges)
+            while (byChunk ? c < end : at < end)
             {
                 ChunkHeader* chunk = Space.Chunks[c];
-                int cs = Space.Starts[c];
-                int ce = Space.Starts[c + 1];
-                int stop = end < ce ? end : ce;
+                int first, last;
+                if (byChunk)
+                {
+                    first = 0;
+                    last = chunk->Count;
+                }
+                else
+                {
+                    int cs = Space.Starts[c];
+                    int ce = Space.Starts[c + 1];
+                    int stop = end < ce ? end : ce;
+                    first = at - cs;
+                    last = stop - cs;
+                    at = stop;
+                }
                 ArchetypeData* a = chunk->Archetype;
                 int col1 = WorldOps.ColumnOf(a, Type1);
                 int col2 = WorldOps.ColumnOf(a, Type2);
@@ -535,7 +669,11 @@ namespace Frent.Native
                     bool masked = false, skip = false;
                     if (filter != null && (a->EnableableCount | Query->ChangeCount) != 0)
                     {
-                        EnableOps.Resolve(Query, a, filter, Since);
+                        if (a != resolved)
+                        {
+                            EnableOps.Resolve(Query, a, filter, Since);
+                            resolved = a;
+                        }
                         int r = EnableOps.Evaluate(filter, a, chunk, mask);
                         skip = r == 0;
                         masked = r > 0;
@@ -554,7 +692,6 @@ namespace Frent.Native
                         int s4 = a->Sizes[col4];
                         int* pe = (int*)(cb + a->EntityOffset);
                         EntityRecord* table = world->Entities;
-                        int last = stop - cs, first = start - cs;
                         int pos = first, runStart = first, runEnd = last;
                         bool more = !masked || EnableOps.NextRun(mask, ref pos, last, out runStart, out runEnd);
                         while (more)
@@ -569,7 +706,6 @@ namespace Frent.Native
                         versions[col4] = Version;
                     }
                 }
-                start = stop;
                 c++;
             }
         }

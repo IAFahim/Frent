@@ -24,9 +24,9 @@ namespace Frent.Native
         public static void ParallelFor<TJob>(ref TJob job, int count, in ScheduleOptions options) where TJob : struct, IParallelForJob
         {
             if (count <= 0) return;
-            int workers = options.Plan(count, count, out int batch);
+            int workers = options.PlanRun(count, count, out int batch, out int wake);
             var body = new ParallelForBody<TJob> { Job = job };
-            ParallelRunner<ParallelForBody<TJob>>.Run(ref body, count, batch, workers - 1);
+            ParallelRunner<ParallelForBody<TJob>>.Run(ref body, count, batch, workers - 1, wake);
         }
 
         /// <summary><see cref="ParallelFor{TJob}(ref TJob, int, in ScheduleOptions)"/> with default options.</summary>
@@ -62,17 +62,33 @@ namespace Frent.Native
             if (count == 0) return;
             long entities = 0;
             for (int i = 0; i < _query->MatchCount; i++) entities += _query->Matches[i]->EntityCount;
-            int workers = options.Plan(entities, count, out int batch);
+            int workers = options.PlanRun(entities, count, out int batch, out int wake);
             var body = new ChunkJobBody<TJob> { Job = job, Chunks = _query->FlatChunks, Query = _query, Since = _changeVersion };
-            ParallelRunner<ChunkJobBody<TJob>>.Run(ref body, count, batch, workers - 1);
+            ParallelRunner<ChunkJobBody<TJob>>.Run(ref body, count, batch, workers - 1, wake);
         }
 
-        /// <summary>Flattens the query's chunks into one entity range and runs <paramref name="body"/> over it.</summary>
+        /// <summary>
+        /// Runs <paramref name="body"/> over the query's chunks. With enough chunks for every thread's batches the units are
+        /// whole chunks (<see cref="EntitySpace.Starts"/> null), so planning reads no chunk header; otherwise the chunks
+        /// are flattened into one entity range, so a query with few chunks still spreads over the threads.
+        /// </summary>
         private readonly void RunEntityRange<TBody>(ref TBody body, ref EntitySpace space, in ScheduleOptions options) where TBody : struct, IRangeBody
         {
             int count = WorldOps.UpdateChunkCache(_world, _query);
             if (count == 0) return;
             ChunkHeader** chunks = _query->FlatChunks;
+            long entities = 0;
+            for (int i = 0; i < _query->MatchCount; i++) entities += _query->Matches[i]->EntityCount;
+            if (entities == 0) return;
+            int workers = options.PlanRun(entities, count, out int batch, out int wake);
+            int perThread = options.BatchesPerThread > 0 ? options.BatchesPerThread : ScheduleOptions.DefaultBatchesPerThread;
+            if (workers == 1 || count >= (long)workers * perThread)
+            {
+                space = new EntitySpace { Chunks = chunks, Starts = null, ChunkCount = count };
+                ParallelRunner<TBody>.Run(ref body, count, batch, workers - 1, wake);
+                return;
+            }
+
             const int StackChunks = 512;
             long bytes = (long)(count + 1) * sizeof(int);
             int* onStack = stackalloc int[count < StackChunks ? count + 1 : 1];
@@ -89,9 +105,9 @@ namespace Frent.Native
                 starts[count] = (int)total;
                 if (total == 0) return;
                 space = new EntitySpace { Chunks = chunks, Starts = starts, ChunkCount = count };
-                int workers = options.Plan(total, (int)total, out int batch);
+                workers = options.PlanRun(total, (int)total, out batch, out wake);
                 if (workers > 1 && batch < 64) batch = 64;
-                ParallelRunner<TBody>.Run(ref body, (int)total, batch, workers - 1);
+                ParallelRunner<TBody>.Run(ref body, (int)total, batch, workers - 1, wake);
             }
             finally
             {

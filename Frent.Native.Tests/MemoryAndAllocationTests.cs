@@ -135,6 +135,9 @@ public unsafe class AllocationTests : WorldTest
                 sink += q.CalculateEntityCount();
             }), Is.EqualTo(0), "iteration");
 
+            // a small query runs inline, or on helpers that are still awake from a call just before (see ScheduleOptions):
+            // warm the split path too, so the one-time runner and worker-pool setup is not counted
+            q.ScheduleParallel(new ChunkMove { P = ComponentType<Position>.Value, V = ComponentType<Velocity>.Value }, ScheduleOptions.Threads(2, 1));
             long parallelBytes = Measure(() =>
             {
                 q.ScheduleParallel(new ChunkMove { P = ComponentType<Position>.Value, V = ComponentType<Velocity>.Value });

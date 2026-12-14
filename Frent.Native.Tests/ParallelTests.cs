@@ -143,6 +143,8 @@ public unsafe class ParallelTests : WorldTest
         Assert.That(chunks, Is.GreaterThan(4));
         int* hits = stackalloc int[chunks];
         int* threads = stackalloc int[chunks];
+        // helpers still polling after an earlier parallel call may join small work; let them go to sleep first
+        System.Threading.Thread.Sleep(20);
         q.ScheduleParallel(new VisitChunks { Counter = ComponentType<Counter>.Value, ChunkHits = hits, ThreadOfChunk = threads });
         int me = NativeJobs.CurrentThreadIndex;
         for (int i = 0; i < chunks; i++) Assert.That(threads[i], Is.EqualTo(me), "below 2 x MinItemsPerThread no helper is used");
@@ -217,6 +219,22 @@ public unsafe class ParallelTests : WorldTest
             }
         }
         for (int i = 0; i < n; i++) Assert.That(hits[i], Is.EqualTo(3));
+    }
+
+    [Test]
+    public void PartitionedRunsCoverEveryIndexOnce([Values(2, 5, 17, 10_007)] int n, [Values(1, 3, 64)] int batches)
+    {
+        // more threads than units, uneven partitions, batches that straddle partition ends
+        var hits = new int[n];
+        fixed (int* h = hits)
+        {
+            for (int pass = 0; pass < 4; pass++)
+            {
+                var job = new Indices { Hits = h };
+                NativeJobs.ParallelFor(ref job, n, new ScheduleOptions { MaxThreads = 64, MinItemsPerThread = 1, BatchesPerThread = batches });
+            }
+        }
+        for (int i = 0; i < n; i++) Assert.That(hits[i], Is.EqualTo(4));
     }
 
     [Test]
