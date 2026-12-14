@@ -18,7 +18,7 @@ namespace Frent.Native.UnityBridge.PlayModeTests
     public sealed class EntityProbeBeforeFrentUpdate : MonoBehaviour
     {
         public FrentWorldBehaviour Host;
-        public Entity Watched;
+        [System.NonSerialized] public Entity Watched;
         public bool Watching;
         public bool ExistedBeforeFrentUpdate;
 
@@ -68,6 +68,11 @@ namespace Frent.Native.UnityBridge.PlayModeTests
 
     public sealed class FrentSyncPointPlayModeTests
     {
+        static IEnumerator UnityRunsAPlayerLoopSetDuringAFrameFromTheNextFrame()
+        {
+            yield return null;
+        }
+
         [UnityTest]
         public IEnumerator EndOfFrameSyncPlaysBackBeforeTheNextFrameStartsAndStartOfFrameSyncDoesNot()
         {
@@ -88,6 +93,7 @@ namespace Frent.Native.UnityBridge.PlayModeTests
 
             frentWorld.SyncPoint = FrentSyncPoint.EndOfFrame;
             Assert.IsTrue(FrentPlayerLoop.IsInstalled, "EndOfFrame adds the PostLateUpdate entry");
+            yield return UnityRunsAPlayerLoopSetDuringAFrameFromTheNextFrame();
             probe.Watched = frentWorld.World.CreateEntity(new PlayModeTestHealth { Value = 0 });
             frentWorld.CreateCommandBufferPlayedBackAtSyncPoint().DestroyEntity(probe.Watched);
             yield return null;
