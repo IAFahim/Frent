@@ -322,6 +322,8 @@ namespace Frent.Native
         [FieldOffset(32)] public int Runs;      // sort key records
         [FieldOffset(36)] public int Deferred;  // deferred entities created through this slot
         [FieldOffset(40)] public int OpMask;    // 1 << op for every op recorded
+        [FieldOffset(44)] public int KeyOffset;   // byte offset of the open sort key record (valid while HasKey)
+        [FieldOffset(48)] public int KeyCommands; // Commands when that record was written
     }
 
     internal unsafe struct EcbData
@@ -371,7 +373,7 @@ namespace Frent.Native
     /// <summary>
     /// Command encoding (all fields unaligned, native byte order, 8-byte pointers):
     /// <list type="bullet">
-    /// <item>Key: <c>[op][int sortKey]</c>, 5 bytes; starts a run in a parallel slot</item>
+    /// <item>Key: <c>[op][int sortKey][int commands][int bytes]</c>, 13 bytes; starts a run in a parallel slot (count and length filled in when the run ends)</item>
     /// <item>Create: <c>[op][Entity deferred][ArchetypeData*]</c>, 17 bytes</item>
     /// <item>Destroy: <c>[op][Entity]</c>, 9 bytes</item>
     /// <item>Instantiate: <c>[op][Entity deferred][Entity source]</c>, 17 bytes</item>
@@ -542,21 +544,39 @@ namespace Frent.Native
             s = slots + slot;
             if (IsLane(slot)) Lock(s);
             if (s->Used == 0) MarkUsed(d, slot);
-            if (s->Used + size + 5 > s->Capacity) Grow(d, s, size + 5);
+            if (s->Used + size + KeyRecord > s->Capacity) Grow(d, s, size + KeyRecord);
             byte* p = s->Data + s->Used;
             int used = s->Used + size;
             if (slot != 0 && (s->HasKey == 0 || s->LastKey != sortKey))
             {
+                if (s->HasKey != 0) CloseRun(s);
+                s->KeyOffset = s->Used;
+                s->KeyCommands = s->Commands;
                 *p = OpKey;
                 *(int*)(p + 1) = sortKey;
-                p += 5;
-                used += 5;
+                p += KeyRecord;
+                used += KeyRecord;
                 s->LastKey = sortKey;
                 s->HasKey = 1;
                 s->Runs++;
             }
             s->Used = used;
             return p;
+        }
+
+        /// <summary>
+        /// Sort key record: <c>[OpKey][int key][int commands][int bytes]</c>. The count and byte length of the run it opens
+        /// are filled in when the next key starts (or at playback for the last run), so playback finds every run by jumping
+        /// from record to record instead of decoding every command.
+        /// </summary>
+        public const int KeyRecord = 13;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void CloseRun(EcbSlot* s)
+        {
+            byte* k = s->Data + s->KeyOffset;
+            *(int*)(k + 5) = s->Commands - s->KeyCommands;
+            *(int*)(k + 9) = s->Used - s->KeyOffset - KeyRecord;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -735,7 +755,7 @@ namespace Frent.Native
         {
             switch (*p & 15)
             {
-                case OpKey: return 5;
+                case OpKey: return KeyRecord;
                 case OpCreate:
                 case OpInstantiate: return 17;
                 case OpDestroy: return 9;
@@ -798,20 +818,15 @@ namespace Frent.Native
                 {
                     EcbSlot* s = d->Slots + ((mw << 6) | Bits.TrailingZeroCount(m));
                     if (s->Used == 0) continue;
+                    if (s->HasKey != 0) CloseRun(s);
                     byte* p = s->Data, end = s->Data + s->Used;
                     while (p < end)
                     {
-                        if (*p == OpKey)
-                        {
-                            runList[r].Key = *(int*)(p + 1);
-                            runList[r].Start = p + 5;
-                            runList[r].Count = 0;
-                            r++;
-                            p += 5;
-                            continue;
-                        }
-                        runList[r - 1].Count++;
-                        p += SizeOf(p);
+                        runList[r].Key = *(int*)(p + 1);
+                        runList[r].Start = p + KeyRecord;
+                        runList[r].Count = *(int*)(p + 5);
+                        r++;
+                        p += KeyRecord + *(int*)(p + 9);
                     }
                 }
 
@@ -820,6 +835,27 @@ namespace Frent.Native
                 for (int i = 1; i < r; i++)
                     if (runList[i].Key < runList[i - 1].Key) { sorted = false; break; }
                 EcbRun* order = sorted ? runList : MergeSort(runList, tmp, r);
+
+                // set-only buffers play straight from the runs: one pass over the command bytes, no pointer array
+                bool jobsPending = JobSync.Pending(w);
+                if (setOnly && !jobsPending)
+                {
+                    {
+                        EcbSlot* s = d->Slots;
+                        byte* p = s->Data, end = s->Data + s->Used;
+                        for (; p < end; p += SizeOf(p)) ApplyInPlace(w, p);
+                    }
+                    for (int i = 0; i < r; i++)
+                    {
+                        byte* p = order[i].Start;
+                        for (int c = order[i].Count; c > 0; c--)
+                        {
+                            ApplyInPlace(w, p);
+                            p += SizeOf(p);
+                        }
+                    }
+                    return;
+                }
 
                 // 3. command order: direct commands first, then the sorted runs
                 int k = 0;
@@ -838,7 +874,7 @@ namespace Frent.Native
                     }
                 }
 
-                if (JobSync.Pending(w)) JobSync.BeforePlayback(w, cmds, n);
+                if (jobsPending) JobSync.BeforePlayback(w, cmds, n);
                 if (setOnly)
                 {
                     for (int i = 0; i < n; i++) ApplyInPlace(w, cmds[i]);

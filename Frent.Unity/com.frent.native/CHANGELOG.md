@@ -7,6 +7,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `.meta` files for the package's assets, written by Unity 7000.0.0a23 (the DLLs and their `.meta` files stay out of git).
+
+### Fixed
+
+- The sync-point PlayMode test waits one frame after switching to `EndOfFrame`: Unity runs a player loop set during a
+  frame from the next frame on, so the destroy it recorded in that frame played back at the next frame's `Update` and
+  the test failed on Unity 7000.0.0a23. The test probe's `Entity` field is `[NonSerialized]` (Unity 7 warning UAC1001).
+- `NativeAllocator.Default` (`DefaultAllocatorImpl.Alloc` and `FreeImpl` on `netstandard2.1`) now carries
+  `[AOT.MonoPInvokeCallback]`, fixing `NotSupportedException` from `Marshal.GetFunctionPointerForDelegate` in IL2CPP AOT
+  builds when creating a `NativeWorld` with the default allocator.
+
 ## [0.1.0-preview.1] - 2026-12-14
 
 ### Added
