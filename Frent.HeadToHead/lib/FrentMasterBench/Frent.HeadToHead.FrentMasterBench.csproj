@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Scenario adapter for Frent master. Same source as the branch adapter (../FrentShared), compiled with FRENT_MASTER. -->
+  <PropertyGroup>
+    <RootNamespace>Frent.HeadToHead</RootNamespace>
+    <DefineConstants>$(DefineConstants);FRENT_MASTER</DefineConstants>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../FrentShared/*.cs" />
+    <ProjectReference Include="../Contracts/Frent.HeadToHead.Contracts.csproj" />
+    <ProjectReference Include="../FrentMaster/Frent.Master.csproj" />
+    <!-- master's own source generator, for the IUpdate component used by world.Update<T>() multithreading -->
+    <ProjectReference Include="$(FrentMasterDir)/Frent.Generator/Frent.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Scenario adapter for the branch's Frent (this repository's Frent/). Same source as the master adapter. -->
+  <PropertyGroup>
+    <RootNamespace>Frent.HeadToHead</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../FrentShared/*.cs" />
+    <ProjectReference Include="../Contracts/Frent.HeadToHead.Contracts.csproj" />
+    <ProjectReference Include="$(FrentRepoDir)/Frent/Frent.csproj" />
+    <ProjectReference Include="$(FrentRepoDir)/Frent.Generator/Frent.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Head-to-head BenchmarkDotNet suite: Frent master vs Frent branch vs Frent.Native vs Arch vs Friflo.
+    Not part of Frent.slnx. See README.md.
+
+    The two managed Frents have the same namespaces and type names. They live in separate adapter assemblies
+    (lib/FrentMasterBench -> Frent.Master.dll, lib/FrentBranchBench -> Frent.dll) that expose only the IEcsBench
+    contract, and this project does not see their Frent references (DisableTransitiveProjectReferences), so no
+    source file here ever binds to either Frent directly. Both assemblies are loaded side by side at run time.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Frent.HeadToHead</RootNamespace>
+    <AssemblyName>Frent.HeadToHead</AssemblyName>
+    <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
+    <DisableTransitiveProjectReferences>true</DisableTransitiveProjectReferences>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <!-- TieredCompilation / TieredPGO stay at the runtime defaults. -->
+    <NoWarn>$(NoWarn);CA1822</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="lib/**;results/**;BenchmarkDotNet.Artifacts/**" />
+    <None Remove="lib/**;results/**;BenchmarkDotNet.Artifacts/**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="BenchmarkDotNet" Version="0.14.0" />
+    <PackageReference Include="Arch" Version="3.2.0" />
+    <PackageReference Include="Friflo.Engine.ECS" Version="3.6.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="lib/Contracts/Frent.HeadToHead.Contracts.csproj" />
+    <ProjectReference Include="lib/FrentMasterBench/Frent.HeadToHead.FrentMasterBench.csproj" />
+    <ProjectReference Include="lib/FrentBranchBench/Frent.HeadToHead.FrentBranchBench.csproj" />
+    <ProjectReference Include="$(FrentRepoDir)/Frent.Native/Frent.Native.csproj" />
+  </ItemGroup>
+</Project>
