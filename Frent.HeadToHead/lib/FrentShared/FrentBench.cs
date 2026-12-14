@@ -245,5 +245,12 @@ public sealed class FrentBench : IEcsBench
     public void IterateNativeViewParallel() => Parallel.For(0, _view.BatchCount, _batchBody!);
 
     public int NativeViewBatchCount => _view.BatchCount;
+
+    // ---- branch only: whole-query bulk structural operations (QueryWide) -----------------------------------------
+    /// <summary>query.Tag&lt;Tag&gt;(): moves every matched archetype at once.</summary>
+    public void TagByQueryBulk() => _noTag!.Tag<Tag>();
+
+    /// <summary>query.Untag&lt;Tag&gt;(): moves every matched archetype at once.</summary>
+    public void UntagByQueryBulk() => _tagged!.Untag<Tag>();
 #endif
 }

@@ -36,7 +36,10 @@ internal sealed unsafe class ArchetypeMovePlan
     private readonly int _nativeDropEnd;
     private readonly bool _hasSlowOps;
 
-    private ArchetypeMovePlan(Archetype? destination, int[] ops, int nativeMoveEnd, int managedMoveEnd, int nativeDropEnd)
+    /// <summary><see langword="true"/> when a column only in the source (every column, for a delete plan) has a destroy callback.</summary>
+    internal readonly bool DropsHaveDestroyers;
+
+    private ArchetypeMovePlan(Archetype? destination, int[] ops, int nativeMoveEnd, int managedMoveEnd, int nativeDropEnd, bool dropsHaveDestroyers)
     {
         Destination = destination;
         _ops = ops;
@@ -44,6 +47,7 @@ internal sealed unsafe class ArchetypeMovePlan
         _managedMoveEnd = managedMoveEnd;
         _nativeDropEnd = nativeDropEnd;
         _hasSlowOps = nativeMoveEnd != ops.Length;
+        DropsHaveDestroyers = dropsHaveDestroyers;
     }
 
     /// <summary>
@@ -59,6 +63,7 @@ internal sealed unsafe class ArchetypeMovePlan
         var managedMoves = new List<int>();
         var nativeDrops = new List<int>();
         var slowDrops = new List<int>();
+        bool dropsHaveDestroyers = false;
 
         foreach (int src in ColumnOrder(fromComponents.Length, to is null))
         {
@@ -89,6 +94,7 @@ internal sealed unsafe class ArchetypeMovePlan
             else
             {
                 slowDrops.Add(src);
+                dropsHaveDestroyers |= manager.HasDestroyer;
             }
         }
 
@@ -98,7 +104,7 @@ internal sealed unsafe class ArchetypeMovePlan
         nativeMoves.AddRange(managedMoves);
         nativeMoves.AddRange(nativeDrops);
         nativeMoves.AddRange(slowDrops);
-        return new ArchetypeMovePlan(to, nativeMoves.ToArray(), nativeMoveEnd, managedMoveEnd, nativeDropEnd);
+        return new ArchetypeMovePlan(to, nativeMoves.ToArray(), nativeMoveEnd, managedMoveEnd, nativeDropEnd, dropsHaveDestroyers);
     }
 
     /// <summary>
@@ -189,6 +195,56 @@ internal sealed unsafe class ArchetypeMovePlan
 
         if (_nativeDropEnd < ops.Length)
             ExecuteSlowDrops(from, row, last);
+    }
+
+    /// <summary>
+    /// Moves rows [0, <paramref name="count"/>) of <paramref name="from"/> to rows [<paramref name="destinationStart"/>, + <paramref name="count"/>) of <see cref="Destination"/>:
+    /// one block copy per native column and one <see cref="Array.Copy(Array, int, Array, int, int)"/> per managed column present in both archetypes.
+    /// Columns only in the source are not touched: no destroyer is called (the caller runs <see cref="CallDropDestroyers"/> first),
+    /// and the caller fills or clears the source rows afterwards.
+    /// </summary>
+    internal void ExecuteBulk(Archetype from, int count, int destinationStart)
+    {
+        Debug.Assert(Destination is not null);
+        if (count == 0)
+            return;
+        void** fromColumns = from.Header->Columns;
+        void** toColumns = Destination!.Header->Columns;
+        int[] ops = _ops;
+
+        for (int i = 0; i < _nativeMoveEnd; i += 3)
+        {
+            long bytes = (long)count * ops[i + 2];
+            Buffer.MemoryCopy(
+                fromColumns[ops[i]],
+                (byte*)toColumns[ops[i + 1]] + (nuint)destinationStart * (nuint)ops[i + 2],
+                bytes,
+                bytes);
+        }
+
+        if (_nativeMoveEnd < _managedMoveEnd)
+        {
+            ComponentStorageRecord[] fromRunners = from.Components;
+            ComponentStorageRecord[] destRunners = Destination.Components;
+            for (int i = _nativeMoveEnd; i < _managedMoveEnd; i += 2)
+                fromRunners[ops[i]].CopyTo(0, in destRunners[ops[i + 1]], destinationStart, count);
+        }
+    }
+
+    /// <summary>
+    /// Calls the destroy callbacks of the columns this plan drops for one row, in the same column order as <see cref="Execute"/> and <see cref="ExecuteDelete"/>.
+    /// The row itself is not moved or cleared.
+    /// </summary>
+    internal void CallDropDestroyers(Archetype from, int row)
+    {
+        ComponentStorageRecord[] fromRunners = from.Components;
+        int[] ops = _ops;
+        for (int i = _nativeDropEnd; i < ops.Length; i++)
+        {
+            ref ComponentStorageRecord column = ref fromRunners[ops[i]];
+            if (column.BufferManager.HasDestroyer)
+                column.CallDestroyer(row);
+        }
     }
 
     /// <summary>

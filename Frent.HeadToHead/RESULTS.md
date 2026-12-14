@@ -272,3 +272,45 @@ What changed and why:
   this VM's current level.
 
 Package restore for this project needed the network (Arch and Friflo were not in the local NuGet cache) and succeeded.
+
+## Wave 6 (2026-12-14): bulk query operations and a cheaper deferred path
+
+Branch `wave6-frent-bulk`, on top of `00eec0b`. This section adds to the tables above and does not replace them. Two changes to managed Frent:
+
+- **New by-query API.** `query.Tag<T>()`, `query.Untag<T>()`, `query.AddComponent<T>(in T)`, `query.RemoveComponent<T>()` and `query.DeleteAll()` move whole archetypes. Each one uses a cached move plan, one block copy per native column, `Array.Copy` per managed column and one pass over the entity table. When the destination archetype is empty and has the same column layout (tag and untag), the two archetypes swap their storage instead of copying it. The new benchmark column `FrentBranch_Bulk` runs QueryWide as `query.Tag<Tag>()` then `query.Untag<Tag>()`. Its GlobalSetup checks the result first, like every other case.
+- **Cheaper per-entity deferred path** (the existing `FrentBranch` column, unchanged benchmark code). Cold archetype-graph edges are now cached, so tag and untag commands no longer rebuild a tag array and an `ImmutableArray` per command. Tag playback goes through the world's edge cache. The command queues use pooled arrays.
+
+**Method.** Same job settings as above, QueryWide only (`--filter '*QueryWideBenchmarks.FrentMaster' '*QueryWideBenchmarks.FrentBranch*'`). Six runs, alternating between "before" (`00eec0b`, built from a clean copy of that commit) and "after" (this branch): after, before, after, before, after, before. Another agent was building and benchmarking on the same 4-vCPU VM at the same time, and the load average was 2 to 4. Each cell below is the **median of the three run means**. "Spread" is (max − min) / median over those three means. Master ran in all six runs; it is the noise reference. Its medians in the "before" and "after" runs were within 4 % of each other at every N. The first "after" run included Frent.Native, Arch and Friflo too; those numbers are only there for scale. Raw reports: [results/wave6/](results/wave6/).
+
+| N | Frent master (6 runs) | Branch per-entity, before | Branch per-entity, after | Branch bulk `query.Tag/Untag` | Arch (1 run) | Frent.Native (1 run) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 10,000 | 2.00 ms · 199.6 ns/e | 2.80 ms · 280 ns/e (spread 21 %) | 1.15 ms · 115 ns/e (11 %) | 34.9 μs · 3.5 ns/e (41 %) | 126 μs · 12.6 ns/e | 5.7 μs · 0.6 ns/e |
+| 100,000 | 24.4 ms · 244 ns/e | 25.9 ms · 259 ns/e (13 %) | 11.2 ms · 112 ns/e (5 %) | 243 μs · 2.4 ns/e (36 %) | 1.84 ms · 18.4 ns/e | 15.3 μs · 0.2 ns/e |
+| 1,000,000 | 248 ms · 248 ns/e | 259 ms · 259 ns/e (12 %) | 126 ms · 126 ns/e (12 %) | 4.39 ms · 4.4 ns/e (20 %) | 32.5 ms · 32.5 ns/e | 124 μs · 0.1 ns/e |
+
+Ratios from those medians:
+
+| N | Per-entity after / before | Per-entity after / master | Bulk / master | Bulk / Arch |
+|---:|---:|---:|---:|---:|
+| 10,000 | 0.41× | 0.58× | 0.017× (57× faster) | 0.28× |
+| 100,000 | 0.43× | 0.46× | 0.010× (100× faster) | 0.13× |
+| 1,000,000 | 0.49× | 0.51× | 0.018× (56× faster) | 0.14× |
+
+Managed allocation per invocation (the same in all three runs of each build):
+
+| N | Frent master | Branch per-entity, before | Branch per-entity, after | Branch bulk |
+|---:|---:|---:|---:|---:|
+| 10,000 | 2.39 MB | 1.41 MB | 0 | 0 |
+| 100,000 | 20.86 MB | 13.0 MB | 0 | 0 |
+| 1,000,000 | 184.5 MB | 121.6 MB | 0 | 0 |
+
+What the numbers say:
+
+- **The per-entity deferred path is about twice as fast** (0.41 to 0.49× of before) at every N, and it no longer allocates on the GC heap once its pooled queues have warmed up. The first world in a process still rents its queue arrays (about 17 MB at 1M). The gain is far larger than the spread of either build and than master's drift. It is now 0.46 to 0.58× of master. In "before", the allocation came mostly from rebuilding uncached archetype edges for every command: about 54 MB of tag arrays and 32 MB of `ImmutableArray` builders at 1M, plus about 34 MB from doubling the command arrays.
+- **The bulk API is 56 to 100× faster than master's per-entity path**, and 3.6 to 7.6× faster than Arch's by-query add/remove. At 2.4 to 4.4 ns per entity, almost all of its cost is the one write per entity to the entity table; the column storage is swapped, not copied. Frent.Native, which relabels chunks in place and writes nothing per entity, is still 6 to 35× faster. The bulk cells are tens to hundreds of microseconds per single invocation, so their spread is large (20 to 41 %). The ratios against the per-entity path are far outside it.
+- **Per-entity add and remove did not regress.** Frent.Perf runs four times each, alternating between the two builds (1M entities, add/remove on 100k), median of the per-run medians, before → after, in ns: Add 30.0 → 34.0, Remove 41.1 → 44.6, Add+Remove pair 65.7 → 60.8, Destroy 19.6 → 23.1. The best runs were level: min Add 27.1 → 25.5, Remove 29.2 → 29.3, pair 48.6 → 44.9, Destroy 17.9 → 17.1. Per-run medians in this set moved by 30 to 70 % between runs of the *same* build (Destroy: 18.3 to 26.6 before, 17.9 to 27.2 after), so the median differences are noise. The Destroy code path did not change.
+
+Caveats specific to this section:
+
+- **Not the same run as the tables above.** These are filtered runs on a busier VM. Compare within this section only. The per-entity "before" medians here (280, 259, 259 ns/e) are higher than the branch's 186, 220 and 188 ns/e in the main table, and master is 0 to 39 % higher than there too.
+- **Bulk semantics differ in the details from a per-entity loop.** Callbacks and events still run once per entity, in query order, but all of them run after the archetype moves (`Tag`, `Untag`, `AddComponent`) or before them (`RemoveComponent`, `DeleteAll`), not interleaved with them. Structural changes a handler makes are deferred until the operation returns. Queries with sparse-component rules, and adding or removing a sparse component, fall back to the per-entity path. Inside a running query or `World.Update` the operations queue per-entity commands for the entities matched at that moment. See the XML docs in `Frent/Systems/Query.bulk.cs`.

@@ -162,7 +162,10 @@ partial class Archetype
     {
         if (world.ArchetypeGraphEdges.TryGetValue(edge, out var archetype))
             return archetype;
-        return GetAdjacentArchetypeCold(world, edge);
+        // remember the edge, so the next lookup does not rebuild (and allocate) the destination's type list
+        archetype = GetAdjacentArchetypeCold(world, edge);
+        world.ArchetypeGraphEdges.GetValueRefOrAddDefault(edge, out _) = archetype;
+        return archetype;
     }
 
     internal static Archetype GetAdjacentArchetypeCold(World world, ArchetypeEdgeKey edge)

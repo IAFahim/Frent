@@ -103,6 +103,17 @@ public static class Program
             view.IterateNativeViewParallel();
             Verify.Equal(Verify.ExpectedChecksum(n, 2), view.Checksum(), "checksum after parallel NativeQueryView pass", view, n);
             Console.WriteLine($"  ok  {"Frent branch NativeQueryView",-14} N={n,9:N0}");
+            // branch-only bulk query.Tag<Tag>() / query.Untag<Tag>() path
+            view.NewWorld();
+            view.CreateStored(n);
+            view.PrepareQueryWide();
+            view.TagByQueryBulk();
+            Verify.Equal(n, view.CountTagged(), "tagged entities after query.Tag<Tag>()", view, n);
+            view.UntagByQueryBulk();
+            Verify.Equal(0, view.CountTagged(), "tagged entities after query.Untag<Tag>()", view, n);
+            Verify.Equal(n, view.EntityCount, "entity count after bulk tag/untag", view, n);
+            Verify.Equal(Verify.ExpectedChecksum(n, 0), view.Checksum(), "checksum after bulk tag/untag", view, n);
+            Console.WriteLine($"  ok  {"Frent branch bulk Tag/Untag",-14} N={n,9:N0}");
         }
         Console.WriteLine($"All correctness checks passed in {sw.Elapsed.TotalSeconds:F1} s.");
         return 0;
