@@ -139,6 +139,7 @@ public unsafe class SystemTests : WorldTest
     [Test]
     public void NonConflictingSystemsRunAtTheSameTime()
     {
+        Platform.RequireThreads();
         using var s = new SystemScheduler();
         int* state = stackalloc int[2];
         state[0] = state[1] = 0;
@@ -457,6 +458,7 @@ public unsafe class SystemTests : WorldTest
     [Test]
     public void BigSystemsStillRunTogetherOnceMeasured()
     {
+        Platform.RequireThreads();
         using var s = new SystemScheduler();
         using var log = new Log(2);
         s.Add(new Logged { Log = log.Data, SpinMicros = 3000 }, D().Write<Position>());

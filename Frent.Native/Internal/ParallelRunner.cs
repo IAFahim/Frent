@@ -45,7 +45,7 @@ namespace Frent.Native
         /// </summary>
         internal readonly int Plan(long items, int units, out int batch)
         {
-            int threads = MaxThreads > 0 ? Math.Min(MaxThreads, 256) : Environment.ProcessorCount;
+            int threads = !ThreadSupport.Available ? 1 : MaxThreads > 0 ? Math.Min(MaxThreads, 256) : Environment.ProcessorCount;
             long minPer = MinItemsPerThread > 0 ? MinItemsPerThread : DefaultMinItemsPerThread;
             int workers = Workers(items, units, threads, minPer);
             batch = Batch(workers, units);
@@ -66,7 +66,7 @@ namespace Frent.Native
         /// </summary>
         internal readonly int PlanRun(long items, int units, out int batch, out int wake)
         {
-            int threads = MaxThreads > 0 ? Math.Min(MaxThreads, 256) : Environment.ProcessorCount;
+            int threads = !ThreadSupport.Available ? 1 : MaxThreads > 0 ? Math.Min(MaxThreads, 256) : Environment.ProcessorCount;
             long minPer = MinItemsPerThread > 0 ? MinItemsPerThread : DefaultMinItemsPerThread;
             int cold = Workers(items, units, threads, minPer);
             int workers = cold;
@@ -268,7 +268,7 @@ namespace Frent.Native
             lock (s_initLock)
             {
                 if (s_workers != null) return s_workers.Length;
-                int n = Math.Max(0, Math.Min(Environment.ProcessorCount - 1, JobThreadIndex.Capacity / 2));
+                int n = ThreadSupport.Available ? Math.Max(0, Math.Min(Environment.ProcessorCount - 1, JobThreadIndex.Capacity / 2)) : 0;
                 var workers = new Worker[n];
                 for (int i = 0; i < n; i++)
                 {

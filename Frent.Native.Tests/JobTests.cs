@@ -205,6 +205,7 @@ public unsafe class JobTests : WorldTest
     [Test]
     public void WriterThenReaderChainsInOrder()
     {
+        Platform.RequireThreads();
         // X = Position, Y = Velocity, Z = Rotation (first float)
         var a = World.GetOrCreateArchetype(P, V, ComponentType<Rotation>.Value);
         World.CreateEntities(a, 50_000);
@@ -222,6 +223,42 @@ public unsafe class JobTests : WorldTest
         {
             var r = chunk.GetComponents<Rotation>(R);
             for (int i = 0; i < chunk.Count; i++) Assert.That(r[i].X, Is.EqualTo(11f));
+        }
+    }
+
+    [Test]
+    public void SingleThreadedRuntimeRunsJobsAsTheyAreScheduled()
+    {
+        // What a WebAssembly build without threads (Unity WebGL) does: no worker would ever pick a job up, so a job runs
+        // on the scheduling thread as soon as its dependencies are done, and its handle reads complete right away.
+        int saved = ThreadSupport.SetStateForTests(2);
+        try
+        {
+            Assert.That(NativeJobs.IsMultithreaded, Is.False);
+            var a = World.GetOrCreateArchetype(P, V, ComponentType<Rotation>.Value);
+            World.CreateEntities(a, 50_000);
+            var q = World.Query().With<Position>().Build();
+            var R = ComponentType<Rotation>.Value;
+            var opt = new ScheduleOptions { MinItemsPerThread = 1 };
+            JobHandle ha = q.Schedule(new Derive { Src = V, Dst = P, Mul = 0, Add = 5 }, ComponentAccess.Write<Position>().AndRead<Velocity>(), default, opt);
+            JobHandle hb = q.Schedule(new Derive { Src = P, Dst = V, Mul = 2, Add = 0 }, ComponentAccess.Read<Position>().AndWrite<Velocity>(), default, opt);
+            JobHandle hc = q.Schedule(new Derive { Src = V, Dst = R, Mul = 1, Add = 1 }, ComponentAccess.Read<Velocity>().AndWrite<Rotation>(), default, opt);
+            Assert.That(ha.IsCompleted && hb.IsCompleted && hc.IsCompleted, Is.True, "a scheduled job waited for a thread");
+            using var f = new Flags();
+            JobHandle first = NativeJobs.Schedule(new AddOne { Data = f.P }, 16);
+            JobHandle second = NativeJobs.Schedule(new AddOne { Data = f.P }, 16, first);
+            Assert.That(second.IsCompleted && f.P[0] == 2 && f.P[15] == 2, Is.True, "a chained job waited for a thread");
+            hc.Complete();
+            foreach (var chunk in q.GetChunkIterator())
+            {
+                var r = chunk.GetComponents<Rotation>(R);
+                for (int i = 0; i < chunk.Count; i++) Assert.That(r[i].X, Is.EqualTo(11f));
+            }
+            Assert.That(World.JobsInFlight, Is.EqualTo(0));
+        }
+        finally
+        {
+            ThreadSupport.SetStateForTests(saved);
         }
     }
 
@@ -247,6 +284,7 @@ public unsafe class JobTests : WorldTest
     [Test]
     public void JobsOnDisjointTypesRunAtTheSameTime()
     {
+        Platform.RequireThreads();
         World.CreateEntities(World.GetOrCreateArchetype(P), 10);
         World.CreateEntities(World.GetOrCreateArchetype(H), 10);
         using var f = new Flags();
@@ -262,6 +300,7 @@ public unsafe class JobTests : WorldTest
     [Test]
     public void StructuralChangeOnUnrelatedArchetypeDoesNotWait()
     {
+        Platform.RequireThreads();
         var es = MakeMovers(1000);
         var healthArch = World.GetOrCreateArchetype(H);
         var other = World.CreateEntity(new Health(1));
@@ -358,6 +397,7 @@ public unsafe class JobTests : WorldTest
     [Test]
     public void CommandBufferPlaybackWaitsOnlyForAffectedJobs()
     {
+        Platform.RequireThreads();
         MakeMovers(500);
         var healthArch = World.GetOrCreateArchetype(H);
         var hs = new Entity[100];
@@ -463,6 +503,7 @@ public unsafe class JobTests : WorldTest
     [Test]
     public void CompleteJobsCompletesOnlyConflictingJobs()
     {
+        Platform.RequireThreads();
         World.CreateEntities(World.GetOrCreateArchetype(P), 100);
         World.CreateEntities(World.GetOrCreateArchetype(H), 100);
         using var f = new Flags();
@@ -540,6 +581,7 @@ public unsafe class JobTests : WorldTest
     [Test]
     public void SchedulingFromSeveralThreadsKeepsPerTypeOrder()
     {
+        Platform.RequireThreads();
         const int Threads = 4, PerThread = 400;
         using var counters = new Flags(Threads);
         using var errors = new Flags(1);

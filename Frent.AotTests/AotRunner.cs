@@ -11,8 +11,27 @@ internal static class AotRunner
 {
     private static int Main(string[] args)
     {
-        string? filter = args.Length > 0 ? args[0] : null;
-        bool verbose = Environment.GetEnvironmentVariable("AOT_TESTS_VERBOSE") == "1";
+        try { return Run(args); }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Runner crashed: {ex}");
+            return 1000;
+        }
+    }
+
+    private static int Run(string[] args)
+    {
+        // Options also come as --name=value arguments, for hosts (WebAssembly) that do not pass environment variables.
+        string? Option(string name) =>
+            args.FirstOrDefault(a => a.StartsWith($"--{name}=", StringComparison.Ordinal))?[(name.Length + 3)..]
+            ?? Environment.GetEnvironmentVariable("AOT_TESTS_" + name.ToUpperInvariant());
+        string? filter = args.FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal));
+        bool verbose = Option("verbose") == "1";
+        // Crash isolation for emulators: AOT_TESTS_TRACE=1 prints each test before it runs, AOT_TESTS_AFTER=<name> resumes
+        // after that test, AOT_TESTS_SKIP=<name>|<name> leaves those tests out (reported as skipped).
+        bool trace = Option("trace") == "1";
+        string? resumeAfter = Option("after") is { Length: > 0 } after ? after : null;
+        var skipNames = new HashSet<string>((Option("skip") ?? "").Split('|', StringSplitOptions.RemoveEmptyEntries));
         Console.WriteLine($"Frent.AotTests: {RuntimeDescription()}");
 
         int passed = 0, failed = 0, skipped = 0;
@@ -68,6 +87,9 @@ internal static class AotRunner
 
             foreach (var t in tests)
             {
+                if (resumeAfter != null) { if (t.Name == resumeAfter) resumeAfter = null; continue; }
+                if (skipNames.Contains(t.Name)) { skipped++; Console.WriteLine($"  skip {t.Name}: skipped by AOT_TESTS_SKIP"); continue; }
+                if (trace) { Console.WriteLine($"  run  {t.Name}"); Console.Out.Flush(); }
                 if (fixtureError != null) { Fail(t.Name, fixtureError); continue; }
                 var sw = Stopwatch.StartNew();
                 Exception? error = null;
@@ -170,6 +192,7 @@ internal static class AotRunner
         if (v == null || to.IsInstanceOfType(v)) return v;
         Type target = Nullable.GetUnderlyingType(to) ?? to;
         if (target.IsEnum) return Enum.ToObject(target, v);
+        if (v is not IConvertible) throw new InvalidCastException($"Cannot pass a {v.GetType()} ({v}) as {to}");
         return Convert.ChangeType(v, target, System.Globalization.CultureInfo.InvariantCulture);
     }
 
@@ -205,6 +228,8 @@ internal static class AotRunner
                 {
                     if (arg.Value is IReadOnlyCollection<CustomAttributeTypedArgument> nested)
                         items.AddRange(nested.Select(x => Convert1(x.Value, t)));
+                    else if (arg.Value is object?[] array) // Mono hands params arrays back as object[]
+                        items.AddRange(array.Select(x => Convert1(x is CustomAttributeTypedArgument c ? c.Value : x, t)));
                     else
                         items.Add(Convert1(arg.Value, t));
                 }

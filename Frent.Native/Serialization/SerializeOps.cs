@@ -364,7 +364,7 @@ namespace Frent.Native
         {
             for (int r = 0; r < count; r++, p += stride)
                 foreach (int o in offsets)
-                    *(ulong*)(p + o) = (ulong)(blobs.IdOf(*(byte**)(p + o)) + 1);
+                    *(nuint*)(p + o) = (nuint)(blobs.IdOf(*(byte**)(p + o)) + 1); // pointer-sized: an 8-byte store would overwrite the next field on 32-bit
         }
 
         private static void WriteArchetype(WorldData* w, NativeByteWriter writer, long start, Selection s,
@@ -1179,7 +1179,7 @@ namespace Frent.Native
         {
             for (long i = 0; i < count; i++, p += stride)
                 foreach (int o in offsets)
-                    if (*(ulong*)(p + o) > (ulong)blobCount) throw Fail(WorldReadError.CorruptData);
+                    if (*(nuint*)(p + o) > (nuint)blobCount) throw Fail(WorldReadError.CorruptData);
         }
 
         /// <summary>Creates the block's entities at the end of the local archetype and fills every column from the stream.</summary>
@@ -1308,7 +1308,7 @@ namespace Frent.Native
             {
                 foreach (int o in offsets)
                 {
-                    ulong id = *(ulong*)(p + o);
+                    ulong id = *(nuint*)(p + o);
                     *(byte**)(p + o) = id == 0 ? null : (byte*)roots[(int)id - 1];
                 }
             }

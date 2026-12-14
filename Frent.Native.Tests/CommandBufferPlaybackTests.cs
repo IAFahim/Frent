@@ -401,6 +401,7 @@ public unsafe class CommandBufferPlaybackTests : WorldTest
     [Test]
     public void FuzzPlaybackEqualsSequentialWorldOperations([Range(1, 12)] int seed)
     {
+        Platform.RequireThreads();
         var cmds = Generate(seed, initial: 300, keys: 400, out var masks);
         var a = NativeWorld.Create();
         var b = NativeWorld.Create();
@@ -424,6 +425,7 @@ public unsafe class CommandBufferPlaybackTests : WorldTest
     [Test]
     public void PlaybackIsIdenticalForEveryThreadCount([Values(5, 6)] int seed)
     {
+        Platform.RequireThreads();
         var cmds = Generate(seed, initial: 500, keys: 1000, out var masks);
         string? first = null;
         foreach (int threads in new[] { 1, 2, 4, 3, 4 })

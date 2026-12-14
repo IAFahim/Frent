@@ -8,6 +8,12 @@
       dotnet publish Frent.AotTests -c Release -r linux-x64 -p:Suite=Managed    # Frent.Tests
       ./Frent.AotTests/bin/Native/Release/net10.0/linux-x64/publish/Frent.Native.Tests [name filter]
 
+    Other targets used to check platforms Unity ships to (see PLATFORMS.md):
+      -r linux-arm64 -p:CppCompilerAndLinker=clang -p:ObjCopyName=llvm-objcopy      NativeAOT for ARM64, run with qemu-aarch64
+      -r linux-arm -p:PublishAot=false -p:SelfContained=true                         32-bit ARM (JIT), run with qemu-arm
+      -p:Wasm=true   (browser-wasm; needs `dotnet workload install wasm-tools`)      single-threaded WebAssembly, run with node:
+         node Frent.AotTests/bin/Native/Release/net10.0/browser-wasm/AppBundle/main.mjs [name filter]
+
     The runner (AotRunner.cs) discovers [Test]/[TestCase]/[Values]/[Range] through reflection over the test
     assembly only; that assembly is rooted so its methods stay invokable. Frent itself is trimmed and AOT-compiled
     exactly as it would be in a game.
@@ -21,7 +27,9 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <LangVersion>latest</LangVersion>
     <IsPackable>false</IsPackable>
-    <PublishAot>true</PublishAot>
+    <!-- Set here rather than with -r, so referenced Frent projects build for their own frameworks. -->
+    <RuntimeIdentifier Condition="'$(Wasm)' == 'true'">browser-wasm</RuntimeIdentifier>
+    <PublishAot Condition="'$(Wasm)' != 'true'">true</PublishAot>
     <InvariantGlobalization>true</InvariantGlobalization>
     <!-- NUnit's equality comparers reflect over interfaces and generic arguments of the compared types. IL2CPP also keeps
          full metadata for every type it compiles, so this keeps the runner closer to it without rooting extra code. -->
@@ -35,6 +43,12 @@
     <BaseIntermediateOutputPath>obj/$(Suite)/</BaseIntermediateOutputPath>
     <BaseOutputPath>bin/$(Suite)/</BaseOutputPath>
     <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <!-- WebAssembly runs single-threaded on the Mono runtime under node, like a Unity WebGL build without threads. -->
+  <PropertyGroup Condition="'$(Wasm)' == 'true'">
+    <WasmMainJSPath>wasm/main.mjs</WasmMainJSPath>
+    <WasmEnableThreads>false</WasmEnableThreads>
   </PropertyGroup>
 
   <ItemGroup>

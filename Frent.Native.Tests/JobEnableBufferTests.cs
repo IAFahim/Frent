@@ -241,6 +241,7 @@ public unsafe class JobEnableBufferTests : WorldTest
     [Test]
     public void SetComponentEnabledCompletesOnlyJobsThatTouchTheType()
     {
+        Platform.RequireThreads();
         var a = new Entity[2000];
         fixed (Entity* p = a) World.CreateEntities(World.GetOrCreateArchetype(P, EA), p, a.Length);
         var hs = new Entity[200];
@@ -309,6 +310,7 @@ public unsafe class JobEnableBufferTests : WorldTest
     [Test]
     public void CommandBufferInPlaceCommandsCompleteOnlyJobsOnTheirType()
     {
+        Platform.RequireThreads();
         var a = new Entity[1000];
         fixed (Entity* p = a) World.CreateEntities(World.GetOrCreateArchetype(P, EA), p, a.Length);
         for (int i = 0; i < 10; i++) World.AddBuffer<Elem>(a[i]);
@@ -348,6 +350,7 @@ public unsafe class JobEnableBufferTests : WorldTest
     [Test]
     public void GetBufferCompletesOnlyJobsOnTheBufferType()
     {
+        Platform.RequireThreads();
         var es = new Entity[3000];
         fixed (Entity* p = es) World.CreateEntities(World.GetOrCreateArchetype(P), p, es.Length);
         for (int i = 0; i < es.Length; i++)
