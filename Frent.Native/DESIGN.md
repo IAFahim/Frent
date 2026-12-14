@@ -165,7 +165,39 @@ public unsafe struct EntityCommandBuffer : IDisposable    // record structural c
     public void Dispose();
     // ParallelWriter: CreateEntity(int sortKey, Archetype), DestroyEntity(int sortKey, Entity),
     //   AddComponent<T>(int sortKey, Entity, ComponentType, in T) (Burst-safe), SetComponent<T>(...), RemoveComponent(int sortKey, Entity, ComponentType)
+    // Enableable components and buffers (also on ParallelWriter, with a sort key and a ComponentType):
+    public void SetComponentEnabled<T>(Entity e, bool enabled) where T : unmanaged;   // no structural change
+    public void AddBuffer<T>(Entity e) where T : unmanaged;                            // empty buffer; no-op when present
+    public void AppendToBuffer<T>(Entity e, in T element) where T : unmanaged;        // buffer must exist at playback
 }
+
+// ---- Enableable components (Unity: IEnableableComponent)
+public interface IEnableableComponent { }      // marker: a component (data or tag) whose rows carry an enabled bit
+// NativeWorld: IsComponentEnabled<T>(e) / (e, type), SetComponentEnabled<T>(e, bool) / (e, type, bool)
+// ComponentLookup<T>: IsComponentEnabled(e), SetComponentEnabled(e, bool)   (job-safe, atomic)
+// ChunkView: GetEnabledMask(ulong* mask), IsComponentEnabled(type, row), SetComponentEnabled(type, row, bool, version),
+//            CountDisabled(type), GetEnableBits(type); ChunkEntityEnumerator(useMask, mask, count).NextEntityIndex / NextRun
+// QueryBuilder/QueryDesc: With (enabled), Without (absent or disabled), WithAny (one enabled), WithDisabled (present and
+//            disabled), WithPresent (present, either state), WithOptions(QueryOptions.IgnoreEnabledState)
+// NativeQuery: CalculateEntityCount/ChunkCount filter rows; ...WithoutFiltering variants count archetype rows; IsEmpty
+
+// ---- Dynamic buffers (Unity: IBufferElementData, DynamicBuffer<T>, BufferLookup<T>)
+public interface IBufferElementData { }        // marker: the type is a buffer element; ComponentType<E> is the buffer type
+[AttributeUsage(AttributeTargets.Struct)] public sealed class InternalBufferCapacityAttribute : Attribute { public InternalBufferCapacityAttribute(int capacity); }
+public unsafe struct DynamicBuffer<T> where T : unmanaged   // 32-byte handle; pointer-only, job-callable
+{
+    public int Length { get; } public int Capacity { get; } public bool IsInline { get; }
+    public ref T this[int index] { get; }
+    public T* AsPointer();                                  // valid until the buffer grows or (inline) the entity moves
+    public int Add(in T value); public void AddRange(T* values, int count); public void Insert(int index, in T value);
+    public void RemoveAt(int index); public void RemoveRange(int index, int count); public void RemoveAtSwapBack(int index);
+    public void Clear(); public void EnsureCapacity(int capacity); public void ResizeUninitialized(int length);
+    public void Resize(int length, bool clear); public void TrimExcess(); public void CopyFrom(DynamicBuffer<T> other);
+}
+// NativeWorld: AddBuffer<E>(e), GetBuffer<E>(e) / (e, type), HasBuffer<E>(e), GetBufferLookup<E>(readOnly) / (type, readOnly)
+// BufferLookup<E>: HasBuffer(e), TryGetBuffer(e, out buf), this[e], IsBufferEnabled(e), SetBufferEnabled(e, bool)
+// ChunkView.GetBufferAccessor<E>(type) -> BufferAccessor<E> { Length, this[row] }
+// ForEach: pass a buffer as DynamicBuffer<E>: IForEach<Position, DynamicBuffer<Waypoint>>
 ```
 
 ## Storage model
@@ -293,6 +325,59 @@ This section records the choices made while implementing the contract above. See
   `ChunkView.ThreadIndex`, the `threadIndex` argument of `IParallelForJob.Execute` and `NativeJobs.CurrentThreadIndex`, and
   is meant for `EntityCommandBuffer.ParallelWriter.ForThread`. Unity code can pass its own `JobsUtility.ThreadIndex`
   (valid while it is below `EntityCommandBuffer.ThreadSlotCount`) or keep the unbound writer.
+* **Component kinds** (`ComponentType.IsEnableable`, `IsBuffer`, `BufferElementSize`, `BufferInlineCapacity`): the kind
+  is decided once at registration from the marker interfaces and stored in a private `_info` int, so `ComponentType`
+  grew from 12 to 16 bytes. Archetype creation reads the kinds from the type registry (not from the passed
+  `ComponentType`, which command-buffer playback rebuilds without them) into per-archetype arrays: `Infos`,
+  `EnableSlot` (column -> enable slot or -1), `EnableColumns`, `BufferColumns`.
+* **Enable bits**: after the data columns each chunk holds `int DisabledCount[EnableableCount]` (padded to 8 bytes) and
+  then one bitset per enableable column, `(capacity + 63) / 64` ulongs each; a set bit means enabled. Bits of rows at or
+  past `Count` are undefined. New rows start enabled. Every structural path keeps the bits and counts in step:
+  create (single and bulk), swap-back remove, moves (bit copied for types both archetypes have; an added enableable type
+  starts enabled), bulk moves by query (run copies with a fast path when the source chunk has no disabled row) and the
+  relabel merge of partial chunks. Archetypes that differ only by tags get the same-layout (relabel) edge only when their
+  enable regions match too (same enableable types, same offsets). `SetComponentEnabled` from jobs is a compare-and-swap
+  on the bit's word plus an interlocked add on the chunk's count, so concurrent toggles of rows in one chunk are safe;
+  only a real change touches the count, and it bumps the column's change version (the world uses its global version, a
+  lookup the global version it captured when it was made, `ChunkView.SetComponentEnabled` the caller's version).
+* **Query filters**: at query creation each enableable type in `With` becomes an "enabled" constraint, each `WithDisabled`
+  type a "disabled" constraint (its archetype must have the type), an enableable `Without` type stops excluding the
+  archetype and becomes a "disabled" constraint that applies only where the type is present, `WithPresent` only requires
+  the type, and `WithAny` passes a row when one of the archetype's Any types is present and enabled (plain types count as
+  always enabled). `QueryOptions.IgnoreEnabledState` turns all of this off (Without of an enableable type then excludes
+  the archetype again). Per archetype the constraints are resolved once to enable slots (`ArchFilter`); per chunk,
+  `Evaluate` uses the disabled counts first: it returns "all rows pass" (no mask built, the plain loop runs),
+  "no row passes" (chunk skipped) or builds a mask (AND/ANDNOT of the bitsets, OR for Any), and loops walk runs of set
+  bits. Chunk jobs see unfiltered chunks; `ChunkView.GetEnabledMask` returns false (every row passes) or fills a mask
+  for `ChunkEntityEnumerator`. `CalculateEntityCount`, `CalculateChunkCount`, bulk add/remove/destroy by query and
+  `SystemDesc.ReadQuery` (which also reads WithDisabled, WithPresent and enableable Without types) follow the filter;
+  bulk ops on a filtered query move only passing rows, one by one, and use the chunk fast paths when every row passes.
+* **Generated ForEach loops** keep the filter scratch (`FilterScratch`: one `ArchFilter` plus a 64-word mask) in a struct
+  local under `[SkipLocalsInit]`, not in stackalloc: a method with stackalloc cannot use on-stack replacement, so the
+  JIT compiled it straight to optimized code without profile data and stopped inlining the job (measured 1.6x slower
+  ForEachWithEntity). A chunk with no filter work runs the same plain loop as before enableable components existed.
+* **Dynamic buffers**: a buffer column stores a 16-byte header `{ byte* Pointer; int Length; int Capacity }` followed by
+  inline storage; an all-zero header is a valid empty inline buffer, so bulk create and column clears need no special
+  case. Column size = `AlignUp(16 + inline * elementSize, max(8, elementAlign))`; inline capacity is
+  `[InternalBufferCapacity(n)]` or 128 bytes / element size, and the column may take at most half a chunk. `Pointer ==
+  null` means the elements are inline (the stored capacity is then 0 and `Capacity` reports the inline capacity). Growing past it moves the elements to one
+  native block from the world's allocator (capacity 8 or doubled, aligned to max(16, element alignment)); shrinking with
+  `TrimExcess` can bring them back inline. Moves (structural changes, swap-back, bulk moves, relabels) copy the 16-byte
+  header and the inline bytes, never the heap block, so a spilled buffer keeps its pointer across moves. Heap blocks
+  are freed when the entity is destroyed (single, bulk, destroy-by-query, ECB), when the buffer is removed (single, bulk,
+  ECB) and when the world is disposed. `DynamicBuffer<T>` is a 32-byte handle (header pointer, world pointer, column
+  size); it stays valid until the entity changes archetype. The generic world API that takes or returns a value
+  (`GetComponent<T>`, `SetComponent<T>`, `AddComponent<T>(e, value)`, `CreateEntity<T..>`, `AddComponent(query, value)`)
+  throws for buffer types; use `AddBuffer`/`GetBuffer`/`BufferLookup`. `ComponentLookup<T>` of a buffer type throws.
+* **ForEach with buffers**: a `DynamicBuffer<E>` type parameter is detected by `ParamKind<T>.IsBuffer`, a static readonly
+  bool the JIT folds, so plain parameters compile to the same pointer indexing as before; for a buffer the loop builds the
+  handle in a local per row. Passing the element type `E` itself, or `DynamicBuffer<X>` for a non-buffer `X`, throws.
+* **Command buffer additions**: `SetComponentEnabled` (op 8, state in the op word, no payload) and `AppendToBuffer`
+  (op 9, element payload). A batch made only of Set and SetEnabled commands takes the in-place fast path. In the grouped
+  path an entity's SetEnabled commands apply after its final move (adding or removing the type resets its pending state
+  to enabled, as a fresh add would), and appends apply after the move in recording order, skipped when a later command
+  in the group removes the buffer. Removing and re-adding a buffer in one playback frees the old heap block and starts
+  empty. `AddBuffer` on an entity that already has the buffer is a no-op (it does not clear).
 * **Systems** (`Systems.cs`, `Internal/SystemGraph.cs`, `SystemScheduler.cs`): `SystemDesc` is a 304-byte blittable
   struct with sorted read and write type lists (32 each; declaring a write removes the read), an exclusive flag and up to
   8 explicit `After` predecessors. Two systems conflict when either is exclusive or one writes a type the other reads or

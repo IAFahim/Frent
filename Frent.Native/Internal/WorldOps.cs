@@ -731,6 +731,13 @@ namespace Frent.Native
         [System.Diagnostics.CodeAnalysis.DoesNotReturn]
         public static void ThrowMissing(Entity e, int typeIndex) => throw MissingException(e, typeIndex);
 
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        public static void ThrowNotEnableable(int typeIndex) => throw NotEnableableException(typeIndex);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static Exception NotEnableableException(int typeIndex)
+            => new InvalidOperationException($"{ComponentType.GetManagedType(typeIndex)?.Name ?? typeIndex.ToString()} is not enableable (IEnableableComponent).");
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static Exception DeadException(Entity e) => new InvalidOperationException($"Entity {e} does not exist.");
 

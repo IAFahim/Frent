@@ -310,7 +310,7 @@ namespace Frent.Native
             int col = WorldOps.ColumnOf(a, type.TypeIndex);
             if (col < 0) WorldOps.ThrowMissing(entity, type.TypeIndex);
             int s = a->EnableSlot[col];
-            if (s < 0) throw new InvalidOperationException($"{ComponentType.GetManagedType(type.TypeIndex)?.Name ?? type.TypeIndex.ToString()} is not enableable (IEnableableComponent).");
+            if (s < 0) WorldOps.ThrowNotEnableable(type.TypeIndex);
             if (EnableOps.SetAtomic(a, slot.Chunk, s, r->Row, enabled))
                 ((uint*)((byte*)slot.Chunk + ChunkHeader.VersionsOffset))[col] = _data->GlobalVersion;
         }
