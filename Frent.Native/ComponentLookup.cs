@@ -17,6 +17,8 @@ namespace Frent.Native
 
         internal ComponentLookup(WorldData* world, ComponentType type, bool readOnly)
         {
+            if (type.IsBuffer)
+                throw new System.ArgumentException("Use BufferLookup<T> (NativeWorld.GetBufferLookup) for a dynamic buffer component.");
             if (type.Size != 0 && type.Size != sizeof(T))
                 throw new System.ArgumentException("ComponentType size does not match T.");
             _world = world;
@@ -111,5 +113,55 @@ namespace Frent.Native
             ((T*)((byte*)slot->Chunk + a->OffsetByType[_typeIndex]))[loc & WorldOps.RowMask] = value;
             ((uint*)((byte*)slot->Chunk + ChunkHeader.VersionsOffset))[a->ColumnByType[_typeIndex]] = _version;
         }
+
+        /// <summary>
+        /// True when the entity is alive, has the component and it is enabled. A component that is not enableable counts as
+        /// enabled whenever present. Job-callable.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public readonly bool IsComponentEnabled(Entity e)
+        {
+            WorldData* w = _world;
+            if ((uint)e.Index >= (uint)w->EntityHighWater) return false;
+            EntityRecord* r = w->Entities + e.Index;
+            if (r->Version != e.Version | e.Version <= 0) return false;
+            uint loc = r->Location;
+            ChunkSlot* slot = w->ChunkTable + (loc >> WorldOps.RowBits);
+            ArchetypeData* a = slot->Archetype;
+            int col = WorldOps.ColumnOf(a, _typeIndex);
+            if (col < 0) return false;
+            int s = a->EnableSlot[col];
+            return s < 0 || EnableOps.Get(EnableOps.BitsOf(a, slot->Chunk, s), (int)(loc & WorldOps.RowMask));
+        }
+
+        /// <summary>
+        /// Enables or disables the entity's enableable component without a structural change; bumps the chunk column's
+        /// change version when the state changes. Thread-safe for distinct entities (the bit is set with a compare-and-swap,
+        /// the chunk's disabled count with an interlocked add). Throws (constant message) when the entity is dead, lacks the
+        /// component or the type is not enableable. Job-callable.
+        /// </summary>
+        public readonly void SetComponentEnabled(Entity e, bool enabled)
+        {
+            Checks.Assert(!_readOnly, "ComponentLookup is read-only.");
+            WorldData* w = _world;
+            if ((uint)e.Index >= (uint)w->EntityHighWater) ThrowAbsent();
+            EntityRecord* r = w->Entities + e.Index;
+            if (r->Version != e.Version | e.Version <= 0) ThrowAbsent();
+            uint loc = r->Location;
+            ChunkSlot* slot = w->ChunkTable + (loc >> WorldOps.RowBits);
+            ArchetypeData* a = slot->Archetype;
+            int col = WorldOps.ColumnOf(a, _typeIndex);
+            if (col < 0) ThrowAbsent();
+            int s = a->EnableSlot[col];
+            if (s < 0) ThrowNotEnableable();
+            if (EnableOps.SetAtomic(a, slot->Chunk, s, (int)(loc & WorldOps.RowMask), enabled))
+                ((uint*)((byte*)slot->Chunk + ChunkHeader.VersionsOffset))[col] = _version;
+        }
+
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        private static void ThrowAbsent() => throw new System.InvalidOperationException("ComponentLookup: entity is dead or lacks the component.");
+
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        private static void ThrowNotEnableable() => throw new System.InvalidOperationException("The component type is not enableable (IEnableableComponent).");
     }
 }

@@ -62,7 +62,7 @@ namespace Frent.Native
             long entities = 0;
             for (int i = 0; i < _query->MatchCount; i++) entities += _query->Matches[i]->EntityCount;
             int workers = options.Plan(entities, count, out int batch);
-            var body = new ChunkJobBody<TJob> { Job = job, Chunks = _query->FlatChunks };
+            var body = new ChunkJobBody<TJob> { Job = job, Chunks = _query->FlatChunks, Query = _query };
             ParallelRunner<ChunkJobBody<TJob>>.Run(ref body, count, batch, workers - 1);
         }
 

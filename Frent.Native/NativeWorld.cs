@@ -147,6 +147,7 @@ namespace Frent.Native
         /// <summary>Adds <typeparamref name="T"/> set to <paramref name="value"/> to every entity matching <paramref name="query"/> (bulk).</summary>
         public readonly void AddComponent<T>(NativeQuery query, in T value) where T : unmanaged
         {
+            if (ComponentType<T>.Value.IsBuffer) WorldOps.ThrowBufferValue();
             T copy = value;
             WorldOps.ChangeComponentForQuery(_data, QueryOf(query), ComponentType<T>.Value, &copy, add: true);
         }
@@ -201,7 +202,9 @@ namespace Frent.Native
         public readonly void AddComponent<T>(Entity entity, in T value) where T : unmanaged
         {
             T copy = value;
-            WorldOps.AddComponent(_data, entity, ComponentType<T>.Value, &copy);
+            ComponentType t = ComponentType<T>.Value;
+            if (t.IsBuffer) WorldOps.ThrowBufferValue();
+            WorldOps.AddComponent(_data, entity, t, &copy);
         }
 
         /// <summary>Adds a zeroed <typeparamref name="T"/> (or a tag).</summary>
@@ -231,7 +234,9 @@ namespace Frent.Native
             uint loc = r->Location;
             ChunkSlot* slot = w->ChunkTable + (loc >> WorldOps.RowBits);
             ArchetypeData* a = slot->Archetype;
-            int ti = ComponentType<T>.Value.TypeIndex;
+            ComponentType t = ComponentType<T>.Value;
+            if (t.IsBuffer) ThrowBufferAccess();
+            int ti = t.TypeIndex;
             if ((uint)ti >= (uint)a->TypeLookupLength) WorldOps.ThrowMissing(entity, ti);
             int off = a->OffsetByType[ti];
             if (off < 0) WorldOps.ThrowMissing(entity, ti);
@@ -241,6 +246,7 @@ namespace Frent.Native
         /// <summary>Gets the component when present.</summary>
         public readonly bool TryGetComponent<T>(Entity entity, out T value) where T : unmanaged
         {
+            if (ComponentType<T>.Value.IsBuffer) ThrowBufferAccess();
             T* p = (T*)GetComponentPtr(entity, ComponentType<T>.Value);
             if (p == null)
             {
@@ -258,12 +264,103 @@ namespace Frent.Native
             EntityRecord* r = WorldOps.GetRecordChecked(w, entity);
             ChunkSlot slot = w->ChunkTable[r->ChunkId];
             ComponentType t = ComponentType<T>.Value;
+            if (t.IsBuffer) ThrowBufferAccess();
             int col = WorldOps.ColumnOf(slot.Archetype, t.TypeIndex);
             if (col < 0) WorldOps.ThrowMissing(entity, t.TypeIndex);
             if (t.Size > 0)
                 *(T*)((byte*)slot.Chunk + slot.Archetype->Offsets[col] + (nint)r->Row * sizeof(T)) = value;
             ((uint*)((byte*)slot.Chunk + ChunkHeader.VersionsOffset))[col] = w->GlobalVersion;
         }
+
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        private static void ThrowBufferAccess()
+            => throw new InvalidOperationException("A dynamic buffer component is read through GetBuffer<T> / BufferLookup<T>, not as a plain component.");
+
+        // ------------------------------------------------------------------ enableable components
+
+        /// <summary>
+        /// True when <paramref name="entity"/> has <paramref name="type"/> and it is enabled (a type that is not enableable
+        /// counts as enabled). Throws when the entity is dead or lacks the component.
+        /// </summary>
+        public readonly bool IsComponentEnabled(Entity entity, ComponentType type)
+        {
+            EntityRecord* r = WorldOps.GetRecordChecked(_data, entity);
+            ChunkSlot slot = _data->ChunkTable[r->ChunkId];
+            ArchetypeData* a = slot.Archetype;
+            int col = WorldOps.ColumnOf(a, type.TypeIndex);
+            if (col < 0) WorldOps.ThrowMissing(entity, type.TypeIndex);
+            int s = a->EnableSlot[col];
+            return s < 0 || EnableOps.Get(EnableOps.BitsOf(a, slot.Chunk, s), r->Row);
+        }
+
+        /// <summary>True when the entity's <typeparamref name="T"/> is enabled (see <see cref="IsComponentEnabled(Entity, ComponentType)"/>).</summary>
+        public readonly bool IsComponentEnabled<T>(Entity entity) where T : unmanaged
+            => IsComponentEnabled(entity, ComponentType<T>.Value);
+
+        /// <summary>
+        /// Enables or disables an enableable component (<see cref="IEnableableComponent"/>) of an entity. No structural
+        /// change: the entity stays in its chunk and only its bit flips. Bumps the column's change version when the state
+        /// changes. Throws when the entity is dead, lacks the component or the type is not enableable.
+        /// </summary>
+        public readonly void SetComponentEnabled(Entity entity, ComponentType type, bool enabled)
+        {
+            EntityRecord* r = WorldOps.GetRecordChecked(_data, entity);
+            ChunkSlot slot = _data->ChunkTable[r->ChunkId];
+            ArchetypeData* a = slot.Archetype;
+            int col = WorldOps.ColumnOf(a, type.TypeIndex);
+            if (col < 0) WorldOps.ThrowMissing(entity, type.TypeIndex);
+            int s = a->EnableSlot[col];
+            if (s < 0) throw new InvalidOperationException($"{ComponentType.GetManagedType(type.TypeIndex)?.Name ?? type.TypeIndex.ToString()} is not enableable (IEnableableComponent).");
+            if (EnableOps.SetAtomic(a, slot.Chunk, s, r->Row, enabled))
+                ((uint*)((byte*)slot.Chunk + ChunkHeader.VersionsOffset))[col] = _data->GlobalVersion;
+        }
+
+        /// <summary>Enables or disables the entity's <typeparamref name="T"/> (see <see cref="SetComponentEnabled(Entity, ComponentType, bool)"/>).</summary>
+        public readonly void SetComponentEnabled<T>(Entity entity, bool enabled) where T : unmanaged
+            => SetComponentEnabled(entity, ComponentType<T>.Value, enabled);
+
+        // ------------------------------------------------------------------ dynamic buffers
+
+        /// <summary>Adds an empty buffer of element type <typeparamref name="T"/> (no-op when present) and returns it. Structural change.</summary>
+        public readonly DynamicBuffer<T> AddBuffer<T>(Entity entity) where T : unmanaged
+        {
+            ComponentType t = ComponentType<T>.Value;
+            if (!t.IsBuffer) ThrowNotBuffer();
+            WorldOps.AddComponent(_data, entity, t, null);
+            return GetBuffer<T>(entity, t);
+        }
+
+        /// <summary>The entity's buffer of element type <typeparamref name="T"/>. Throws when dead or absent. Valid until the next structural change.</summary>
+        public readonly DynamicBuffer<T> GetBuffer<T>(Entity entity) where T : unmanaged
+        {
+            ComponentType t = ComponentType<T>.Value;
+            if (!t.IsBuffer) ThrowNotBuffer();
+            return GetBuffer<T>(entity, t);
+        }
+
+        /// <summary>The entity's buffer of <paramref name="type"/> (job-callable with a captured type). Throws when dead or absent.</summary>
+        public readonly DynamicBuffer<T> GetBuffer<T>(Entity entity, ComponentType type) where T : unmanaged
+        {
+            Checks.Assert(type.IsBuffer && type.BufferElementSize == sizeof(T), "ComponentType is not a buffer of T.");
+            EntityRecord* r = WorldOps.TryGetRecord(_data, entity);
+            if (r == null) ThrowBufferMissing();
+            ChunkSlot slot = _data->ChunkTable[r->ChunkId];
+            ArchetypeData* a = slot.Archetype;
+            int col = WorldOps.ColumnOf(a, type.TypeIndex);
+            if (col < 0) ThrowBufferMissing();
+            return new DynamicBuffer<T>(BufferOps.HeaderAt(a, slot.Chunk, col, r->Row), _data, a->Sizes[col]);
+        }
+
+        /// <summary>True when the entity is alive and has a buffer of element type <typeparamref name="T"/>.</summary>
+        public readonly bool HasBuffer<T>(Entity entity) where T : unmanaged => HasComponent(entity, ComponentType<T>.Value);
+
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        private static void ThrowNotBuffer()
+            => throw new InvalidOperationException("The type is not a buffer element type (IBufferElementData).");
+
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        private static void ThrowBufferMissing()
+            => throw new InvalidOperationException("The entity is dead or has no such buffer.");
 
         // ------------------------------------------------------------------ CreateEntity<T1..T4>
 
@@ -272,6 +369,7 @@ namespace Frent.Native
         {
             ComponentType* types = stackalloc ComponentType[1];
             types[0] = ComponentType<T1>.Value;
+            if (types[0].IsBuffer) WorldOps.ThrowBufferValue();
             ArchetypeData* a = WorldOps.GetCreateArchetype(_data, types, 1);
             Entity e = WorldOps.CreateEntity(_data, a, zero: false, out ChunkHeader* c, out int row);
             byte* cb = (byte*)c;
@@ -285,6 +383,7 @@ namespace Frent.Native
             ComponentType* types = stackalloc ComponentType[2];
             types[0] = ComponentType<T1>.Value;
             types[1] = ComponentType<T2>.Value;
+            if (types[0].IsBuffer || types[1].IsBuffer) WorldOps.ThrowBufferValue();
             ArchetypeData* a = WorldOps.GetCreateArchetype(_data, types, 2);
             Entity e = WorldOps.CreateEntity(_data, a, zero: false, out ChunkHeader* c, out int row);
             byte* cb = (byte*)c;
@@ -301,6 +400,7 @@ namespace Frent.Native
             types[0] = ComponentType<T1>.Value;
             types[1] = ComponentType<T2>.Value;
             types[2] = ComponentType<T3>.Value;
+            if (types[0].IsBuffer || types[1].IsBuffer || types[2].IsBuffer) WorldOps.ThrowBufferValue();
             ArchetypeData* a = WorldOps.GetCreateArchetype(_data, types, 3);
             Entity e = WorldOps.CreateEntity(_data, a, zero: false, out ChunkHeader* c, out int row);
             byte* cb = (byte*)c;
@@ -319,6 +419,7 @@ namespace Frent.Native
             types[1] = ComponentType<T2>.Value;
             types[2] = ComponentType<T3>.Value;
             types[3] = ComponentType<T4>.Value;
+            if (types[0].IsBuffer || types[1].IsBuffer || types[2].IsBuffer || types[3].IsBuffer) WorldOps.ThrowBufferValue();
             ArchetypeData* a = WorldOps.GetCreateArchetype(_data, types, 4);
             Entity e = WorldOps.CreateEntity(_data, a, zero: false, out ChunkHeader* c, out int row);
             byte* cb = (byte*)c;
@@ -345,6 +446,14 @@ namespace Frent.Native
         /// <summary>Random-access lookup with an explicit (job-safe) component type.</summary>
         public readonly ComponentLookup<T> GetComponentLookup<T>(ComponentType type, bool readOnly = false) where T : unmanaged
             => new ComponentLookup<T>(_data, type, readOnly);
+
+        /// <summary>Random-access dynamic buffer lookup for jobs (main thread: reads <see cref="ComponentType{T}"/>).</summary>
+        public readonly BufferLookup<T> GetBufferLookup<T>(bool readOnly = false) where T : unmanaged
+            => new BufferLookup<T>(_data, ComponentType<T>.Value, readOnly);
+
+        /// <summary>Random-access dynamic buffer lookup with an explicit (job-safe) component type.</summary>
+        public readonly BufferLookup<T> GetBufferLookup<T>(ComponentType type, bool readOnly = false) where T : unmanaged
+            => new BufferLookup<T>(_data, type, readOnly);
 
         /// <summary>Creates a command buffer that uses this world's allocator. Play it back with <see cref="EntityCommandBuffer.Playback"/>.</summary>
         public readonly EntityCommandBuffer CreateCommandBuffer() => new EntityCommandBuffer(_data->Allocator);

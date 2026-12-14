@@ -268,13 +268,14 @@ namespace Frent.Native
     {
         public TJob Job;
         public ChunkHeader** Chunks;
+        public QueryData* Query;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Execute(int start, int end, int threadIndex)
         {
             for (int i = start; i < end; i++)
             {
-                var view = new ChunkView(Chunks[i]);
+                var view = new ChunkView(Chunks[i], Query);
                 view.ThreadIndex = threadIndex;
                 Job.Execute(in view, i);
             }

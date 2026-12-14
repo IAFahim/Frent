@@ -7,12 +7,21 @@ namespace Frent.Native
     {
         public TJob Job;
         public EntitySpace Space;
+        public QueryData* Query;
         public uint Version;
         public int Type1;
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Execute(int start, int end, int threadIndex)
         {
+            ArchFilter* filter = null;
+            ulong* mask = null;
+            if ((Query->FilterCount | Query->HasEnableableAny) != 0)
+            {
+                byte* scratch = stackalloc byte[EnableOps.ScratchBytes];
+                filter = (ArchFilter*)scratch;
+                mask = (ulong*)Mem.AlignUp8(scratch + sizeof(ArchFilter));
+            }
+            T1 tmp1 = default;
             int c = Space.FindChunk(start);
             while (start < end)
             {
@@ -24,12 +33,30 @@ namespace Frent.Native
                 int col1 = WorldOps.ColumnOf(a, Type1);
                 if (col1 >= 0)
                 {
-                    byte* cb = (byte*)chunk;
-                    T1* p1 = (T1*)(cb + a->Offsets[col1]);
-                    for (int i = start - cs, last = stop - cs; i < last; i++)
-                        Job.Execute(ref p1[i]);
-                    uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
-                    versions[col1] = Version;
+                    bool masked = false, skip = false;
+                    if (filter != null && a->EnableableCount != 0)
+                    {
+                        EnableOps.Resolve(Query, a, filter);
+                        int r = EnableOps.Evaluate(filter, a, chunk, mask);
+                        skip = r == 0;
+                        masked = r > 0;
+                    }
+                    if (!skip)
+                    {
+                        byte* cb = (byte*)chunk;
+                        WorldData* world = a->World;
+                        byte* p1 = cb + a->Offsets[col1];
+                        int s1 = a->Sizes[col1];
+                        int last = stop - cs, pos = start - cs, rs = pos, re = last;
+                        while (!masked || EnableOps.NextRun(mask, ref pos, last, out rs, out re))
+                        {
+                            for (int i = rs; i < re; i++)
+                                Job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world));
+                            if (!masked) break;
+                        }
+                        uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
+                        versions[col1] = Version;
+                    }
                 }
                 start = stop;
                 c++;
@@ -41,13 +68,23 @@ namespace Frent.Native
     {
         public TJob Job;
         public EntitySpace Space;
+        public QueryData* Query;
         public uint Version;
         public int Type1;
         public int Type2;
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Execute(int start, int end, int threadIndex)
         {
+            ArchFilter* filter = null;
+            ulong* mask = null;
+            if ((Query->FilterCount | Query->HasEnableableAny) != 0)
+            {
+                byte* scratch = stackalloc byte[EnableOps.ScratchBytes];
+                filter = (ArchFilter*)scratch;
+                mask = (ulong*)Mem.AlignUp8(scratch + sizeof(ArchFilter));
+            }
+            T1 tmp1 = default;
+            T2 tmp2 = default;
             int c = Space.FindChunk(start);
             while (start < end)
             {
@@ -60,14 +97,33 @@ namespace Frent.Native
                 int col2 = WorldOps.ColumnOf(a, Type2);
                 if (col1 >= 0 && col2 >= 0)
                 {
-                    byte* cb = (byte*)chunk;
-                    T1* p1 = (T1*)(cb + a->Offsets[col1]);
-                    T2* p2 = (T2*)(cb + a->Offsets[col2]);
-                    for (int i = start - cs, last = stop - cs; i < last; i++)
-                        Job.Execute(ref p1[i], ref p2[i]);
-                    uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
-                    versions[col1] = Version;
-                    versions[col2] = Version;
+                    bool masked = false, skip = false;
+                    if (filter != null && a->EnableableCount != 0)
+                    {
+                        EnableOps.Resolve(Query, a, filter);
+                        int r = EnableOps.Evaluate(filter, a, chunk, mask);
+                        skip = r == 0;
+                        masked = r > 0;
+                    }
+                    if (!skip)
+                    {
+                        byte* cb = (byte*)chunk;
+                        WorldData* world = a->World;
+                        byte* p1 = cb + a->Offsets[col1];
+                        int s1 = a->Sizes[col1];
+                        byte* p2 = cb + a->Offsets[col2];
+                        int s2 = a->Sizes[col2];
+                        int last = stop - cs, pos = start - cs, rs = pos, re = last;
+                        while (!masked || EnableOps.NextRun(mask, ref pos, last, out rs, out re))
+                        {
+                            for (int i = rs; i < re; i++)
+                                Job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world));
+                            if (!masked) break;
+                        }
+                        uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
+                        versions[col1] = Version;
+                        versions[col2] = Version;
+                    }
                 }
                 start = stop;
                 c++;
@@ -79,14 +135,25 @@ namespace Frent.Native
     {
         public TJob Job;
         public EntitySpace Space;
+        public QueryData* Query;
         public uint Version;
         public int Type1;
         public int Type2;
         public int Type3;
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Execute(int start, int end, int threadIndex)
         {
+            ArchFilter* filter = null;
+            ulong* mask = null;
+            if ((Query->FilterCount | Query->HasEnableableAny) != 0)
+            {
+                byte* scratch = stackalloc byte[EnableOps.ScratchBytes];
+                filter = (ArchFilter*)scratch;
+                mask = (ulong*)Mem.AlignUp8(scratch + sizeof(ArchFilter));
+            }
+            T1 tmp1 = default;
+            T2 tmp2 = default;
+            T3 tmp3 = default;
             int c = Space.FindChunk(start);
             while (start < end)
             {
@@ -100,16 +167,36 @@ namespace Frent.Native
                 int col3 = WorldOps.ColumnOf(a, Type3);
                 if (col1 >= 0 && col2 >= 0 && col3 >= 0)
                 {
-                    byte* cb = (byte*)chunk;
-                    T1* p1 = (T1*)(cb + a->Offsets[col1]);
-                    T2* p2 = (T2*)(cb + a->Offsets[col2]);
-                    T3* p3 = (T3*)(cb + a->Offsets[col3]);
-                    for (int i = start - cs, last = stop - cs; i < last; i++)
-                        Job.Execute(ref p1[i], ref p2[i], ref p3[i]);
-                    uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
-                    versions[col1] = Version;
-                    versions[col2] = Version;
-                    versions[col3] = Version;
+                    bool masked = false, skip = false;
+                    if (filter != null && a->EnableableCount != 0)
+                    {
+                        EnableOps.Resolve(Query, a, filter);
+                        int r = EnableOps.Evaluate(filter, a, chunk, mask);
+                        skip = r == 0;
+                        masked = r > 0;
+                    }
+                    if (!skip)
+                    {
+                        byte* cb = (byte*)chunk;
+                        WorldData* world = a->World;
+                        byte* p1 = cb + a->Offsets[col1];
+                        int s1 = a->Sizes[col1];
+                        byte* p2 = cb + a->Offsets[col2];
+                        int s2 = a->Sizes[col2];
+                        byte* p3 = cb + a->Offsets[col3];
+                        int s3 = a->Sizes[col3];
+                        int last = stop - cs, pos = start - cs, rs = pos, re = last;
+                        while (!masked || EnableOps.NextRun(mask, ref pos, last, out rs, out re))
+                        {
+                            for (int i = rs; i < re; i++)
+                                Job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world));
+                            if (!masked) break;
+                        }
+                        uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
+                        versions[col1] = Version;
+                        versions[col2] = Version;
+                        versions[col3] = Version;
+                    }
                 }
                 start = stop;
                 c++;
@@ -121,15 +208,27 @@ namespace Frent.Native
     {
         public TJob Job;
         public EntitySpace Space;
+        public QueryData* Query;
         public uint Version;
         public int Type1;
         public int Type2;
         public int Type3;
         public int Type4;
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Execute(int start, int end, int threadIndex)
         {
+            ArchFilter* filter = null;
+            ulong* mask = null;
+            if ((Query->FilterCount | Query->HasEnableableAny) != 0)
+            {
+                byte* scratch = stackalloc byte[EnableOps.ScratchBytes];
+                filter = (ArchFilter*)scratch;
+                mask = (ulong*)Mem.AlignUp8(scratch + sizeof(ArchFilter));
+            }
+            T1 tmp1 = default;
+            T2 tmp2 = default;
+            T3 tmp3 = default;
+            T4 tmp4 = default;
             int c = Space.FindChunk(start);
             while (start < end)
             {
@@ -144,18 +243,39 @@ namespace Frent.Native
                 int col4 = WorldOps.ColumnOf(a, Type4);
                 if (col1 >= 0 && col2 >= 0 && col3 >= 0 && col4 >= 0)
                 {
-                    byte* cb = (byte*)chunk;
-                    T1* p1 = (T1*)(cb + a->Offsets[col1]);
-                    T2* p2 = (T2*)(cb + a->Offsets[col2]);
-                    T3* p3 = (T3*)(cb + a->Offsets[col3]);
-                    T4* p4 = (T4*)(cb + a->Offsets[col4]);
-                    for (int i = start - cs, last = stop - cs; i < last; i++)
-                        Job.Execute(ref p1[i], ref p2[i], ref p3[i], ref p4[i]);
-                    uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
-                    versions[col1] = Version;
-                    versions[col2] = Version;
-                    versions[col3] = Version;
-                    versions[col4] = Version;
+                    bool masked = false, skip = false;
+                    if (filter != null && a->EnableableCount != 0)
+                    {
+                        EnableOps.Resolve(Query, a, filter);
+                        int r = EnableOps.Evaluate(filter, a, chunk, mask);
+                        skip = r == 0;
+                        masked = r > 0;
+                    }
+                    if (!skip)
+                    {
+                        byte* cb = (byte*)chunk;
+                        WorldData* world = a->World;
+                        byte* p1 = cb + a->Offsets[col1];
+                        int s1 = a->Sizes[col1];
+                        byte* p2 = cb + a->Offsets[col2];
+                        int s2 = a->Sizes[col2];
+                        byte* p3 = cb + a->Offsets[col3];
+                        int s3 = a->Sizes[col3];
+                        byte* p4 = cb + a->Offsets[col4];
+                        int s4 = a->Sizes[col4];
+                        int last = stop - cs, pos = start - cs, rs = pos, re = last;
+                        while (!masked || EnableOps.NextRun(mask, ref pos, last, out rs, out re))
+                        {
+                            for (int i = rs; i < re; i++)
+                                Job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world), ref ForEachArg.Get<T4>(p4, i, s4, &tmp4, world));
+                            if (!masked) break;
+                        }
+                        uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
+                        versions[col1] = Version;
+                        versions[col2] = Version;
+                        versions[col3] = Version;
+                        versions[col4] = Version;
+                    }
                 }
                 start = stop;
                 c++;
@@ -167,12 +287,21 @@ namespace Frent.Native
     {
         public TJob Job;
         public EntitySpace Space;
+        public QueryData* Query;
         public uint Version;
         public int Type1;
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Execute(int start, int end, int threadIndex)
         {
+            ArchFilter* filter = null;
+            ulong* mask = null;
+            if ((Query->FilterCount | Query->HasEnableableAny) != 0)
+            {
+                byte* scratch = stackalloc byte[EnableOps.ScratchBytes];
+                filter = (ArchFilter*)scratch;
+                mask = (ulong*)Mem.AlignUp8(scratch + sizeof(ArchFilter));
+            }
+            T1 tmp1 = default;
             int c = Space.FindChunk(start);
             while (start < end)
             {
@@ -184,14 +313,32 @@ namespace Frent.Native
                 int col1 = WorldOps.ColumnOf(a, Type1);
                 if (col1 >= 0)
                 {
-                    byte* cb = (byte*)chunk;
-                    T1* p1 = (T1*)(cb + a->Offsets[col1]);
-                    int* pe = (int*)(cb + a->EntityOffset);
-                    EntityRecord* table = a->World->Entities;
-                    for (int i = start - cs, last = stop - cs; i < last; i++)
-                        Job.Execute(new Entity(pe[i], table[pe[i]].Version), ref p1[i]);
-                    uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
-                    versions[col1] = Version;
+                    bool masked = false, skip = false;
+                    if (filter != null && a->EnableableCount != 0)
+                    {
+                        EnableOps.Resolve(Query, a, filter);
+                        int r = EnableOps.Evaluate(filter, a, chunk, mask);
+                        skip = r == 0;
+                        masked = r > 0;
+                    }
+                    if (!skip)
+                    {
+                        byte* cb = (byte*)chunk;
+                        WorldData* world = a->World;
+                        byte* p1 = cb + a->Offsets[col1];
+                        int s1 = a->Sizes[col1];
+                        int* pe = (int*)(cb + a->EntityOffset);
+                        EntityRecord* table = world->Entities;
+                        int last = stop - cs, pos = start - cs, rs = pos, re = last;
+                        while (!masked || EnableOps.NextRun(mask, ref pos, last, out rs, out re))
+                        {
+                            for (int i = rs; i < re; i++)
+                                Job.Execute(new Entity(pe[i], table[pe[i]].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world));
+                            if (!masked) break;
+                        }
+                        uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
+                        versions[col1] = Version;
+                    }
                 }
                 start = stop;
                 c++;
@@ -203,13 +350,23 @@ namespace Frent.Native
     {
         public TJob Job;
         public EntitySpace Space;
+        public QueryData* Query;
         public uint Version;
         public int Type1;
         public int Type2;
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Execute(int start, int end, int threadIndex)
         {
+            ArchFilter* filter = null;
+            ulong* mask = null;
+            if ((Query->FilterCount | Query->HasEnableableAny) != 0)
+            {
+                byte* scratch = stackalloc byte[EnableOps.ScratchBytes];
+                filter = (ArchFilter*)scratch;
+                mask = (ulong*)Mem.AlignUp8(scratch + sizeof(ArchFilter));
+            }
+            T1 tmp1 = default;
+            T2 tmp2 = default;
             int c = Space.FindChunk(start);
             while (start < end)
             {
@@ -222,16 +379,35 @@ namespace Frent.Native
                 int col2 = WorldOps.ColumnOf(a, Type2);
                 if (col1 >= 0 && col2 >= 0)
                 {
-                    byte* cb = (byte*)chunk;
-                    T1* p1 = (T1*)(cb + a->Offsets[col1]);
-                    T2* p2 = (T2*)(cb + a->Offsets[col2]);
-                    int* pe = (int*)(cb + a->EntityOffset);
-                    EntityRecord* table = a->World->Entities;
-                    for (int i = start - cs, last = stop - cs; i < last; i++)
-                        Job.Execute(new Entity(pe[i], table[pe[i]].Version), ref p1[i], ref p2[i]);
-                    uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
-                    versions[col1] = Version;
-                    versions[col2] = Version;
+                    bool masked = false, skip = false;
+                    if (filter != null && a->EnableableCount != 0)
+                    {
+                        EnableOps.Resolve(Query, a, filter);
+                        int r = EnableOps.Evaluate(filter, a, chunk, mask);
+                        skip = r == 0;
+                        masked = r > 0;
+                    }
+                    if (!skip)
+                    {
+                        byte* cb = (byte*)chunk;
+                        WorldData* world = a->World;
+                        byte* p1 = cb + a->Offsets[col1];
+                        int s1 = a->Sizes[col1];
+                        byte* p2 = cb + a->Offsets[col2];
+                        int s2 = a->Sizes[col2];
+                        int* pe = (int*)(cb + a->EntityOffset);
+                        EntityRecord* table = world->Entities;
+                        int last = stop - cs, pos = start - cs, rs = pos, re = last;
+                        while (!masked || EnableOps.NextRun(mask, ref pos, last, out rs, out re))
+                        {
+                            for (int i = rs; i < re; i++)
+                                Job.Execute(new Entity(pe[i], table[pe[i]].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world));
+                            if (!masked) break;
+                        }
+                        uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
+                        versions[col1] = Version;
+                        versions[col2] = Version;
+                    }
                 }
                 start = stop;
                 c++;
@@ -243,14 +419,25 @@ namespace Frent.Native
     {
         public TJob Job;
         public EntitySpace Space;
+        public QueryData* Query;
         public uint Version;
         public int Type1;
         public int Type2;
         public int Type3;
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Execute(int start, int end, int threadIndex)
         {
+            ArchFilter* filter = null;
+            ulong* mask = null;
+            if ((Query->FilterCount | Query->HasEnableableAny) != 0)
+            {
+                byte* scratch = stackalloc byte[EnableOps.ScratchBytes];
+                filter = (ArchFilter*)scratch;
+                mask = (ulong*)Mem.AlignUp8(scratch + sizeof(ArchFilter));
+            }
+            T1 tmp1 = default;
+            T2 tmp2 = default;
+            T3 tmp3 = default;
             int c = Space.FindChunk(start);
             while (start < end)
             {
@@ -264,18 +451,38 @@ namespace Frent.Native
                 int col3 = WorldOps.ColumnOf(a, Type3);
                 if (col1 >= 0 && col2 >= 0 && col3 >= 0)
                 {
-                    byte* cb = (byte*)chunk;
-                    T1* p1 = (T1*)(cb + a->Offsets[col1]);
-                    T2* p2 = (T2*)(cb + a->Offsets[col2]);
-                    T3* p3 = (T3*)(cb + a->Offsets[col3]);
-                    int* pe = (int*)(cb + a->EntityOffset);
-                    EntityRecord* table = a->World->Entities;
-                    for (int i = start - cs, last = stop - cs; i < last; i++)
-                        Job.Execute(new Entity(pe[i], table[pe[i]].Version), ref p1[i], ref p2[i], ref p3[i]);
-                    uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
-                    versions[col1] = Version;
-                    versions[col2] = Version;
-                    versions[col3] = Version;
+                    bool masked = false, skip = false;
+                    if (filter != null && a->EnableableCount != 0)
+                    {
+                        EnableOps.Resolve(Query, a, filter);
+                        int r = EnableOps.Evaluate(filter, a, chunk, mask);
+                        skip = r == 0;
+                        masked = r > 0;
+                    }
+                    if (!skip)
+                    {
+                        byte* cb = (byte*)chunk;
+                        WorldData* world = a->World;
+                        byte* p1 = cb + a->Offsets[col1];
+                        int s1 = a->Sizes[col1];
+                        byte* p2 = cb + a->Offsets[col2];
+                        int s2 = a->Sizes[col2];
+                        byte* p3 = cb + a->Offsets[col3];
+                        int s3 = a->Sizes[col3];
+                        int* pe = (int*)(cb + a->EntityOffset);
+                        EntityRecord* table = world->Entities;
+                        int last = stop - cs, pos = start - cs, rs = pos, re = last;
+                        while (!masked || EnableOps.NextRun(mask, ref pos, last, out rs, out re))
+                        {
+                            for (int i = rs; i < re; i++)
+                                Job.Execute(new Entity(pe[i], table[pe[i]].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world));
+                            if (!masked) break;
+                        }
+                        uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
+                        versions[col1] = Version;
+                        versions[col2] = Version;
+                        versions[col3] = Version;
+                    }
                 }
                 start = stop;
                 c++;
@@ -287,15 +494,27 @@ namespace Frent.Native
     {
         public TJob Job;
         public EntitySpace Space;
+        public QueryData* Query;
         public uint Version;
         public int Type1;
         public int Type2;
         public int Type3;
         public int Type4;
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Execute(int start, int end, int threadIndex)
         {
+            ArchFilter* filter = null;
+            ulong* mask = null;
+            if ((Query->FilterCount | Query->HasEnableableAny) != 0)
+            {
+                byte* scratch = stackalloc byte[EnableOps.ScratchBytes];
+                filter = (ArchFilter*)scratch;
+                mask = (ulong*)Mem.AlignUp8(scratch + sizeof(ArchFilter));
+            }
+            T1 tmp1 = default;
+            T2 tmp2 = default;
+            T3 tmp3 = default;
+            T4 tmp4 = default;
             int c = Space.FindChunk(start);
             while (start < end)
             {
@@ -310,20 +529,41 @@ namespace Frent.Native
                 int col4 = WorldOps.ColumnOf(a, Type4);
                 if (col1 >= 0 && col2 >= 0 && col3 >= 0 && col4 >= 0)
                 {
-                    byte* cb = (byte*)chunk;
-                    T1* p1 = (T1*)(cb + a->Offsets[col1]);
-                    T2* p2 = (T2*)(cb + a->Offsets[col2]);
-                    T3* p3 = (T3*)(cb + a->Offsets[col3]);
-                    T4* p4 = (T4*)(cb + a->Offsets[col4]);
-                    int* pe = (int*)(cb + a->EntityOffset);
-                    EntityRecord* table = a->World->Entities;
-                    for (int i = start - cs, last = stop - cs; i < last; i++)
-                        Job.Execute(new Entity(pe[i], table[pe[i]].Version), ref p1[i], ref p2[i], ref p3[i], ref p4[i]);
-                    uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
-                    versions[col1] = Version;
-                    versions[col2] = Version;
-                    versions[col3] = Version;
-                    versions[col4] = Version;
+                    bool masked = false, skip = false;
+                    if (filter != null && a->EnableableCount != 0)
+                    {
+                        EnableOps.Resolve(Query, a, filter);
+                        int r = EnableOps.Evaluate(filter, a, chunk, mask);
+                        skip = r == 0;
+                        masked = r > 0;
+                    }
+                    if (!skip)
+                    {
+                        byte* cb = (byte*)chunk;
+                        WorldData* world = a->World;
+                        byte* p1 = cb + a->Offsets[col1];
+                        int s1 = a->Sizes[col1];
+                        byte* p2 = cb + a->Offsets[col2];
+                        int s2 = a->Sizes[col2];
+                        byte* p3 = cb + a->Offsets[col3];
+                        int s3 = a->Sizes[col3];
+                        byte* p4 = cb + a->Offsets[col4];
+                        int s4 = a->Sizes[col4];
+                        int* pe = (int*)(cb + a->EntityOffset);
+                        EntityRecord* table = world->Entities;
+                        int last = stop - cs, pos = start - cs, rs = pos, re = last;
+                        while (!masked || EnableOps.NextRun(mask, ref pos, last, out rs, out re))
+                        {
+                            for (int i = rs; i < re; i++)
+                                Job.Execute(new Entity(pe[i], table[pe[i]].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world), ref ForEachArg.Get<T4>(p4, i, s4, &tmp4, world));
+                            if (!masked) break;
+                        }
+                        uint* versions = (uint*)(cb + ChunkHeader.VersionsOffset);
+                        versions[col1] = Version;
+                        versions[col2] = Version;
+                        versions[col3] = Version;
+                        versions[col4] = Version;
+                    }
                 }
                 start = stop;
                 c++;
@@ -348,7 +588,8 @@ namespace Frent.Native
         {
             ComponentType t1 = ComponentType<T1>.Value;
             if (t1.Size == 0) ThrowTag();
-            var body = new ForEachBody<TJob, T1> { Job = job, Version = _world->GlobalVersion, Type1 = t1.TypeIndex };
+            if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
+            var body = new ForEachBody<TJob, T1> { Job = job, Query = _query, Version = _world->GlobalVersion, Type1 = t1.TypeIndex };
             RunEntityRange(ref body, ref body.Space, options);
         }
 
@@ -369,7 +610,9 @@ namespace Frent.Native
             ComponentType t2 = ComponentType<T2>.Value;
             if (t1.Size == 0 || t2.Size == 0) ThrowTag();
             if (t1.TypeIndex == t2.TypeIndex) ThrowDuplicate();
-            var body = new ForEachBody<TJob, T1, T2> { Job = job, Version = _world->GlobalVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex };
+            if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
+            if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
+            var body = new ForEachBody<TJob, T1, T2> { Job = job, Query = _query, Version = _world->GlobalVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex };
             RunEntityRange(ref body, ref body.Space, options);
         }
 
@@ -391,7 +634,10 @@ namespace Frent.Native
             ComponentType t3 = ComponentType<T3>.Value;
             if (t1.Size == 0 || t2.Size == 0 || t3.Size == 0) ThrowTag();
             if (t1.TypeIndex == t2.TypeIndex || t1.TypeIndex == t3.TypeIndex || t2.TypeIndex == t3.TypeIndex) ThrowDuplicate();
-            var body = new ForEachBody<TJob, T1, T2, T3> { Job = job, Version = _world->GlobalVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex, Type3 = t3.TypeIndex };
+            if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
+            if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
+            if (t3.IsBuffer != ParamKind<T3>.IsBuffer) ForEachArg.Check<T3>(t3);
+            var body = new ForEachBody<TJob, T1, T2, T3> { Job = job, Query = _query, Version = _world->GlobalVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex, Type3 = t3.TypeIndex };
             RunEntityRange(ref body, ref body.Space, options);
         }
 
@@ -414,7 +660,11 @@ namespace Frent.Native
             ComponentType t4 = ComponentType<T4>.Value;
             if (t1.Size == 0 || t2.Size == 0 || t3.Size == 0 || t4.Size == 0) ThrowTag();
             if (t1.TypeIndex == t2.TypeIndex || t1.TypeIndex == t3.TypeIndex || t1.TypeIndex == t4.TypeIndex || t2.TypeIndex == t3.TypeIndex || t2.TypeIndex == t4.TypeIndex || t3.TypeIndex == t4.TypeIndex) ThrowDuplicate();
-            var body = new ForEachBody<TJob, T1, T2, T3, T4> { Job = job, Version = _world->GlobalVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex, Type3 = t3.TypeIndex, Type4 = t4.TypeIndex };
+            if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
+            if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
+            if (t3.IsBuffer != ParamKind<T3>.IsBuffer) ForEachArg.Check<T3>(t3);
+            if (t4.IsBuffer != ParamKind<T4>.IsBuffer) ForEachArg.Check<T4>(t4);
+            var body = new ForEachBody<TJob, T1, T2, T3, T4> { Job = job, Query = _query, Version = _world->GlobalVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex, Type3 = t3.TypeIndex, Type4 = t4.TypeIndex };
             RunEntityRange(ref body, ref body.Space, options);
         }
 
@@ -433,7 +683,8 @@ namespace Frent.Native
         {
             ComponentType t1 = ComponentType<T1>.Value;
             if (t1.Size == 0) ThrowTag();
-            var body = new ForEachWithEntityBody<TJob, T1> { Job = job, Version = _world->GlobalVersion, Type1 = t1.TypeIndex };
+            if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
+            var body = new ForEachWithEntityBody<TJob, T1> { Job = job, Query = _query, Version = _world->GlobalVersion, Type1 = t1.TypeIndex };
             RunEntityRange(ref body, ref body.Space, options);
         }
 
@@ -454,7 +705,9 @@ namespace Frent.Native
             ComponentType t2 = ComponentType<T2>.Value;
             if (t1.Size == 0 || t2.Size == 0) ThrowTag();
             if (t1.TypeIndex == t2.TypeIndex) ThrowDuplicate();
-            var body = new ForEachWithEntityBody<TJob, T1, T2> { Job = job, Version = _world->GlobalVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex };
+            if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
+            if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
+            var body = new ForEachWithEntityBody<TJob, T1, T2> { Job = job, Query = _query, Version = _world->GlobalVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex };
             RunEntityRange(ref body, ref body.Space, options);
         }
 
@@ -476,7 +729,10 @@ namespace Frent.Native
             ComponentType t3 = ComponentType<T3>.Value;
             if (t1.Size == 0 || t2.Size == 0 || t3.Size == 0) ThrowTag();
             if (t1.TypeIndex == t2.TypeIndex || t1.TypeIndex == t3.TypeIndex || t2.TypeIndex == t3.TypeIndex) ThrowDuplicate();
-            var body = new ForEachWithEntityBody<TJob, T1, T2, T3> { Job = job, Version = _world->GlobalVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex, Type3 = t3.TypeIndex };
+            if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
+            if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
+            if (t3.IsBuffer != ParamKind<T3>.IsBuffer) ForEachArg.Check<T3>(t3);
+            var body = new ForEachWithEntityBody<TJob, T1, T2, T3> { Job = job, Query = _query, Version = _world->GlobalVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex, Type3 = t3.TypeIndex };
             RunEntityRange(ref body, ref body.Space, options);
         }
 
@@ -499,7 +755,11 @@ namespace Frent.Native
             ComponentType t4 = ComponentType<T4>.Value;
             if (t1.Size == 0 || t2.Size == 0 || t3.Size == 0 || t4.Size == 0) ThrowTag();
             if (t1.TypeIndex == t2.TypeIndex || t1.TypeIndex == t3.TypeIndex || t1.TypeIndex == t4.TypeIndex || t2.TypeIndex == t3.TypeIndex || t2.TypeIndex == t4.TypeIndex || t3.TypeIndex == t4.TypeIndex) ThrowDuplicate();
-            var body = new ForEachWithEntityBody<TJob, T1, T2, T3, T4> { Job = job, Version = _world->GlobalVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex, Type3 = t3.TypeIndex, Type4 = t4.TypeIndex };
+            if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
+            if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
+            if (t3.IsBuffer != ParamKind<T3>.IsBuffer) ForEachArg.Check<T3>(t3);
+            if (t4.IsBuffer != ParamKind<T4>.IsBuffer) ForEachArg.Check<T4>(t4);
+            var body = new ForEachWithEntityBody<TJob, T1, T2, T3, T4> { Job = job, Query = _query, Version = _world->GlobalVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex, Type3 = t3.TypeIndex, Type4 = t4.TypeIndex };
             RunEntityRange(ref body, ref body.Space, options);
         }
 

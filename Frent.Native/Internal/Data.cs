@@ -77,11 +77,24 @@ namespace Frent.Native
         public int DenseEdgeLength;      // length of AddEdgesDense / RemoveEdgesDense
         public WorldData* World;
 
+        // enableable components: per chunk, at EnableOffset, int DisabledCount[EnableableCount] (padded to 8 bytes), then
+        // at EnableBitsOffset one bitset of EnableWords ulongs per enableable column (bit set = enabled). Bits of rows
+        // >= Count are undefined; the disabled counts cover rows < Count only.
+        public int EnableableCount;
+        public int EnableOffset;
+        public int EnableBitsOffset;
+        public int EnableWords;
+        public int BufferCount;          // dynamic buffer columns
+
         public int* Types;               // [TypeCount] sorted type indices
         public int* Sizes;               // [TypeCount]
         public int* Aligns;              // [TypeCount]
         public int* Offsets;             // [TypeCount] column offset in chunk (tags: EntityOffset)
+        public int* Infos;               // [TypeCount] ComponentType info (kind flags | buffer element size << 8)
+        public int* EnableSlot;          // [TypeCount] index of the column's enable bitset, -1 = not enableable
         public int* DataColumns;         // [DataColumnCount] column indices with size > 0
+        public int* EnableColumns;       // [EnableableCount] column indices of enableable types
+        public int* BufferColumns;       // [BufferCount] column indices of dynamic buffers
         public int* OffsetByType;        // [TypeLookupLength] -1 = absent
         public int* ColumnByType;        // [TypeLookupLength] -1 = absent
         public ulong* Mask;              // [MaskWords]
@@ -130,6 +143,10 @@ namespace Frent.Native
         public QueryDesc Desc;           // normalized (sorted, unique)
         public int MaskWords;
         public int HasAny;
+        public int FilterCount;          // enabled-state constraints (0 = the query never looks at enable bits)
+        public int HasEnableableAny;     // the Any list holds an enableable type (rows need at least one of them enabled)
+        public fixed int FilterType[EnableOps.MaxFilters];
+        public fixed byte FilterKind[EnableOps.MaxFilters]; // EnableOps.KindEnabled / KindDisabled
         public ulong* All;
         public ulong* None;
         public ulong* Any;
