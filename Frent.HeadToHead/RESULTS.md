@@ -10,7 +10,8 @@ Five ECS libraries, the same scenarios, the same components, one process per ben
 | OS | Ubuntu 24.04.5 LTS, kernel 6.18.44 |
 | Runtime | .NET SDK 10.0.116, runtime 10.0.16, X64 RyuJIT; workstation concurrent GC; TieredCompilation / TieredPGO at defaults |
 | Harness | BenchmarkDotNet 0.14.0, `MemoryDiagnoser` |
-| Frent branch | `feature/unity-bench` at `179bade468ff5990934fad31c5c34e73c75810e3` ("Unity packages: restore the BurstMovement sample, ...") |
+| Frent branch | `feature/unity-bench` at `1dd9a8d7d0197b0f1f6a516b5c92a6e0cda60de0` ("Unity packages: single-threaded IJob path, package docs, plugin build script") |
+| Branch base | `c9cc1524aa327fb2ce77779760e53975048476f8` ("Merge branch 'wave3-unity-safety' into unmanaged-core"). The previous run used `179bade` on base `4e49321`; see [Change since the previous run](#change-since-the-previous-run-179bade-on-base-4e49321) |
 | Frent master | `f7ded64698c2072cb643ec934ec9ade8a413e3e9` (detached worktree, compiled as `Frent.Master.dll`) |
 | Frent.Native | this repository's `Frent.Native/` at the branch commit above |
 | Arch | `Arch` 3.2.0 (with its own dependencies `Arch.LowLevel` 1.1.5, `ZeroAllocJobScheduler` 2.0.1, `Collections.Pooled` 2.0.0-preview.27, `CommunityToolkit.HighPerformance` 8.2.2, `Microsoft.Extensions.ObjectPool` 7.0.0) |
@@ -19,9 +20,9 @@ Five ECS libraries, the same scenarios, the same components, one process per ben
 
 BenchmarkDotNet job: 2 launches (separate processes) × (3 warmup + 10 measured iterations of about 250 ms) for `Iterate` and `MultithreadIterate`. The structural scenarios use 2 launches × (3 warmup + 15 measured iterations), each one invocation on a fresh world built in `[IterationSetup]`. Every GlobalSetup checks the scenario's result before timing (see README). It then runs the scenario repeatedly for at least 0.5 s (iteration scenarios) or 1.5 s and 5 rounds (structural scenarios) and sleeps, so that tiered compilation has installed optimized code before BDN starts measuring.
 
-Full run: 90 cases, 0 failed, **14 min 13 s** of BenchmarkDotNet wall time. The memory mode took 18 s with 7 child processes per cell, and `--verify` takes about 5 s.
+Full run: 90 cases, 0 failed, **13 min 38 s** (818.51 s) of BenchmarkDotNet wall time. The memory mode took 17 s with 7 child processes per cell, and `--verify` takes about 5 s.
 
-**How to read the tables.** Each cell is `mean ±StdDev · ns per entity · ratio to Frent master`. The ratio (in bold) is BDN's per-case mean ratio, and below 1.00× means faster than master. "ns/e" divides the mean by N. For the structural scenarios it covers the whole pair of operations per entity (create + destroy, add + remove, tag + untag). All numbers come from one full run on a noisy shared VM. Treat differences below about 15 %, or inside the StdDev, as ties.
+**How to read the tables.** Each cell is `mean ±StdDev · ns per entity · ratio to Frent master`. The ratio (in bold) is BDN's per-case mean ratio, and below 1.00× means faster than master. "ns/e" divides the mean by N. For the structural scenarios it covers the whole pair of operations per entity (create + destroy, add + remove, tag + untag). All numbers come from one full run on a noisy shared VM. Treat differences below about 15 %, or inside the StdDev, as ties. Master's own cell is noisy in several places in this run (for example Iterate at 10k, CreateDestroy at 10k, QueryWide at 10k and 1M), and every ratio in that row moves with it.
 
 ## API used per library
 
@@ -40,59 +41,61 @@ Friflo needs its marker interfaces, so it uses field-for-field mirrors of the co
 
 | N | Frent master | Frent branch | branch NativeQueryView | Frent.Native | Arch | Friflo |
 |---:|---:|---:|---:|---:|---:|---:|
-| 10,000 | 8.85 μs ±0.21 · 0.9 ns/e | 10.9 μs ±2.34 · 1.1 ns/e · **1.23×** | 9.37 μs ±0.28 · 0.9 ns/e · **1.06×** | 9.55 μs ±0.38 · 1.0 ns/e · **1.08×** | 12.9 μs ±3.37 · 1.3 ns/e · **1.45×** | 8.39 μs ±0.15 · 0.8 ns/e · **0.95×** |
-| 100,000 | 133 μs ±22.8 · 1.3 ns/e | 105 μs ±3.63 · 1.0 ns/e · **0.81×** | 127 μs ±6.59 · 1.3 ns/e · **0.98×** | 145 μs ±23.1 · 1.4 ns/e · **1.12×** | 193 μs ±41.0 · 1.9 ns/e · **1.49×** | 109 μs ±19.4 · 1.1 ns/e · **0.84×** |
-| 1,000,000 | 1.31 ms ±0.07 · 1.3 ns/e | 1.23 ms ±0.05 · 1.2 ns/e · **0.94×** | 1.25 ms ±0.11 · 1.3 ns/e · **0.96×** | 1.24 ms ±0.14 · 1.2 ns/e · **0.95×** | 1.71 ms ±0.12 · 1.7 ns/e · **1.31×** | 1.40 ms ±0.26 · 1.4 ns/e · **1.07×** |
+| 10,000 | 11.7 μs ±2.15 · 1.2 ns/e | 9.54 μs ±0.61 · 1.0 ns/e · **0.85×** | 10.1 μs ±2.00 · 1.0 ns/e · **0.90×** | 9.95 μs ±1.27 · 1.0 ns/e · **0.88×** | 9.39 μs ±0.95 · 0.9 ns/e · **0.83×** | 8.44 μs ±0.20 · 0.8 ns/e · **0.75×** |
+| 100,000 | 103 μs ±4.82 · 1.0 ns/e | 102 μs ±5.90 · 1.0 ns/e · **0.99×** | 127 μs ±23.6 · 1.3 ns/e · **1.23×** | 121 μs ±12.0 · 1.2 ns/e · **1.17×** | 140 μs ±22.3 · 1.4 ns/e · **1.36×** | 109 μs ±4.83 · 1.1 ns/e · **1.05×** |
+| 1,000,000 | 1.22 ms ±0.07 · 1.2 ns/e | 1.20 ms ±0.04 · 1.2 ns/e · **0.98×** | 1.59 ms ±0.40 · 1.6 ns/e · **1.30×** | 1.42 ms ±0.17 · 1.4 ns/e · **1.16×** | 2.08 ms ±0.58 · 2.1 ns/e · **1.70×** | 1.19 ms ±0.17 · 1.2 ns/e · **0.98×** |
 
 ## MultithreadIterate (the same pass on all 4 cores)
 
 | N | Frent master | Frent branch | branch NativeQueryView | Frent.Native | Arch | Friflo |
 |---:|---:|---:|---:|---:|---:|---:|
-| 10,000 | 14.6 μs ±0.85 · 1.5 ns/e | 12.9 μs ±0.92 · 1.3 ns/e · **0.89×** | 16.4 μs ±0.76 · 1.6 ns/e · **1.13×** | 12.4 μs ±2.85 · 1.2 ns/e · **0.85×** | 12.7 μs ±0.85 · 1.3 ns/e · **0.87×** | 6.64 μs ±0.58 · 0.7 ns/e · **0.46×** |
-| 100,000 | 82.3 μs ±14.1 · 0.8 ns/e | 63.3 μs ±7.46 · 0.6 ns/e · **0.80×** | 90.3 μs ±9.51 · 0.9 ns/e · **1.13×** | 71.0 μs ±9.15 · 0.7 ns/e · **0.89×** | 70.3 μs ±11.3 · 0.7 ns/e · **0.88×** | 44.0 μs ±5.65 · 0.4 ns/e · **0.55×** |
-| 1,000,000 | 630 μs ±61.8 · 0.6 ns/e | 570 μs ±50.1 · 0.6 ns/e · **0.91×** | 497 μs ±49.6 · 0.5 ns/e · **0.80×** | 769 μs ±76.3 · 0.8 ns/e · **1.23×** | 688 μs ±126 · 0.7 ns/e · **1.10×** | 526 μs ±55.5 · 0.5 ns/e · **0.84×** |
+| 10,000 | 13.7 μs ±0.83 · 1.4 ns/e | 13.6 μs ±0.76 · 1.4 ns/e · **1.00×** | 15.3 μs ±0.93 · 1.5 ns/e · **1.12×** | 10.2 μs ±0.44 · 1.0 ns/e · **0.75×** | 12.3 μs ±1.22 · 1.2 ns/e · **0.90×** | 6.34 μs ±0.87 · 0.6 ns/e · **0.46×** |
+| 100,000 | 68.4 μs ±10.5 · 0.7 ns/e | 63.7 μs ±5.09 · 0.6 ns/e · **0.95×** | 95.4 μs ±13.5 · 1.0 ns/e · **1.43×** | 61.7 μs ±6.95 · 0.6 ns/e · **0.92×** | 81.8 μs ±6.73 · 0.8 ns/e · **1.22×** | 38.2 μs ±5.84 · 0.4 ns/e · **0.57×** |
+| 1,000,000 | 676 μs ±65.1 · 0.7 ns/e | 547 μs ±74.8 · 0.5 ns/e · **0.82×** | 522 μs ±36.1 · 0.5 ns/e · **0.78×** | 741 μs ±47.2 · 0.7 ns/e · **1.11×** | 534 μs ±36.3 · 0.5 ns/e · **0.80×** | 509 μs ±45.7 · 0.5 ns/e · **0.76×** |
+
+The branch's `NativeQueryView` column in MultithreadIterate allocates about 2.1 KB per call, as in the previous run. Every other cell in both iteration scenarios allocates nothing.
 
 ## CreateDestroy (per entity: create N, then destroy N)
 
 | N | Frent master | Frent branch | Frent.Native | Arch | Friflo |
 |---:|---:|---:|---:|---:|---:|
-| 10,000 | 490 μs ±55.3 · 49.0 ns/e | 367 μs ±77.9 · 36.7 ns/e · **0.76×** | 260 μs ±55.7 · 26.0 ns/e · **0.54×** | 505 μs ±97.5 · 50.5 ns/e · **1.04×** | 414 μs ±55.4 · 41.4 ns/e · **0.86×** |
-| 100,000 | 7.25 ms ±1.38 · 72.5 ns/e | 4.01 ms ±0.18 · 40.1 ns/e · **0.57×** | 2.66 ms ±0.71 · 26.6 ns/e · **0.38×** | 6.85 ms ±0.80 · 68.5 ns/e · **0.97×** | 4.58 ms ±0.40 · 45.8 ns/e · **0.65×** |
-| 1,000,000 | 48.8 ms ±2.86 · 48.8 ns/e | 53.8 ms ±3.48 · 53.8 ns/e · **1.11×** | 37.3 ms ±4.40 · 37.3 ns/e · **0.77×** | 57.1 ms ±1.87 · 57.1 ns/e · **1.17×** | 90.2 ms ±17.8 · 90.2 ns/e · **1.85×** |
+| 10,000 | 629 μs ±194 · 62.9 ns/e | 269 μs ±33.5 · 26.9 ns/e · **0.47×** | 198 μs ±15.6 · 19.8 ns/e · **0.34×** | 416 μs ±21.6 · 41.6 ns/e · **0.73×** | 422 μs ±69.9 · 42.2 ns/e · **0.74×** |
+| 100,000 | 5.71 ms ±0.47 · 57.1 ns/e | 3.08 ms ±0.04 · 30.8 ns/e · **0.54×** | 2.13 ms ±0.07 · 21.3 ns/e · **0.38×** | 5.31 ms ±0.70 · 53.1 ns/e · **0.94×** | 5.85 ms ±1.16 · 58.5 ns/e · **1.03×** |
+| 1,000,000 | 49.2 ms ±3.82 · 49.2 ns/e | 40.9 ms ±5.24 · 40.9 ns/e · **0.84×** | 30.1 ms ±3.22 · 30.1 ns/e · **0.61×** | 55.5 ms ±1.72 · 55.5 ns/e · **1.13×** | 74.2 ms ±5.56 · 74.2 ns/e · **1.52×** |
 
 Allocated (managed, per invocation): 
 
 | N | Frent master | Frent branch | Frent.Native | Arch | Friflo |
 |---:|---:|---:|---:|---:|---:|
-| 10,000 | 1.50 MB | 518 KB | 0 | 777 KB | 1.82 MB |
-| 100,000 | 12.05 MB | 4.19 MB | 0 | 7.41 MB | 14.66 MB |
-| 1,000,000 | 96.46 MB | 33.55 MB | 0 | 76.93 MB | 117.42 MB |
+| 10,000 | 1.50 MB | 0 | 0 | 776 KB | 1.82 MB |
+| 100,000 | 12.05 MB | 0 | 0 | 7.41 MB | 14.66 MB |
+| 1,000,000 | 96.46 MB | 0 | 0 | 76.93 MB | 117.42 MB |
 
 ## CreateDestroyBulk (bulk create N, then bulk destroy)
 
-Managed Frent (master and branch) is **n/a**: it has no bulk API. For comparison, master's per-entity CreateDestroy is 49, 73 and 49 ns/entity at 10k, 100k and 1M.
+Managed Frent (master and branch) is **n/a**: it has no bulk API. For comparison, master's per-entity CreateDestroy in this run is 63, 57 and 49 ns/entity at 10k, 100k and 1M, and the branch's is 27, 31 and 41.
 
 | N | Frent.Native | Arch | Friflo |
 |---:|---:|---:|---:|
-| 10,000 | 52.6 μs ±8.96 · 5.3 ns/e | 173 μs ±22.7 · 17.3 ns/e | 366 μs ±17.2 · 36.6 ns/e |
-| 100,000 | 480 μs ±37.0 · 4.8 ns/e | 2.12 ms ±0.18 · 21.2 ns/e | 4.54 ms ±0.08 · 45.4 ns/e |
-| 1,000,000 | 8.74 ms ±1.86 · 8.7 ns/e | 26.5 ms ±0.80 · 26.5 ns/e | 48.1 ms ±4.04 · 48.1 ns/e |
+| 10,000 | 46.5 μs ±5.17 · 4.6 ns/e | 163 μs ±15.4 · 16.3 ns/e | 380 μs ±20.2 · 38.0 ns/e |
+| 100,000 | 354 μs ±20.0 · 3.5 ns/e | 1.94 ms ±0.22 · 19.4 ns/e | 4.52 ms ±0.21 · 45.2 ns/e |
+| 1,000,000 | 11.8 ms ±1.62 · 11.8 ns/e | 36.6 ms ±2.68 · 36.6 ns/e | 46.5 ms ±4.48 · 46.5 ns/e |
 
 Allocated (managed, per invocation): 
 
 | N | Frent.Native | Arch | Friflo |
 |---:|---:|---:|---:|
 | 10,000 | 0 | 776 KB | 1.06 MB |
-| 100,000 | 0 | 7.34 MB | 8.96 MB |
+| 100,000 | 0 | 7.34 MB | 8.95 MB |
 | 1,000,000 | 0 | 69.28 MB | 76.43 MB |
 
 ## AddRemove (per entity: add Health to N, then remove it)
 
 | N | Frent master | Frent branch | Frent.Native | Arch | Friflo |
 |---:|---:|---:|---:|---:|---:|
-| 10,000 | 616 μs ±28.4 · 61.6 ns/e | 478 μs ±24.9 · 47.8 ns/e · **0.78×** | 339 μs ±20.1 · 33.9 ns/e · **0.55×** | 1.14 ms ±0.05 · 113.7 ns/e · **1.85×** | 593 μs ±85.0 · 59.3 ns/e · **0.96×** |
-| 100,000 | 6.78 ms ±0.80 · 67.8 ns/e | 6.37 ms ±0.44 · 63.7 ns/e · **0.95×** | 3.76 ms ±0.14 · 37.6 ns/e · **0.56×** | 8.36 ms ±0.09 · 83.6 ns/e · **1.25×** | 5.31 ms ±0.40 · 53.1 ns/e · **0.79×** |
-| 1,000,000 | 83.4 ms ±4.96 · 83.4 ns/e | 90.5 ms ±14.0 · 90.5 ns/e · **1.09×** | 61.0 ms ±3.43 · 61.0 ns/e · **0.73×** | 101 ms ±10.4 · 101.1 ns/e · **1.22×** | 68.7 ms ±4.76 · 68.7 ns/e · **0.83×** |
+| 10,000 | 604 μs ±19.1 · 60.4 ns/e | 488 μs ±22.8 · 48.8 ns/e · **0.81×** | 412 μs ±69.0 · 41.2 ns/e · **0.68×** | 784 μs ±22.2 · 78.4 ns/e · **1.30×** | 590 μs ±101 · 59.0 ns/e · **0.98×** |
+| 100,000 | 7.51 ms ±1.36 · 75.2 ns/e | 5.99 ms ±0.19 · 59.9 ns/e · **0.82×** | 3.80 ms ±0.09 · 38.0 ns/e · **0.52×** | 8.79 ms ±0.78 · 87.9 ns/e · **1.20×** | 6.04 ms ±1.17 · 60.4 ns/e · **0.83×** |
+| 1,000,000 | 99.5 ms ±14.4 · 99.5 ns/e | 93.8 ms ±15.7 · 93.8 ns/e · **0.96×** | 67.3 ms ±5.04 · 67.3 ns/e · **0.69×** | 96.1 ms ±3.10 · 96.1 ns/e · **0.98×** | 75.8 ms ±9.66 · 75.8 ns/e · **0.78×** |
 
 Allocated (managed, per invocation): 
 
@@ -100,15 +103,15 @@ Allocated (managed, per invocation):
 |---:|---:|---:|---:|---:|---:|
 | 10,000 | 1.12 MB | 0 | 0 | 584 KB | 1.03 MB |
 | 100,000 | 8.92 MB | 0 | 0 | 5.90 MB | 8.37 MB |
-| 1,000,000 | 71.31 MB | 0 | 0 | 79.56 MB | 67.09 MB |
+| 1,000,000 | 71.31 MB | 0 | 0 | 79.56 MB | 67.10 MB |
 
 ## QueryWide (tag every match of a query, then untag every match)
 
 | N | Frent master | Frent branch | Frent.Native | Arch | Friflo |
 |---:|---:|---:|---:|---:|---:|
-| 10,000 | 1.61 ms ±0.13 · 160.9 ns/e | 2.42 ms ±0.45 · 241.6 ns/e · **1.51×** | 3.56 μs ±0.72 · 0.4 ns/e · **<0.01×** | 105 μs ±24.9 · 10.5 ns/e · **0.07×** | 921 μs ±57.8 · 92.1 ns/e · **0.57×** |
-| 100,000 | 24.0 ms ±6.17 · 239.7 ns/e | 29.0 ms ±5.24 · 289.6 ns/e · **1.29×** | 8.75 μs ±1.09 · 0.1 ns/e · **<0.01×** | 1.37 ms ±0.16 · 13.7 ns/e · **0.06×** | 10.6 ms ±0.76 · 105.9 ns/e · **0.47×** |
-| 1,000,000 | 202 ms ±18.3 · 202.4 ns/e | 248 ms ±63.2 · 248.3 ns/e · **1.24×** | 105 μs ±17.4 · 0.1 ns/e · **<0.01×** | 33.8 ms ±2.58 · 33.8 ns/e · **0.17×** | 146 ms ±19.7 · 146.1 ns/e · **0.73×** |
+| 10,000 | 1.99 ms ±0.41 · 198.8 ns/e | 1.86 ms ±0.09 · 185.6 ns/e · **0.97×** | 4.01 μs ±0.78 · 0.4 ns/e · **<0.01×** | 111 μs ±19.9 · 11.1 ns/e · **0.06×** | 1.49 ms ±0.29 · 149.1 ns/e · **0.78×** |
+| 100,000 | 17.6 ms ±0.38 · 176.2 ns/e | 22.0 ms ±3.53 · 219.6 ns/e · **1.25×** | 12.2 μs ±1.35 · 0.1 ns/e · **<0.01×** | 1.85 ms ±0.40 · 18.5 ns/e · **0.10×** | 12.4 ms ±1.61 · 124.3 ns/e · **0.71×** |
+| 1,000,000 | 237 ms ±43.4 · 237.0 ns/e | 188 ms ±6.16 · 187.8 ns/e · **0.82×** | 146 μs ±18.2 · 0.1 ns/e · **<0.01×** | 32.6 ms ±3.95 · 32.6 ns/e · **0.14×** | 135 ms ±18.9 · 135.3 ns/e · **0.59×** |
 
 Allocated (managed, per invocation): 
 
@@ -126,54 +129,99 @@ From `--memory`. Each cell comes from a fresh child process: create one entity, 
 
 | N | Frent master | Frent branch | Frent.Native | Arch | Friflo |
 |---:|---:|---:|---:|---:|---:|
-| 10,000 | 75.0 | 25.8 | 0.0 | 49.7 | 83.5 |
-| 100,000 | 60.3 | 20.9 | 0.0 | 52.3 | 68.0 |
-| 1,000,000 | 48.2 | 16.8 | 0.0 | 52.7 | 54.5 |
+| 10,000 | 75.0 | 0.0 | 0.0 | 49.7 | 83.5 |
+| 100,000 | 60.3 | 0.0 | 0.0 | 52.3 | 68.0 |
+| 1,000,000 | 48.2 | 0.0 | 0.0 | 52.7 | 54.5 |
 
 **RssAnon delta** (`/proc/self/status`: resident anonymous memory, so GC heap *plus* native memory; this is the column that compares managed and unmanaged storage):
 
 | N | Frent master | Frent branch | Frent.Native | Arch | Friflo |
 |---:|---:|---:|---:|---:|---:|
-| 10,000 | 261.3 | 278.9 | 28.7 | 146.6 | 327.3 |
-| 100,000 | 109.0 | 104.2 | 58.3 | 116.1 | 123.4 |
-| 1,000,000 | 61.4 | 72.6 | 38.6 | 71.2 | 69.5 |
+| 10,000 | 261.3 | 217.1 | 28.7 | 146.6 | 327.3 |
+| 100,000 | 109.5 | 58.7 | 58.3 | 116.1 | 123.4 |
+| 1,000,000 | 61.5 | 43.8 | 38.7 | 71.1 | 69.5 |
 
 ## Reading
 
-**Iterate.** At these sizes a single-threaded `p += v` is memory-bound and almost a tie. Frent master, the branch, the branch's NativeQueryView, Frent.Native and Friflo all land at 0.8 to 1.4 ns per entity. The one clear outlier is **Arch**, which is 1.3 to 1.5x slower than master at every N with the per-entity `InlineQuery` functor. Arch also has a chunk API that this suite does not measure. The branch beats master at 100k (0.81x, with tight errors) and is level at 1M (0.94x, inside the noise). At 10k the branch is 1.23x, but its StdDev is 2.3 µs on 10.9 µs while master's is 0.2 µs, so that cell is inconclusive.
+**Iterate.** A single-threaded `p += v` at these sizes is memory-bound, and most cells are close. At 10k every library lands between 8.4 and 11.7 µs. Master's own cell there is noisy (±2.15 µs, median 12.5 µs), which pulls every ratio in that row below 1.0, so the 10k row is a tie. At 100k and 1M the branch and master are level (0.99x and 0.98x, tight errors), and Friflo is level with both. **Arch** is again the slowest at 100k and 1M (1.36x and 1.70x). Its 1M cell is noisy (±0.58 ms, median 2.34 ms), but it was also the slowest at those sizes in the previous run. Arch also has a chunk API that this suite does not measure. Frent.Native reads 1.17x and 1.16x at 100k and 1M. That is close to the noise line (1.42 ±0.17 ms against 1.22 ±0.07 ms at 1M), and in the previous run it was level with master. See the change section. The branch's `NativeQueryView` at 1M (1.30x) is inconclusive: its StdDev is 0.40 ms and its median is 1.28 ms, close to master.
 
-**MultithreadIterate.** On 4 vCPUs at 1M entities, every library gets 1.6 to 2.7x over its own single-threaded pass, which again points to memory bandwidth. Friflo is fastest at 10k and 100k (0.46x and 0.55x). At 1M the branch's `NativeQueryView` with `Parallel.For` (0.80x), Friflo (0.84x) and the branch's `world.Update<T>` (0.91x) lead. The branch's `world.Update` beats master's at every N (0.89x, 0.80x, 0.91x), which is small but consistent. **Frent.Native is the slowest at 1M** (769 µs, 1.23x, only 1.6x over its own single thread), so its `ScheduleParallelForEach` batching leaves something on the table there. At 10k it runs inline by design (default 16,384 entities per thread). Managed Frent's `world.Update<T>` at 10k (14.6 µs) is slower than its own single-threaded Inline (8.9 µs), because dispatch costs more than the work.
+**MultithreadIterate.** Friflo is fastest at 10k and 100k (0.46x and 0.57x). At 1M four results sit within each other's StdDev: Friflo (509 µs, 0.76x), the branch's `NativeQueryView` with `Parallel.For` (522 µs, 0.78x), Arch (534 µs, 0.80x) and the branch's `world.Update<T>` (547 µs, 0.82x). Master is at 676 µs. **Frent.Native is the slowest at 1M** (741 µs, 1.11x). Against master alone that is within the noise, but it is 35 to 45 % behind the four leaders. Its speedup over its own single-threaded pass (1.9x) is in the same range as master's (1.8x), the branch's (2.2x) and Friflo's (2.3x), so part of the gap comes from its single-threaded pass, which is also slower in this run. At 10k Frent.Native runs inline by design (default 16,384 entities per thread), so its 10.2 µs equals its single-threaded time, and that is still the fastest Frent result at 10k (0.75x). At 100k it is level with master (0.92x). The branch's `world.Update<T>` against master's: level at 10k and 100k (1.00x and 0.95x), and 0.82x at 1M with a StdDev of 10 to 14 % on both sides, so a small lead at most. The branch's `NativeQueryView` path is slower than master at 10k and 100k (1.12x and 1.43x). The 10k result matches the previous run. The 100k gap grew from 1.13x, and its StdDev is about 14 %. Managed Frent's `world.Update<T>` at 10k (13.6 to 13.7 µs) is slower than the branch's own single-threaded Inline (9.5 µs), because dispatch costs more than the work at that size.
 
-**CreateDestroy (per entity).** **Frent.Native is fastest at every N** (26 to 37 ns per entity pair, 0.38 to 0.77x). The branch is clearly faster than master at 10k and 100k (0.76x and 0.57x) and allocates a third of master's managed memory. At 1M it is slower than master, 53.8 ±3.5 ms against 48.8 ±2.9 ms (1.11x). That gap is small but outside the noise, and worth a look. Master's 1M runs include one gen-2 GC per invocation, which BDN counts in the time. Friflo is competitive up to 100k, but it is the slowest at 1M (1.85x, with a large StdDev of 17.8 ms). Arch tracks master.
+**CreateDestroy (per entity).** **Frent.Native is fastest at every N** (20 to 30 ns per entity pair, 0.34 to 0.61x). **The branch is second at every N** (27 to 41 ns, 0.47 to 0.84x), and it no longer allocates anything on the GC heap in this scenario (master: 1.5 to 96 MB per invocation). The 10k ratios are soft because master's 10k cell has a StdDev of 194 µs on 629 µs. In ns per entity the branch (26.9) is still ahead of Arch (41.6) and Friflo (42.2) there. At 100k the branch's cell is tight (3.08 ±0.04 ms against 5.71 ±0.47 ms). At 1M the branch is now faster than master (40.9 ±5.2 ms against 49.2 ±3.8 ms, 0.84x). Master's 100k and 1M runs include one gen-2 GC per invocation, which BDN counts in the time. Arch is level with master at 100k and 13 % slower at 1M. Friflo is level with Arch at 10k and with master at 100k, and the slowest at 1M (1.52x).
 
-**CreateDestroyBulk.** Frent.Native's chunk-level `CreateEntities` and `DestroyEntities(query)` take 5 to 9 ns per entity, about 3 to 4.5x faster than Arch's bulk API, and they allocate nothing on the GC heap. Friflo's bulk create still needs a per-entity delete. It gains little over its per-entity path at 10k and 100k, and it halves the 1M time (48 against 90 ms).
+**CreateDestroyBulk.** Frent.Native's chunk-level `CreateEntities` and `DestroyEntities(query)` take 3.5 to 12 ns per entity, 3.1 to 5.5x faster than Arch's bulk API, and allocate nothing on the GC heap. Its 1M cell (11.8 ms) is slower than in the previous run (8.7 ms), but Arch's 1M bulk cell moved by about the same factor (26.5 to 36.6 ms) with unchanged code, so this looks like the VM rather than Frent.Native. Friflo's bulk create still needs a per-entity delete. It gains little over its per-entity path at 10k (380 against 422 µs), and saves about a quarter at 100k and about a third at 1M (46.5 against 74.2 ms).
 
-**AddRemove (per entity).** **Frent.Native is fastest at every N** (0.55 to 0.73x). Friflo comes second (0.79 to 0.96x). Arch is slowest (1.22 to 1.85x). The branch beats master at 10k (0.78x, tight errors). It ties at 100k (0.95x, inside the noise). At 1M it reads 1.09x, but with a 14 ms StdDev on 90 ms, so that cell is inconclusive. The branch shows 0 B allocated because its storage is unmanaged and `MemoryDiagnoser` only sees the GC heap, not because nothing is allocated.
+**AddRemove (per entity).** **Frent.Native is fastest at every N** (0.52 to 0.69x). Friflo comes next at 1M (0.78x), ties with the branch at 100k (0.83x against 0.82x) and is level with master at 10k. Arch is the slowest at 10k and 100k (1.30x and 1.20x) and level at 1M. The branch beats master at 10k (0.81x, tight errors). At 100k it reads 0.82x with a tight branch cell (5.99 ±0.19 ms), but master's cell is noisy (±1.36 ms, median 6.81 ms), so the lead is about 12 % against master's median. At 1M both cells have a StdDev of 14 to 16 ms on about 95 ms, so 0.96x is a tie. The branch shows 0 B allocated because its storage is unmanaged and `MemoryDiagnoser` only sees the GC heap, not because nothing is allocated.
 
-**QueryWide.** The libraries with a real by-query API are in another league. Frent.Native relabels chunks in place, at 0.1 to 0.4 ns per entity: 105 µs for a million entities, about 2,000x faster than master. Arch moves whole chunks at 10 to 34 ns per entity, 6 to 17x faster than master. Friflo's `ApplyBatch` is 0.47 to 0.73x of master. Managed Frent has no by-query API, so it pays per-entity deferred commands: 160 to 240 ns per entity on master. **The branch is slower than master here at every N** (1.51x, 1.29x and 1.24x). At 10k the gap is well outside the error (2.42 ±0.45 ms against 1.61 ±0.13 ms). At 100k and 1M the errors are wide, but the direction is the same. The branch's deferred tag/untag playback path is worth profiling. This suite does not diagnose it.
+**QueryWide.** The libraries with a real by-query API are in another league. Frent.Native relabels chunks in place, at 0.1 to 0.4 ns per entity: 146 µs for a million entities, more than 1,000x faster than master. Arch moves whole chunks at 11 to 33 ns per entity, 7 to 17x faster than master. Friflo's `ApplyBatch` is 0.59 to 0.78x of master. Managed Frent has no by-query API, so it pays per-entity deferred commands: 176 to 237 ns per entity on master. The branch is now level with master at 10k (0.97x; master's cell is noisy), 1.25x at 100k, and 0.82x at 1M. At 100k, master's cell is tight (17.6 ±0.38 ms) and the branch's is not (22.0 ±3.53 ms), so the branch is slower there by a bit more than its StdDev. At 1M, master's cell has a StdDev of 43 ms and includes one gen-2 GC per invocation. The branch's 1M cell no longer has one. The branch still allocates the same managed memory here as in the previous run (1.41, 13.00 and 121.56 MB, 34 to 41 % below master), so its deferred command path still allocates. What changed is the time per entity (see the change section).
 
-**Bytes per entity.** Frent.Native has the smallest footprint: 38.6 B per entity resident at 1M (24 B of data plus the 12 B its README states, plus chunk slack), with no GC heap at all. The branch cuts the GC heap from 48 to 17 B per entity against master. But its total resident memory (RssAnon) at 1M is **higher** than master's, 72.6 against 61.4 B per entity, because about 39 B per entity moved into native memory. That is likely capacity slack from growth, and this suite does not break it down. At 100k the two are level (104 against 109 B). Arch and Friflo are at about 70 B per entity at 1M. At 10k, RssAnon is dominated by fixed costs (GC region commits, allocator arenas, 4 KiB pages), so the 150 to 330 B per entity figures there say little about per-entity cost.
+**Bytes per entity.** Frent.Native has the smallest footprint: 38.7 B per entity resident at 1M (24 B of data plus the 12 B its README states, plus chunk slack), with no GC heap at all. **The branch now has no GC-heap cost per entity either** (0.0 B at every N, from 48 to 75 B on master), and its total resident memory at 1M is **43.8 B per entity against master's 61.5 B**, 5 B above Frent.Native. At 100k it is 58.7 B against 109.5 B, the same as Frent.Native (58.3 B). Arch and Friflo are at about 70 B per entity at 1M. At 10k, RssAnon is dominated by fixed costs (GC region commits, allocator arenas, 4 KiB pages), so the 150 to 330 B per entity figures there say little about per-entity cost.
 
 ### Where the branch improved over master
 
-- CreateDestroy at 10k and 100k: 0.76x and 0.57x, with about 65 % less managed allocation at every N.
-- AddRemove at 10k: 0.78x, and no GC-heap allocation (native storage).
-- Iterate at 100k: 0.81x. MultithreadIterate: 0.80 to 0.91x at every N.
-- GC heap per entity: 17 B against 48 B at 1M.
-- A new parallel path, `NativeQueryView` with `Parallel.For`, is the fastest Frent multithreaded option at 1M (0.80x).
+- CreateDestroy at every N: 0.47x, 0.54x and 0.84x, and no GC-heap allocation (master: 1.5 to 96 MB per invocation).
+- AddRemove at 10k (0.81x) and probably at 100k (0.82x, but master's cell is noisy). No GC-heap allocation (native storage).
+- QueryWide at 1M: 0.82x, and no gen-2 GC per invocation. Its managed allocation is 34 to 41 % below master's at every N.
+- MultithreadIterate at 1M: 0.82x with `world.Update<T>`, and 0.78x with the `NativeQueryView` path. Both are small leads against a noisy master cell.
+- Memory: 0 B of GC heap per entity at every N, and 43.8 against 61.5 B resident per entity at 1M.
 
 ### Where it did not
 
-- QueryWide (deferred tag/untag inside a query): 1.24 to 1.51x slower at every N.
-- CreateDestroy at 1M: 1.11x slower.
-- Total resident memory at 1M: 72.6 B against 61.4 B per entity.
-- AddRemove at 1M and Iterate at 10k: inconclusive, because the StdDev is too large to call either way.
+- QueryWide at 100k: 1.25x, a bit outside the branch's StdDev. At 10k it is a tie.
+- The `NativeQueryView` path in MultithreadIterate at 10k and 100k: 1.12x and 1.43x.
+- Iterate at every N, MultithreadIterate (`world.Update<T>`) at 10k and 100k, AddRemove at 1M: level with master, within the noise.
+
+### Items from the previous run that looked like core issues
+
+| Item | Previous run (179bade on 4e49321) | This run (1dd9a8d on c9cc152) | Still holds? |
+|---|---|---|---|
+| Branch slower than master on QueryWide | 1.51x, 1.29x, 1.24x | 0.97x, 1.25x, 0.82x; the branch's own time fell by about a quarter at every N (242, 290, 248 to 186, 220, 188 ns/e) | **Mostly no.** No longer slower at 10k or 1M. At 100k it is still 1.25x, and that cell is worth a rerun with `--filter *QueryWide* --launches 3` |
+| Branch CreateDestroy at 1M slower than master | 53.8 ms, 1.11x | 40.9 ms, 0.84x; master steady at 49 ms | **No.** The branch is now faster at 1M and allocates nothing on the GC heap |
+| Branch resident memory per entity above master at 1M | 72.6 against 61.4 B (GC heap 16.8 B) | 43.8 against 61.5 B (GC heap 0.0 B) | **No.** The branch is now below master and 5 B above Frent.Native |
+| Frent.Native `ScheduleParallelForEach` at 1M the slowest | 769 µs, 1.23x, 1.6x over its own single thread | 741 µs, 1.11x, 1.9x over its own single thread; the four leaders are at 509 to 547 µs | **Yes.** It is still the slowest at 1M and 35 to 45 % behind the leaders |
+
+## Change since the previous run (179bade on base 4e49321)
+
+Both runs used the same machine, job settings, master commit and library versions. Only the branch (rebased onto `c9cc152`, which changed the managed Frent core and `Frent.Native`) differs. **Run-to-run noise on this VM is 10 to 25 % in some cells**, so only large moves count. Master, Arch and Friflo did not change between the runs, and they still moved: master by up to 32 % (Iterate 10k), 28 % (CreateDestroy 10k) and 26 % (QueryWide 100k); Arch by 31 % (AddRemove 10k) and 38 % (CreateDestroyBulk 1M); Friflo by 62 % (QueryWide 10k). The master column below is there as that noise reference.
+
+ns per entity, old → new, and ratio to master, old → new. For Frent.Native's QueryWide row, ns/e has two decimals.
+
+| Scenario | N | master ns/e | branch ns/e | branch ratio | Frent.Native ns/e | Frent.Native ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| Iterate | 10k | 0.9 → 1.2 | 1.1 → 1.0 | 1.23 → 0.85 | 1.0 → 1.0 | 1.08 → 0.88 |
+| Iterate | 100k | 1.3 → 1.0 | 1.0 → 1.0 | 0.81 → 0.99 | 1.4 → 1.2 | 1.12 → 1.17 |
+| Iterate | 1M | 1.3 → 1.2 | 1.2 → 1.2 | 0.94 → 0.98 | 1.2 → 1.4 | 0.95 → 1.16 |
+| MultithreadIterate | 10k | 1.5 → 1.4 | 1.3 → 1.4 | 0.89 → 1.00 | 1.2 → 1.0 | 0.85 → 0.75 |
+| MultithreadIterate | 100k | 0.8 → 0.7 | 0.6 → 0.6 | 0.80 → 0.95 | 0.7 → 0.6 | 0.89 → 0.92 |
+| MultithreadIterate | 1M | 0.6 → 0.7 | 0.6 → 0.5 | 0.91 → 0.82 | 0.8 → 0.7 | 1.23 → 1.11 |
+| CreateDestroy | 10k | 49.0 → 62.9 | 36.7 → 26.9 | 0.76 → 0.47 | 26.0 → 19.8 | 0.54 → 0.34 |
+| CreateDestroy | 100k | 72.5 → 57.1 | 40.1 → 30.8 | 0.57 → 0.54 | 26.6 → 21.3 | 0.38 → 0.38 |
+| CreateDestroy | 1M | 48.8 → 49.2 | 53.8 → 40.9 | 1.11 → 0.84 | 37.3 → 30.1 | 0.77 → 0.61 |
+| CreateDestroyBulk | 10k | n/a | n/a | n/a | 5.3 → 4.6 | n/a |
+| CreateDestroyBulk | 100k | n/a | n/a | n/a | 4.8 → 3.5 | n/a |
+| CreateDestroyBulk | 1M | n/a | n/a | n/a | 8.7 → 11.8 | n/a |
+| AddRemove | 10k | 61.6 → 60.4 | 47.8 → 48.8 | 0.78 → 0.81 | 33.9 → 41.2 | 0.55 → 0.68 |
+| AddRemove | 100k | 67.8 → 75.2 | 63.7 → 59.9 | 0.95 → 0.82 | 37.6 → 38.0 | 0.56 → 0.52 |
+| AddRemove | 1M | 83.4 → 99.5 | 90.5 → 93.8 | 1.09 → 0.96 | 61.0 → 67.3 | 0.73 → 0.69 |
+| QueryWide | 10k | 160.9 → 198.8 | 241.6 → 185.6 | 1.51 → 0.97 | 0.36 → 0.40 | <0.01 → <0.01 |
+| QueryWide | 100k | 239.7 → 176.2 | 289.6 → 219.6 | 1.29 → 1.25 | 0.09 → 0.12 | <0.01 → <0.01 |
+| QueryWide | 1M | 202.4 → 237.0 | 248.3 → 187.8 | 1.24 → 0.82 | 0.10 → 0.15 | <0.01 → <0.01 |
+
+Bytes per entity at 1M, old → new: branch GC heap 16.8 → 0.0, branch RssAnon 72.6 → 43.8; Frent.Native RssAnon 38.6 → 38.7; master RssAnon 61.4 → 61.5.
+
+What counts as a change:
+
+- **Branch memory.** The GC heap per entity went to zero, and resident memory at 1M fell from 72.6 to 43.8 B (from 104.2 to 58.7 B at 100k). The memory mode is a median of 7 processes, and master's figures did not move, so this is a real change. It fits the native entity table that `c9cc152` added.
+- **Branch CreateDestroy.** It no longer allocates on the GC heap (previously 0.5 to 34 MB per invocation). At 1M its time fell from 53.8 to 40.9 ms while master (48.8 → 49.2 ms) and Arch (57.1 → 55.5 ms) held steady, so the 1M change is real. At 10k and 100k Arch also ran 18 to 23 % faster with unchanged code (and master 21 % faster at 100k), so the branch's gain there is partly the VM. The 100k ratio barely moved (0.57 → 0.54).
+- **Branch QueryWide.** Its time per entity fell by 23 to 24 % at every N, its StdDev shrank (63 ms to 6 ms at 1M), and its 1M run no longer triggers a gen-2 GC. Master's own cells moved by up to 26 % in both directions, so the ratios (1.51 → 0.97, 1.29 → 1.25, 1.24 → 0.82) mix the branch's change with master's noise. The direction is consistent, but at 100k the branch still reads slower than master.
+- **Branch Iterate, MultithreadIterate and AddRemove** moved less than the noise.
+- **Frent.Native** moved within the noise in most cells. Three cells moved more. CreateDestroy is 19 to 24 % faster at every N, but Arch moved the same way at 10k and 100k (18 and 23 % faster), and master at 100k. CreateDestroyBulk at 1M is 35 % slower, but Arch's bulk 1M cell moved by the same amount. QueryWide is about 40 % slower at 100k and 1M (8.75 → 12.2 µs and 105 → 146 µs, outside both StdDevs). Those are single invocations of 10 to 150 µs, which are sensitive to timer and cache effects, but `c9cc152` did change Frent.Native's query code, so this is worth a filtered rerun. Its single-threaded Iterate at 1M (0.95x → 1.16x) is on the noise line.
 
 ### Caveats
 
-- **Noise.** This is a shared cloud VM with 4 vCPUs. With 2 launches × 10 to 15 iterations, several cells have a StdDev of 10 to 25 % of the mean, for example master Iterate at 100k, AddRemove at 1M for the branch and Arch, and Friflo CreateDestroy at 1M. Differences inside the StdDev are not results. Rerun a scenario with `--filter` and `--launches 3` (or more) before acting on a close call.
-- **Short-run statistics.** The structural scenarios time a single invocation per iteration, and include any GC that the invocation triggers. That is intended: master's 1M CreateDestroy and QueryWide include gen-2 GCs, and the branch's 1M QueryWide does too.
-- **JIT warm-up.** A first full run without the GlobalSetup pre-warm measured several libraries 5 to 10x slower per entity at 10k than at 1M. With one short invocation per iteration and a fresh world each time, tiered compilation never promoted the hot code. That run was discarded. All numbers here are from the run with the pre-warm, which reflects steady-state optimized code.
+- **Noise.** This is a shared cloud VM with 4 vCPUs. With 2 launches × 10 to 15 iterations, several cells have a StdDev of 10 to 30 % of the mean, for example master Iterate at 10k, master CreateDestroy at 10k (31 %), master QueryWide at 10k and 1M, AddRemove at 1M for master and the branch, Arch Iterate at 1M, and the branch's `NativeQueryView` Iterate at 1M. Between this run and the previous one, cells of unchanged libraries moved by 10 to 25 %, and a few by more (see the change section). Differences inside the StdDev are not results. Rerun a scenario with `--filter` and `--launches 3` (or more) before acting on a close call.
+- **Short-run statistics.** The structural scenarios time a single invocation per iteration, and include any GC that the invocation triggers. That is intended: master's 100k and 1M CreateDestroy and its 1M QueryWide include a gen-2 GC per invocation, and so does Friflo's CreateDestroyBulk at 100k and 1M.
+- **JIT warm-up.** A first full run without the GlobalSetup pre-warm measured several libraries 5 to 10x slower per entity at 10k than at 1M. With one short invocation per iteration and a fresh world each time, tiered compilation never promoted the hot code. That run was discarded. All numbers here are from runs with the pre-warm, which reflects steady-state optimized code.
 - **Allocated.** `MemoryDiagnoser` counts the managed heap only. A 0 for Frent.Native or the branch means nothing was allocated *on the GC heap*. Use the bytes-per-entity table for real footprint.
 - **Thread counts** are each library's default: Arch with 1 worker per core plus the calling thread, Friflo with a 4-thread runner, Frent.Native capped at the core count including the caller, and managed Frent on the .NET ThreadPool. Frent.Native's MultithreadIterate at 10k is single-threaded by its own default.
 - **API choice matters.** Each library uses one idiomatic fast path (listed above). Arch's and Friflo's SIMD and chunk APIs, and Frent's `EnumerateChunks`, were not measured.
