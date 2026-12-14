@@ -124,6 +124,8 @@ partial class Archetype
         return CreateOrGetExistingArchetype(id, world);
     }
 
+    private static readonly ComponentStorageRecord[] MissingComponentSlot = new ComponentStorageRecord[1];
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static World.WorldArchetypeTableItem CreateOrGetExistingArchetype(ArchetypeID id, World world)
     {
@@ -140,8 +142,8 @@ partial class Archetype
         ref World.WorldArchetypeTableItem archetype = ref world.WorldArchetypeTable[id.RawIndex];
 
         var types = id.Types;
-        ComponentStorageRecord[] componentRunners = new ComponentStorageRecord[types.Length + 1];
-        ComponentStorageRecord[] tmpRunners = new ComponentStorageRecord[types.Length + 1];
+        ComponentStorageRecord[] componentRunners = types.IsEmpty ? MissingComponentSlot : new ComponentStorageRecord[types.Length + 1];
+        ComponentStorageRecord[] tmpRunners = types.IsEmpty ? MissingComponentSlot : new ComponentStorageRecord[types.Length + 1];
         for (int i = 1; i < componentRunners.Length; i++)
         {
             var fact = Component.GetComponentFactoryFromType(types[i - 1].Type);
