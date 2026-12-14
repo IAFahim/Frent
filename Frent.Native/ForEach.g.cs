@@ -89,6 +89,52 @@ namespace Frent.Native
             }
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Row<TJob, T1>(ref TJob job, byte* p1, int s1, int i, WorldData* world)
+            where TJob : struct, IForEach<T1> where T1 : unmanaged
+        {
+            if (!ParamKind<T1>.IsBuffer)
+                job.Execute(ref ((T1*)p1)[i]);
+            else
+            {
+                T1 tmp1 = default;
+                job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world));
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
+        public static void RunMasked<TJob, T1>(ref TJob job, byte* p1, int s1, ulong* mask, int first, int last, WorldData* world)
+            where TJob : struct, IForEach<T1> where T1 : unmanaged
+        {
+            int rs = 0, re = -1;
+            int wEnd = (last + 63) >> 6;
+            for (int wi = first >> 6; wi < wEnd; wi++)
+            {
+                int b = wi << 6;
+                ulong m = mask[wi];
+                if (first > b) m &= ~0UL << (first - b);
+                if (last - b < 64) m &= (1UL << (last - b)) - 1;
+                if (m == 0) continue;
+                int s = Bits.TrailingZeroCount(m);
+                ulong x = m >> s;
+                if ((x & (x + 1)) == 0)
+                {
+                    int a0 = b + s, a1 = a0 + Bits.PopCount(m);
+                    if (a0 == re) { re = a1; continue; }
+                    if (re > rs) Run<TJob, T1>(ref job, p1, s1, rs, re, world);
+                    rs = a0; re = a1;
+                    continue;
+                }
+                if (re > rs) { Run<TJob, T1>(ref job, p1, s1, rs, re, world); re = -1; }
+                do
+                {
+                    Row<TJob, T1>(ref job, p1, s1, b + Bits.TrailingZeroCount(m), world);
+                    m &= m - 1;
+                } while (m != 0);
+            }
+            if (re > rs) Run<TJob, T1>(ref job, p1, s1, rs, re, world);
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
         public static void Run<TJob, T1, T2>(ref TJob job, byte* p1, int s1, byte* p2, int s2, int first, int last, WorldData* world)
             where TJob : struct, IForEach<T1, T2> where T1 : unmanaged where T2 : unmanaged
@@ -116,6 +162,53 @@ namespace Frent.Native
                 for (int i = first; i < last; i++)
                     job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world));
             }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Row<TJob, T1, T2>(ref TJob job, byte* p1, int s1, byte* p2, int s2, int i, WorldData* world)
+            where TJob : struct, IForEach<T1, T2> where T1 : unmanaged where T2 : unmanaged
+        {
+            if (!ParamKind<T1>.IsBuffer && !ParamKind<T2>.IsBuffer)
+                job.Execute(ref ((T1*)p1)[i], ref ((T2*)p2)[i]);
+            else
+            {
+                T1 tmp1 = default;
+                T2 tmp2 = default;
+                job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world));
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
+        public static void RunMasked<TJob, T1, T2>(ref TJob job, byte* p1, int s1, byte* p2, int s2, ulong* mask, int first, int last, WorldData* world)
+            where TJob : struct, IForEach<T1, T2> where T1 : unmanaged where T2 : unmanaged
+        {
+            int rs = 0, re = -1;
+            int wEnd = (last + 63) >> 6;
+            for (int wi = first >> 6; wi < wEnd; wi++)
+            {
+                int b = wi << 6;
+                ulong m = mask[wi];
+                if (first > b) m &= ~0UL << (first - b);
+                if (last - b < 64) m &= (1UL << (last - b)) - 1;
+                if (m == 0) continue;
+                int s = Bits.TrailingZeroCount(m);
+                ulong x = m >> s;
+                if ((x & (x + 1)) == 0)
+                {
+                    int a0 = b + s, a1 = a0 + Bits.PopCount(m);
+                    if (a0 == re) { re = a1; continue; }
+                    if (re > rs) Run<TJob, T1, T2>(ref job, p1, s1, p2, s2, rs, re, world);
+                    rs = a0; re = a1;
+                    continue;
+                }
+                if (re > rs) { Run<TJob, T1, T2>(ref job, p1, s1, p2, s2, rs, re, world); re = -1; }
+                do
+                {
+                    Row<TJob, T1, T2>(ref job, p1, s1, p2, s2, b + Bits.TrailingZeroCount(m), world);
+                    m &= m - 1;
+                } while (m != 0);
+            }
+            if (re > rs) Run<TJob, T1, T2>(ref job, p1, s1, p2, s2, rs, re, world);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
@@ -147,6 +240,54 @@ namespace Frent.Native
                 for (int i = first; i < last; i++)
                     job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world));
             }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Row<TJob, T1, T2, T3>(ref TJob job, byte* p1, int s1, byte* p2, int s2, byte* p3, int s3, int i, WorldData* world)
+            where TJob : struct, IForEach<T1, T2, T3> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged
+        {
+            if (!ParamKind<T1>.IsBuffer && !ParamKind<T2>.IsBuffer && !ParamKind<T3>.IsBuffer)
+                job.Execute(ref ((T1*)p1)[i], ref ((T2*)p2)[i], ref ((T3*)p3)[i]);
+            else
+            {
+                T1 tmp1 = default;
+                T2 tmp2 = default;
+                T3 tmp3 = default;
+                job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world));
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
+        public static void RunMasked<TJob, T1, T2, T3>(ref TJob job, byte* p1, int s1, byte* p2, int s2, byte* p3, int s3, ulong* mask, int first, int last, WorldData* world)
+            where TJob : struct, IForEach<T1, T2, T3> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged
+        {
+            int rs = 0, re = -1;
+            int wEnd = (last + 63) >> 6;
+            for (int wi = first >> 6; wi < wEnd; wi++)
+            {
+                int b = wi << 6;
+                ulong m = mask[wi];
+                if (first > b) m &= ~0UL << (first - b);
+                if (last - b < 64) m &= (1UL << (last - b)) - 1;
+                if (m == 0) continue;
+                int s = Bits.TrailingZeroCount(m);
+                ulong x = m >> s;
+                if ((x & (x + 1)) == 0)
+                {
+                    int a0 = b + s, a1 = a0 + Bits.PopCount(m);
+                    if (a0 == re) { re = a1; continue; }
+                    if (re > rs) Run<TJob, T1, T2, T3>(ref job, p1, s1, p2, s2, p3, s3, rs, re, world);
+                    rs = a0; re = a1;
+                    continue;
+                }
+                if (re > rs) { Run<TJob, T1, T2, T3>(ref job, p1, s1, p2, s2, p3, s3, rs, re, world); re = -1; }
+                do
+                {
+                    Row<TJob, T1, T2, T3>(ref job, p1, s1, p2, s2, p3, s3, b + Bits.TrailingZeroCount(m), world);
+                    m &= m - 1;
+                } while (m != 0);
+            }
+            if (re > rs) Run<TJob, T1, T2, T3>(ref job, p1, s1, p2, s2, p3, s3, rs, re, world);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
@@ -182,6 +323,55 @@ namespace Frent.Native
             }
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Row<TJob, T1, T2, T3, T4>(ref TJob job, byte* p1, int s1, byte* p2, int s2, byte* p3, int s3, byte* p4, int s4, int i, WorldData* world)
+            where TJob : struct, IForEach<T1, T2, T3, T4> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged
+        {
+            if (!ParamKind<T1>.IsBuffer && !ParamKind<T2>.IsBuffer && !ParamKind<T3>.IsBuffer && !ParamKind<T4>.IsBuffer)
+                job.Execute(ref ((T1*)p1)[i], ref ((T2*)p2)[i], ref ((T3*)p3)[i], ref ((T4*)p4)[i]);
+            else
+            {
+                T1 tmp1 = default;
+                T2 tmp2 = default;
+                T3 tmp3 = default;
+                T4 tmp4 = default;
+                job.Execute(ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world), ref ForEachArg.Get<T4>(p4, i, s4, &tmp4, world));
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
+        public static void RunMasked<TJob, T1, T2, T3, T4>(ref TJob job, byte* p1, int s1, byte* p2, int s2, byte* p3, int s3, byte* p4, int s4, ulong* mask, int first, int last, WorldData* world)
+            where TJob : struct, IForEach<T1, T2, T3, T4> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged
+        {
+            int rs = 0, re = -1;
+            int wEnd = (last + 63) >> 6;
+            for (int wi = first >> 6; wi < wEnd; wi++)
+            {
+                int b = wi << 6;
+                ulong m = mask[wi];
+                if (first > b) m &= ~0UL << (first - b);
+                if (last - b < 64) m &= (1UL << (last - b)) - 1;
+                if (m == 0) continue;
+                int s = Bits.TrailingZeroCount(m);
+                ulong x = m >> s;
+                if ((x & (x + 1)) == 0)
+                {
+                    int a0 = b + s, a1 = a0 + Bits.PopCount(m);
+                    if (a0 == re) { re = a1; continue; }
+                    if (re > rs) Run<TJob, T1, T2, T3, T4>(ref job, p1, s1, p2, s2, p3, s3, p4, s4, rs, re, world);
+                    rs = a0; re = a1;
+                    continue;
+                }
+                if (re > rs) { Run<TJob, T1, T2, T3, T4>(ref job, p1, s1, p2, s2, p3, s3, p4, s4, rs, re, world); re = -1; }
+                do
+                {
+                    Row<TJob, T1, T2, T3, T4>(ref job, p1, s1, p2, s2, p3, s3, p4, s4, b + Bits.TrailingZeroCount(m), world);
+                    m &= m - 1;
+                } while (m != 0);
+            }
+            if (re > rs) Run<TJob, T1, T2, T3, T4>(ref job, p1, s1, p2, s2, p3, s3, p4, s4, rs, re, world);
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
         public static void RunWithEntity<TJob, T1>(ref TJob job, int* pe, EntityRecord* table, byte* p1, int s1, int first, int last, WorldData* world)
             where TJob : struct, IForEachWithEntity<T1> where T1 : unmanaged
@@ -208,6 +398,52 @@ namespace Frent.Native
                 for (int i = first; i < last; i++)
                     job.Execute(new Entity(pe[i], table[pe[i]].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world));
             }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void RowWithEntity<TJob, T1>(ref TJob job, int* pe, EntityRecord* table, byte* p1, int s1, int i, WorldData* world)
+            where TJob : struct, IForEachWithEntity<T1> where T1 : unmanaged
+        {
+            if (!ParamKind<T1>.IsBuffer)
+                job.Execute(new Entity(pe[i], table[pe[i]].Version), ref ((T1*)p1)[i]);
+            else
+            {
+                T1 tmp1 = default;
+                job.Execute(new Entity(pe[i], table[pe[i]].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world));
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
+        public static void RunMaskedWithEntity<TJob, T1>(ref TJob job, int* pe, EntityRecord* table, byte* p1, int s1, ulong* mask, int first, int last, WorldData* world)
+            where TJob : struct, IForEachWithEntity<T1> where T1 : unmanaged
+        {
+            int rs = 0, re = -1;
+            int wEnd = (last + 63) >> 6;
+            for (int wi = first >> 6; wi < wEnd; wi++)
+            {
+                int b = wi << 6;
+                ulong m = mask[wi];
+                if (first > b) m &= ~0UL << (first - b);
+                if (last - b < 64) m &= (1UL << (last - b)) - 1;
+                if (m == 0) continue;
+                int s = Bits.TrailingZeroCount(m);
+                ulong x = m >> s;
+                if ((x & (x + 1)) == 0)
+                {
+                    int a0 = b + s, a1 = a0 + Bits.PopCount(m);
+                    if (a0 == re) { re = a1; continue; }
+                    if (re > rs) RunWithEntity<TJob, T1>(ref job, pe, table, p1, s1, rs, re, world);
+                    rs = a0; re = a1;
+                    continue;
+                }
+                if (re > rs) { RunWithEntity<TJob, T1>(ref job, pe, table, p1, s1, rs, re, world); re = -1; }
+                do
+                {
+                    RowWithEntity<TJob, T1>(ref job, pe, table, p1, s1, b + Bits.TrailingZeroCount(m), world);
+                    m &= m - 1;
+                } while (m != 0);
+            }
+            if (re > rs) RunWithEntity<TJob, T1>(ref job, pe, table, p1, s1, rs, re, world);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
@@ -238,6 +474,53 @@ namespace Frent.Native
                 for (int i = first; i < last; i++)
                     job.Execute(new Entity(pe[i], table[pe[i]].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world));
             }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void RowWithEntity<TJob, T1, T2>(ref TJob job, int* pe, EntityRecord* table, byte* p1, int s1, byte* p2, int s2, int i, WorldData* world)
+            where TJob : struct, IForEachWithEntity<T1, T2> where T1 : unmanaged where T2 : unmanaged
+        {
+            if (!ParamKind<T1>.IsBuffer && !ParamKind<T2>.IsBuffer)
+                job.Execute(new Entity(pe[i], table[pe[i]].Version), ref ((T1*)p1)[i], ref ((T2*)p2)[i]);
+            else
+            {
+                T1 tmp1 = default;
+                T2 tmp2 = default;
+                job.Execute(new Entity(pe[i], table[pe[i]].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world));
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
+        public static void RunMaskedWithEntity<TJob, T1, T2>(ref TJob job, int* pe, EntityRecord* table, byte* p1, int s1, byte* p2, int s2, ulong* mask, int first, int last, WorldData* world)
+            where TJob : struct, IForEachWithEntity<T1, T2> where T1 : unmanaged where T2 : unmanaged
+        {
+            int rs = 0, re = -1;
+            int wEnd = (last + 63) >> 6;
+            for (int wi = first >> 6; wi < wEnd; wi++)
+            {
+                int b = wi << 6;
+                ulong m = mask[wi];
+                if (first > b) m &= ~0UL << (first - b);
+                if (last - b < 64) m &= (1UL << (last - b)) - 1;
+                if (m == 0) continue;
+                int s = Bits.TrailingZeroCount(m);
+                ulong x = m >> s;
+                if ((x & (x + 1)) == 0)
+                {
+                    int a0 = b + s, a1 = a0 + Bits.PopCount(m);
+                    if (a0 == re) { re = a1; continue; }
+                    if (re > rs) RunWithEntity<TJob, T1, T2>(ref job, pe, table, p1, s1, p2, s2, rs, re, world);
+                    rs = a0; re = a1;
+                    continue;
+                }
+                if (re > rs) { RunWithEntity<TJob, T1, T2>(ref job, pe, table, p1, s1, p2, s2, rs, re, world); re = -1; }
+                do
+                {
+                    RowWithEntity<TJob, T1, T2>(ref job, pe, table, p1, s1, p2, s2, b + Bits.TrailingZeroCount(m), world);
+                    m &= m - 1;
+                } while (m != 0);
+            }
+            if (re > rs) RunWithEntity<TJob, T1, T2>(ref job, pe, table, p1, s1, p2, s2, rs, re, world);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
@@ -272,6 +555,54 @@ namespace Frent.Native
             }
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void RowWithEntity<TJob, T1, T2, T3>(ref TJob job, int* pe, EntityRecord* table, byte* p1, int s1, byte* p2, int s2, byte* p3, int s3, int i, WorldData* world)
+            where TJob : struct, IForEachWithEntity<T1, T2, T3> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged
+        {
+            if (!ParamKind<T1>.IsBuffer && !ParamKind<T2>.IsBuffer && !ParamKind<T3>.IsBuffer)
+                job.Execute(new Entity(pe[i], table[pe[i]].Version), ref ((T1*)p1)[i], ref ((T2*)p2)[i], ref ((T3*)p3)[i]);
+            else
+            {
+                T1 tmp1 = default;
+                T2 tmp2 = default;
+                T3 tmp3 = default;
+                job.Execute(new Entity(pe[i], table[pe[i]].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world));
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
+        public static void RunMaskedWithEntity<TJob, T1, T2, T3>(ref TJob job, int* pe, EntityRecord* table, byte* p1, int s1, byte* p2, int s2, byte* p3, int s3, ulong* mask, int first, int last, WorldData* world)
+            where TJob : struct, IForEachWithEntity<T1, T2, T3> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged
+        {
+            int rs = 0, re = -1;
+            int wEnd = (last + 63) >> 6;
+            for (int wi = first >> 6; wi < wEnd; wi++)
+            {
+                int b = wi << 6;
+                ulong m = mask[wi];
+                if (first > b) m &= ~0UL << (first - b);
+                if (last - b < 64) m &= (1UL << (last - b)) - 1;
+                if (m == 0) continue;
+                int s = Bits.TrailingZeroCount(m);
+                ulong x = m >> s;
+                if ((x & (x + 1)) == 0)
+                {
+                    int a0 = b + s, a1 = a0 + Bits.PopCount(m);
+                    if (a0 == re) { re = a1; continue; }
+                    if (re > rs) RunWithEntity<TJob, T1, T2, T3>(ref job, pe, table, p1, s1, p2, s2, p3, s3, rs, re, world);
+                    rs = a0; re = a1;
+                    continue;
+                }
+                if (re > rs) { RunWithEntity<TJob, T1, T2, T3>(ref job, pe, table, p1, s1, p2, s2, p3, s3, rs, re, world); re = -1; }
+                do
+                {
+                    RowWithEntity<TJob, T1, T2, T3>(ref job, pe, table, p1, s1, p2, s2, p3, s3, b + Bits.TrailingZeroCount(m), world);
+                    m &= m - 1;
+                } while (m != 0);
+            }
+            if (re > rs) RunWithEntity<TJob, T1, T2, T3>(ref job, pe, table, p1, s1, p2, s2, p3, s3, rs, re, world);
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
         public static void RunWithEntity<TJob, T1, T2, T3, T4>(ref TJob job, int* pe, EntityRecord* table, byte* p1, int s1, byte* p2, int s2, byte* p3, int s3, byte* p4, int s4, int first, int last, WorldData* world)
             where TJob : struct, IForEachWithEntity<T1, T2, T3, T4> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged
@@ -304,6 +635,55 @@ namespace Frent.Native
                 for (int i = first; i < last; i++)
                     job.Execute(new Entity(pe[i], table[pe[i]].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world), ref ForEachArg.Get<T4>(p4, i, s4, &tmp4, world));
             }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void RowWithEntity<TJob, T1, T2, T3, T4>(ref TJob job, int* pe, EntityRecord* table, byte* p1, int s1, byte* p2, int s2, byte* p3, int s3, byte* p4, int s4, int i, WorldData* world)
+            where TJob : struct, IForEachWithEntity<T1, T2, T3, T4> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged
+        {
+            if (!ParamKind<T1>.IsBuffer && !ParamKind<T2>.IsBuffer && !ParamKind<T3>.IsBuffer && !ParamKind<T4>.IsBuffer)
+                job.Execute(new Entity(pe[i], table[pe[i]].Version), ref ((T1*)p1)[i], ref ((T2*)p2)[i], ref ((T3*)p3)[i], ref ((T4*)p4)[i]);
+            else
+            {
+                T1 tmp1 = default;
+                T2 tmp2 = default;
+                T3 tmp3 = default;
+                T4 tmp4 = default;
+                job.Execute(new Entity(pe[i], table[pe[i]].Version), ref ForEachArg.Get<T1>(p1, i, s1, &tmp1, world), ref ForEachArg.Get<T2>(p2, i, s2, &tmp2, world), ref ForEachArg.Get<T3>(p3, i, s3, &tmp3, world), ref ForEachArg.Get<T4>(p4, i, s4, &tmp4, world));
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
+        public static void RunMaskedWithEntity<TJob, T1, T2, T3, T4>(ref TJob job, int* pe, EntityRecord* table, byte* p1, int s1, byte* p2, int s2, byte* p3, int s3, byte* p4, int s4, ulong* mask, int first, int last, WorldData* world)
+            where TJob : struct, IForEachWithEntity<T1, T2, T3, T4> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged
+        {
+            int rs = 0, re = -1;
+            int wEnd = (last + 63) >> 6;
+            for (int wi = first >> 6; wi < wEnd; wi++)
+            {
+                int b = wi << 6;
+                ulong m = mask[wi];
+                if (first > b) m &= ~0UL << (first - b);
+                if (last - b < 64) m &= (1UL << (last - b)) - 1;
+                if (m == 0) continue;
+                int s = Bits.TrailingZeroCount(m);
+                ulong x = m >> s;
+                if ((x & (x + 1)) == 0)
+                {
+                    int a0 = b + s, a1 = a0 + Bits.PopCount(m);
+                    if (a0 == re) { re = a1; continue; }
+                    if (re > rs) RunWithEntity<TJob, T1, T2, T3, T4>(ref job, pe, table, p1, s1, p2, s2, p3, s3, p4, s4, rs, re, world);
+                    rs = a0; re = a1;
+                    continue;
+                }
+                if (re > rs) { RunWithEntity<TJob, T1, T2, T3, T4>(ref job, pe, table, p1, s1, p2, s2, p3, s3, p4, s4, rs, re, world); re = -1; }
+                do
+                {
+                    RowWithEntity<TJob, T1, T2, T3, T4>(ref job, pe, table, p1, s1, p2, s2, p3, s3, p4, s4, b + Bits.TrailingZeroCount(m), world);
+                    m &= m - 1;
+                } while (m != 0);
+            }
+            if (re > rs) RunWithEntity<TJob, T1, T2, T3, T4>(ref job, pe, table, p1, s1, p2, s2, p3, s3, p4, s4, rs, re, world);
         }
 
     }
@@ -364,13 +744,10 @@ namespace Frent.Native
                         masked = r > 0;
                     }
                     byte* p1 = chunk + off1;
-                    int pos = 0, runStart = 0, runEnd = count;
-                    bool more = !masked || EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);
-                    while (more)
-                    {
-                        ForEachRows.Run<TJob, T1>(ref job, p1, s1, runStart, runEnd, world);
-                        more = masked && EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);
-                    }
+                    if (!masked)
+                        ForEachRows.Run<TJob, T1>(ref job, p1, s1, 0, count, world);
+                    else
+                        ForEachRows.RunMasked<TJob, T1>(ref job, p1, s1, mask, 0, count, world);
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
                 }
@@ -438,13 +815,10 @@ namespace Frent.Native
                     }
                     byte* p1 = chunk + off1;
                     byte* p2 = chunk + off2;
-                    int pos = 0, runStart = 0, runEnd = count;
-                    bool more = !masked || EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);
-                    while (more)
-                    {
-                        ForEachRows.Run<TJob, T1, T2>(ref job, p1, s1, p2, s2, runStart, runEnd, world);
-                        more = masked && EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);
-                    }
+                    if (!masked)
+                        ForEachRows.Run<TJob, T1, T2>(ref job, p1, s1, p2, s2, 0, count, world);
+                    else
+                        ForEachRows.RunMasked<TJob, T1, T2>(ref job, p1, s1, p2, s2, mask, 0, count, world);
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
                     versions[col2] = version;
@@ -519,13 +893,10 @@ namespace Frent.Native
                     byte* p1 = chunk + off1;
                     byte* p2 = chunk + off2;
                     byte* p3 = chunk + off3;
-                    int pos = 0, runStart = 0, runEnd = count;
-                    bool more = !masked || EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);
-                    while (more)
-                    {
-                        ForEachRows.Run<TJob, T1, T2, T3>(ref job, p1, s1, p2, s2, p3, s3, runStart, runEnd, world);
-                        more = masked && EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);
-                    }
+                    if (!masked)
+                        ForEachRows.Run<TJob, T1, T2, T3>(ref job, p1, s1, p2, s2, p3, s3, 0, count, world);
+                    else
+                        ForEachRows.RunMasked<TJob, T1, T2, T3>(ref job, p1, s1, p2, s2, p3, s3, mask, 0, count, world);
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
                     versions[col2] = version;
@@ -607,13 +978,10 @@ namespace Frent.Native
                     byte* p2 = chunk + off2;
                     byte* p3 = chunk + off3;
                     byte* p4 = chunk + off4;
-                    int pos = 0, runStart = 0, runEnd = count;
-                    bool more = !masked || EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);
-                    while (more)
-                    {
-                        ForEachRows.Run<TJob, T1, T2, T3, T4>(ref job, p1, s1, p2, s2, p3, s3, p4, s4, runStart, runEnd, world);
-                        more = masked && EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);
-                    }
+                    if (!masked)
+                        ForEachRows.Run<TJob, T1, T2, T3, T4>(ref job, p1, s1, p2, s2, p3, s3, p4, s4, 0, count, world);
+                    else
+                        ForEachRows.RunMasked<TJob, T1, T2, T3, T4>(ref job, p1, s1, p2, s2, p3, s3, p4, s4, mask, 0, count, world);
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
                     versions[col2] = version;
@@ -680,13 +1048,10 @@ namespace Frent.Native
                     }
                     byte* p1 = chunk + off1;
                     int* pe = (int*)(chunk + offE);
-                    int pos = 0, runStart = 0, runEnd = count;
-                    bool more = !masked || EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);
-                    while (more)
-                    {
-                        ForEachRows.RunWithEntity<TJob, T1>(ref job, pe, table, p1, s1, runStart, runEnd, world);
-                        more = masked && EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);
-                    }
+                    if (!masked)
+                        ForEachRows.RunWithEntity<TJob, T1>(ref job, pe, table, p1, s1, 0, count, world);
+                    else
+                        ForEachRows.RunMaskedWithEntity<TJob, T1>(ref job, pe, table, p1, s1, mask, 0, count, world);
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
                 }
@@ -757,13 +1122,10 @@ namespace Frent.Native
                     byte* p1 = chunk + off1;
                     byte* p2 = chunk + off2;
                     int* pe = (int*)(chunk + offE);
-                    int pos = 0, runStart = 0, runEnd = count;
-                    bool more = !masked || EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);
-                    while (more)
-                    {
-                        ForEachRows.RunWithEntity<TJob, T1, T2>(ref job, pe, table, p1, s1, p2, s2, runStart, runEnd, world);
-                        more = masked && EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);
-                    }
+                    if (!masked)
+                        ForEachRows.RunWithEntity<TJob, T1, T2>(ref job, pe, table, p1, s1, p2, s2, 0, count, world);
+                    else
+                        ForEachRows.RunMaskedWithEntity<TJob, T1, T2>(ref job, pe, table, p1, s1, p2, s2, mask, 0, count, world);
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
                     versions[col2] = version;
@@ -841,13 +1203,10 @@ namespace Frent.Native
                     byte* p2 = chunk + off2;
                     byte* p3 = chunk + off3;
                     int* pe = (int*)(chunk + offE);
-                    int pos = 0, runStart = 0, runEnd = count;
-                    bool more = !masked || EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);
-                    while (more)
-                    {
-                        ForEachRows.RunWithEntity<TJob, T1, T2, T3>(ref job, pe, table, p1, s1, p2, s2, p3, s3, runStart, runEnd, world);
-                        more = masked && EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);
-                    }
+                    if (!masked)
+                        ForEachRows.RunWithEntity<TJob, T1, T2, T3>(ref job, pe, table, p1, s1, p2, s2, p3, s3, 0, count, world);
+                    else
+                        ForEachRows.RunMaskedWithEntity<TJob, T1, T2, T3>(ref job, pe, table, p1, s1, p2, s2, p3, s3, mask, 0, count, world);
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
                     versions[col2] = version;
@@ -932,13 +1291,10 @@ namespace Frent.Native
                     byte* p3 = chunk + off3;
                     byte* p4 = chunk + off4;
                     int* pe = (int*)(chunk + offE);
-                    int pos = 0, runStart = 0, runEnd = count;
-                    bool more = !masked || EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);
-                    while (more)
-                    {
-                        ForEachRows.RunWithEntity<TJob, T1, T2, T3, T4>(ref job, pe, table, p1, s1, p2, s2, p3, s3, p4, s4, runStart, runEnd, world);
-                        more = masked && EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);
-                    }
+                    if (!masked)
+                        ForEachRows.RunWithEntity<TJob, T1, T2, T3, T4>(ref job, pe, table, p1, s1, p2, s2, p3, s3, p4, s4, 0, count, world);
+                    else
+                        ForEachRows.RunMaskedWithEntity<TJob, T1, T2, T3, T4>(ref job, pe, table, p1, s1, p2, s2, p3, s3, p4, s4, mask, 0, count, world);
                     uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);
                     versions[col1] = version;
                     versions[col2] = version;
