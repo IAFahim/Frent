@@ -11,16 +11,16 @@ namespace Frent.Core;
 /// </summary>
 public class CommandBuffer
 {
-    internal FastStack<AddComponent> _addComponentBuffer = FastStack<AddComponent>.Create(2);
-    internal FastStack<DeleteComponent> _removeComponentBuffer = FastStack<DeleteComponent>.Create(2);
-    internal FastStack<TagCommand> _tagEntityBuffer = FastStack<TagCommand>.Create(2);
-    internal FastStack<TagCommand> _untagEntityBuffer = FastStack<TagCommand>.Create(2);
-    internal FastStack<LinkCommand> _linkBuffer = FastStack<LinkCommand>.Create(2);
-    internal FastStack<LinkCommand> _unlinkBuffer = FastStack<LinkCommand>.Create(2);
+    internal FastStack<AddComponent> _addComponentBuffer = FastStack<AddComponent>.Create(Array.Empty<AddComponent>());
+    internal FastStack<DeleteComponent> _removeComponentBuffer = FastStack<DeleteComponent>.Create(Array.Empty<DeleteComponent>());
+    internal FastStack<TagCommand> _tagEntityBuffer = FastStack<TagCommand>.Create(Array.Empty<TagCommand>());
+    internal FastStack<TagCommand> _untagEntityBuffer = FastStack<TagCommand>.Create(Array.Empty<TagCommand>());
+    internal FastStack<LinkCommand> _linkBuffer = FastStack<LinkCommand>.Create(Array.Empty<LinkCommand>());
+    internal FastStack<LinkCommand> _unlinkBuffer = FastStack<LinkCommand>.Create(Array.Empty<LinkCommand>());
 
-    internal FastStack<CreateCommand> _createEntityBuffer = FastStack<CreateCommand>.Create(2);
-    internal FastStack<ComponentHandle> _createEntityComponents = FastStack<ComponentHandle>.Create(2);
-    internal FastStack<EntityIDOnly> _deleteEntityBuffer = FastStack<EntityIDOnly>.Create(2);
+    internal FastStack<CreateCommand> _createEntityBuffer = FastStack<CreateCommand>.Create(Array.Empty<CreateCommand>());
+    internal FastStack<ComponentHandle> _createEntityComponents = FastStack<ComponentHandle>.Create(Array.Empty<ComponentHandle>());
+    internal FastStack<EntityIDOnly> _deleteEntityBuffer = FastStack<EntityIDOnly>.Create(Array.Empty<EntityIDOnly>());
 
     internal readonly World _world;
     internal readonly ushort _worldId;

@@ -7,6 +7,41 @@ namespace Frent.Tests;
 internal class CommandBufferTests
 {
     [Test]
+    public void EmptyCommandBuffersGrowAndCanBeReusedIndependently()
+    {
+        using var world = new World();
+        var left = new CommandBuffer(world);
+        var right = new CommandBuffer(world);
+        var entities = new Entity[9];
+
+        left.Clear();
+        That(right.Playback(), Is.False);
+        for (int i = 0; i < entities.Length; i++)
+        {
+            entities[i] = world.Create(i);
+            left.Tag<Struct1>(entities[i]);
+            right.Tag<Struct2>(entities[i]);
+        }
+
+        That(left.Playback(), Is.True);
+        foreach (var entity in entities)
+        {
+            That(entity.Tagged<Struct1>(), Is.True);
+            That(entity.Tagged<Struct2>(), Is.False);
+            left.Untag<Struct1>(entity);
+        }
+
+        That(right.Playback(), Is.True);
+        That(left.Playback(), Is.True);
+        for (int i = 0; i < entities.Length; i++)
+        {
+            That(entities[i].Tagged<Struct1>(), Is.False);
+            That(entities[i].Tagged<Struct2>(), Is.True);
+            That(entities[i].Get<int>(), Is.EqualTo(i));
+        }
+    }
+
+    [Test]
     public void Create_CreatesEntityOnPlayback()
     {
         using World world = new World();

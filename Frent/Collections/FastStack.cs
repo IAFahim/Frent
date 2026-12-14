@@ -39,7 +39,7 @@ internal struct FastStack<T>(int initalComponents) : IEnumerable<T>
 
     private void ResizeAndPush(in T comp)
     {
-        Array.Resize(ref _buffer, _buffer.Length * 2);
+        Array.Resize(ref _buffer, Math.Max(2, _buffer.Length * 2));
         _buffer[_nextIndex++] = comp;
     }
 
