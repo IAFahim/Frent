@@ -373,6 +373,13 @@ order inside one key. Use one sort key per chunk or per job index, so that one t
 the commands per entity, so an entity that gains three components moves to its final archetype once. A buffer that
 only sets values skips the grouping.
 
+A command buffer also takes a query in place of an entity: `AddComponent(query, value)`, `AddComponent<T>(query)`,
+`RemoveComponent<T>(query)`, `SetComponent(query, value)`, `SetComponentEnabled<T>(query, enabled)` and
+`DestroyEntity(query)`. These run on the main thread. They read the query when you call them, filters included, and
+record one command per matching entity, so the commands group with the rest and an entity still moves once. To walk
+the matches yourself, `foreach (Entity e in query.Entities)` allocates nothing, and `query.CopyEntitiesTo(span)` fills
+a span sized with `CalculateEntityCount()`.
+
 ## Async jobs and dependency tracking
 
 The `Schedule*` calls start a job on the thread pool and return a `JobHandle` at once. The blocking calls above stay as
@@ -1032,7 +1039,8 @@ by reading `ComponentType<T>.Value` once on the main thread.
   run under Unity's Burst compiler.
 * Enableable components: at most 48 enabled-state constraints per query (16 per list). Bulk add, remove and destroy
   on a query that filters rows move the passing entities one at a time; only queries whose chunks pass whole use the
-  chunk fast paths. Chunk jobs (`RunChunks`, `ScheduleParallel`, `GetChunk`) are not filtered for you.
+  chunk fast paths. Untyped chunk jobs (`RunChunks`, `ScheduleParallel`, `GetChunk`) are not filtered for you; typed
+  chunk jobs and `Chunks` are.
 * Dynamic buffers: a `DynamicBuffer<T>` handle and pointers from `AsPointer` become invalid when the entity changes
   archetype (inline storage moves) or the buffer grows. Nothing detects a stale handle. A buffer column may take at most
   half a chunk. In a command buffer, `SetBuffer` records a clear and then one append per element, so a large set costs
