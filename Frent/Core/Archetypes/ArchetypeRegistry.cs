@@ -1,4 +1,5 @@
 using Frent.Core.Memory;
+using Frent.Updating;
 using System.Runtime.CompilerServices;
 
 namespace Frent.Core.Archetypes;
@@ -28,8 +29,20 @@ internal static unsafe class ArchetypeRegistry
     internal const int PageMask = PageSize - 1;
     internal const int MaxPages = 4096; // 4M concurrently live archetypes across all worlds; the directory is 32 KB
 
-    /// <summary>Slot -> archetype. Slot 0 is always null.</summary>
-    internal static Archetype?[] Archetypes = new Archetype?[64];
+    /// <summary>
+    /// What hot paths need from an archetype, one entry per slot, so that <c>Entity.Get</c>/<c>Has</c> reach the
+    /// component index table and the columns with the same number of dependent loads as when the location held the
+    /// archetype reference itself.
+    /// </summary>
+    internal struct Entry
+    {
+        public Archetype? Archetype;
+        public byte[]? ComponentTagTable;
+        public ComponentStorageRecord[]? Components;
+    }
+
+    /// <summary>Slot -> archetype. Slot 0 is always empty.</summary>
+    internal static Entry[] Entries = new Entry[64];
 
     /// <summary>Page directory: <c>Directory[slot &gt;&gt; PageShift][slot &amp; PageMask]</c> is the slot's header.</summary>
     internal static readonly ArchetypeHeader*** Directory = (ArchetypeHeader***)NativeAlloc.AllocZeroed((nuint)(MaxPages * sizeof(void*)));
@@ -45,7 +58,19 @@ internal static unsafe class ArchetypeRegistry
 #endif
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static Archetype Get(int slot) => Archetypes.UnsafeArrayIndex(slot)!;
+    internal static Archetype Get(int slot) => Entries.UnsafeArrayIndex(slot).Archetype!;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static ref Entry GetEntry(int slot) => ref Entries.UnsafeArrayIndex(slot);
+
+    /// <summary>Call after <see cref="Archetype.ComponentTagTable"/> of a registered archetype was replaced.</summary>
+    internal static void SyncComponentTagTable(Archetype archetype)
+    {
+        if (archetype.RegistrySlot == 0)
+            return;
+        lock (_lock)
+            Entries[archetype.RegistrySlot].ComponentTagTable = archetype.ComponentTagTable;
+    }
 
     internal static int Register(Archetype archetype)
     {
@@ -64,13 +89,13 @@ internal static unsafe class ArchetypeRegistry
                 _nextSlot = slot + 1;
             }
 
-            Archetype?[] archetypes = Archetypes;
-            if (slot >= archetypes.Length)
+            Entry[] entries = Entries;
+            if (slot >= entries.Length)
             {
-                var grown = new Archetype?[archetypes.Length * 2];
-                Array.Copy(archetypes, grown, archetypes.Length);
-                Volatile.Write(ref Archetypes, grown);
-                archetypes = grown;
+                var grown = new Entry[entries.Length * 2];
+                Array.Copy(entries, grown, entries.Length);
+                Volatile.Write(ref Entries, grown);
+                entries = grown;
             }
 
             ref ArchetypeHeader** page = ref Directory[slot >> PageShift];
@@ -78,7 +103,12 @@ internal static unsafe class ArchetypeRegistry
                 page = (ArchetypeHeader**)NativeAlloc.AllocZeroed((nuint)(PageSize * sizeof(void*)));
 
             page[slot & PageMask] = archetype.Header;
-            archetypes[slot] = archetype;
+            entries[slot] = new Entry
+            {
+                Archetype = archetype,
+                ComponentTagTable = archetype.ComponentTagTable,
+                Components = archetype.Components,
+            };
             return slot;
         }
     }
@@ -89,7 +119,7 @@ internal static unsafe class ArchetypeRegistry
             return;
         lock (_lock)
         {
-            Archetypes[slot] = null;
+            Entries[slot] = default;
             Directory[slot >> PageShift][slot & PageMask] = null;
             if (_freeCount == _freeSlots.Length)
                 Array.Resize(ref _freeSlots, _freeSlots.Length * 2);

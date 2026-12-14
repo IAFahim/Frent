@@ -321,7 +321,7 @@ public partial class World : IDisposable
     internal Entity CreateEntityFromLocation(EntityLocation entityLocation)
     {
         ref EntityLocation slot = ref FindNewEntityLocation(out int entityId);
-        slot.Archetype = entityLocation.Archetype;
+        slot.ArchetypeSlot = entityLocation.ArchetypeSlot;
         slot.Index = entityLocation.Index;
         slot.Flags = entityLocation.Flags;
 

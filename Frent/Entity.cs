@@ -87,8 +87,24 @@ public partial struct Entity : IEquatable<Entity>
     internal readonly ref EntityLocation AssertIsAlive(out World world)
     {
         world = GlobalWorldTables.Worlds.UnsafeIndexNoResize(WorldID);
-        //hardware trap
-        ref var lookup = ref world.EntityTable.UnsafeIndexNoResize(EntityID);
+        // reads the table through the world-id directory, not through world, so callers that do not use world skip
+        // that load. A disposed world has no directory: hardware trap, like the null world before.
+        ref var lookup = ref WorldNativeState.UnsafeLocation(WorldID, EntityID);
+        if (lookup.Version != EntityVersion)
+            Throw_EntityIsDead();
+        return ref lookup;
+    }
+
+    /// <summary>
+    /// <see cref="AssertIsAlive(out World)"/> for callers that do not need the world: it never loads the
+    /// <see cref="World"/> object.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">This <see cref="Entity"/> has been deleted.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal readonly ref EntityLocation AssertIsAlive()
+    {
+        // A disposed world has no directory: hardware trap, like the null world before.
+        ref var lookup = ref WorldNativeState.UnsafeLocation(WorldID, EntityID);
         if (lookup.Version != EntityVersion)
             Throw_EntityIsDead();
         return ref lookup;

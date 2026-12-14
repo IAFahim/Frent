@@ -78,6 +78,29 @@ internal class WorldTests
     }
 
     [Test]
+    public void Dispose_ReleasesArchetypeRegistrySlots()
+    {
+        static int LiveSlots() => Frent.Core.Archetypes.ArchetypeRegistry.Entries.Count(e => e.Archetype is not null);
+
+        int before = LiveSlots();
+        World world = new();
+        Entity a = world.Create(1, 2L);
+        a.Add(3f);
+        world.Create("x");
+        Assert.That(LiveSlots(), Is.GreaterThan(before));
+        world.Dispose();
+        Assert.That(LiveSlots(), Is.EqualTo(before));
+        Assert.That(a.IsAlive, Is.False);
+
+        // slots are reused by the next world, whose entities resolve to its own archetypes
+        using World next = new();
+        Entity b = next.Create(5, 6L);
+        Assert.That(b.Get<int>(), Is.EqualTo(5));
+        Assert.That(b.Get<long>(), Is.EqualTo(6L));
+        Assert.That(a.IsAlive, Is.False);
+    }
+
+    [Test]
     public void EnsureCapacityGeneric_Allocates()
     {
         const int EntitiesToAllocate = 1000;

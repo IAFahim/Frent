@@ -1,3 +1,4 @@
+using Frent.Core;
 using Frent.Core.Memory;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
@@ -24,6 +25,13 @@ internal unsafe struct WorldNativeState
     public byte IsAlive;
 
     private static nint[] _states = new nint[64];
+
+    /// <summary>
+    /// World id -> that world's entity table page directory (<c>EntityLocation**</c>), or 0 when it has none or is
+    /// disposed. Lets <see cref="Entity"/> reach its location without loading the <see cref="World"/> object first,
+    /// which keeps the dependent-load chain of <c>Get</c>/<c>Has</c> as short as with the old managed table.
+    /// </summary>
+    internal static nint[] Directories = new nint[64];
 #if NET9_0_OR_GREATER
     private static readonly Lock _lock = new Lock();
 #else
@@ -36,6 +44,13 @@ internal unsafe struct WorldNativeState
         {
             if (worldId >= _states.Length)
                 Array.Resize(ref _states, Math.Max(_states.Length * 2, worldId + 1));
+            if (worldId >= Directories.Length)
+            {
+                var grown = new nint[Math.Max(Directories.Length * 2, worldId + 1)];
+                Array.Copy(Directories, grown, Directories.Length);
+                Volatile.Write(ref Directories, grown);
+            }
+            Directories[worldId] = 0;
             var state = (WorldNativeState*)_states[worldId];
             if (state == null)
             {
@@ -49,6 +64,23 @@ internal unsafe struct WorldNativeState
             state->IsAlive = 1;
             return state;
         }
+    }
+
+    internal static void PublishPages(WorldNativeState* state, EntityLocation** pages, int pageCount)
+    {
+        state->Pages = pages;
+        state->PageCount = pageCount;
+        lock (_lock)
+            Directories[state->WorldID] = (nint)pages;
+    }
+
+    /// <summary>The location of <paramref name="entityId"/> in world <paramref name="worldId"/>. No checks at all.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static ref EntityLocation UnsafeLocation(ushort worldId, int entityId)
+    {
+        EntityLocation** pages = (EntityLocation**)Directories.UnsafeArrayIndex(worldId);
+        // unsigned: no sign extension on the address math
+        return ref pages[(uint)entityId >> NativeEntityTable.PageShift][(uint)entityId & NativeEntityTable.PageMask];
     }
 }
 
@@ -92,7 +124,7 @@ internal unsafe struct NativeEntityTable
         get
         {
             if ((uint)index < (uint)(_pageCount << PageShift))
-                return ref _pages[index >> PageShift][index & PageMask];
+                return ref _pages[(uint)index >> PageShift][(uint)index & PageMask];
             return ref GrowFor(index);
         }
     }
@@ -102,7 +134,7 @@ internal unsafe struct NativeEntityTable
     public readonly ref EntityLocation UnsafeIndexNoResize(int index)
     {
         Debug.Assert((uint)index < (uint)Capacity);
-        return ref _pages[index >> PageShift][index & PageMask];
+        return ref _pages[(uint)index >> PageShift][(uint)index & PageMask];
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -123,17 +155,25 @@ internal unsafe struct NativeEntityTable
         int pagesNeeded = (int)(((uint)size + PageMask) >> PageShift);
         if (pagesNeeded > _directoryLength)
         {
+            // the old directory stays readable until the new one is published, then is freed
             int newLength = Math.Max(Math.Max(_directoryLength * 2, 4), pagesNeeded);
-            _pages = (EntityLocation**)NativeAlloc.Realloc(_pages,
-                (nuint)_directoryLength * (nuint)sizeof(void*),
-                (nuint)newLength * (nuint)sizeof(void*));
+            var next = (EntityLocation**)NativeAlloc.AllocZeroed((nuint)newLength * (nuint)sizeof(void*));
+            for (int i = 0; i < _pageCount; i++)
+                next[i] = _pages[i];
+            for (int i = _pageCount; i < pagesNeeded; i++)
+                next[i] = (EntityLocation*)NativeAlloc.AllocZeroed((nuint)PageSize * (nuint)sizeof(EntityLocation));
+            EntityLocation** old = _pages;
+            int oldLength = _directoryLength;
+            _pages = next;
             _directoryLength = newLength;
+            _pageCount = pagesNeeded;
+            WorldNativeState.PublishPages(_state, next, pagesNeeded);
+            NativeAlloc.Free(old, (nuint)oldLength * (nuint)sizeof(void*));
+            return;
         }
         for (int i = _pageCount; i < pagesNeeded; i++)
             _pages[i] = (EntityLocation*)NativeAlloc.AllocZeroed((nuint)PageSize * (nuint)sizeof(EntityLocation));
         _pageCount = pagesNeeded;
-
-        _state->Pages = _pages;
         _state->PageCount = pagesNeeded;
     }
 
@@ -144,8 +184,7 @@ internal unsafe struct NativeEntityTable
             return;
         _disposed = true;
         _state->IsAlive = 0;
-        _state->Pages = null;
-        _state->PageCount = 0;
+        WorldNativeState.PublishPages(_state, null, 0);
         _state->Generation++;
 
         for (int i = 0; i < _pageCount; i++)
