@@ -27,6 +27,10 @@ namespace Frent.Native
     internal static unsafe class SystemGraph
     {
         public static SystemGraphData* Build(in NativeAllocator alloc, SystemDesc* descs, int n)
+            => Build(alloc, descs, n, null, 0);
+
+        /// <summary>Builds the graph; <paramref name="extraEdges"/> holds <paramref name="extraCount"/> (before, after) pairs, before &lt; after.</summary>
+        public static SystemGraphData* Build(in NativeAllocator alloc, SystemDesc* descs, int n, int* extraEdges, int extraCount)
         {
             int words = (n + 63) >> 6;
             long matBytes = (long)n * words * sizeof(ulong);
@@ -43,6 +47,13 @@ namespace Frent.Native
                             dj[i >> 6] |= 1UL << (i & 63);
                     for (int a = 0; a < descs[j].AfterCount; a++)
                         if (descs[j].GetAfter(a).Index >= j) throw new InvalidOperationException("SystemDesc.After must name a system registered earlier.");
+                }
+
+                for (int e2 = 0; e2 < extraCount; e2++)
+                {
+                    int i = extraEdges[2 * e2], j = extraEdges[2 * e2 + 1];
+                    if ((uint)i >= (uint)j || j >= n) throw new InvalidOperationException("Invalid order edge.");
+                    deps[(long)j * words + (i >> 6)] |= 1UL << (i & 63);
                 }
 
                 // reach[j] = every system j transitively depends on

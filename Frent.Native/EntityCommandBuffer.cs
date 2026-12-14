@@ -30,6 +30,8 @@ namespace Frent.Native
 
         internal EntityCommandBuffer(NativeAllocator allocator) => _data = EcbOps.Create(allocator);
 
+        internal EntityCommandBuffer(EcbData* data) => _data = data;
+
         /// <summary>Creates a command buffer with the given allocator (usually the world's).</summary>
         public static EntityCommandBuffer Create(NativeAllocator allocator) => new EntityCommandBuffer(allocator);
 
@@ -38,6 +40,9 @@ namespace Frent.Native
 
         /// <summary>Number of deferred entities created since the last playback.</summary>
         public readonly int DeferredEntityCount => EcbOps.CountDeferred(_data);
+
+        /// <summary>True when nothing is recorded (main thread).</summary>
+        public readonly bool IsEmpty => EcbOps.IsEmpty(_data);
 
         /// <summary>Number of recorded commands (main thread).</summary>
         public readonly int CountCommands() => EcbOps.CountCommands(_data);
@@ -403,6 +408,13 @@ namespace Frent.Native
                 s->Deferred = 0;
                 s->OpMask = 0;
             }
+        }
+
+        public static bool IsEmpty(EcbData* d)
+        {
+            EcbSlot* slots = d->Slots;
+            for (int i = 0; i < SlotCount; i++) if (slots[i].Used != 0) return false;
+            return true;
         }
 
         public static int CountCommands(EcbData* d)

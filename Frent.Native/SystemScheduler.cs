@@ -24,16 +24,21 @@ namespace Frent.Native
     /// </para>
     /// </summary>
     public sealed unsafe class SystemScheduler : IDisposable
+#if NETCOREAPP3_0_OR_GREATER
+        , IThreadPoolWorkItem
+#endif
     {
-        private abstract class Box
+        internal abstract class Box
         {
             public abstract void Update(ref SystemContext context);
+            public abstract Type SystemType { get; }
         }
 
-        private sealed class Box<T> : Box where T : struct, ISystem
+        internal sealed class Box<T> : Box where T : struct, ISystem
         {
             public T System;
             public override void Update(ref SystemContext context) => System.Update(ref context);
+            public override Type SystemType => typeof(T);
         }
 
         private readonly NativeAllocator _allocator;
@@ -41,6 +46,11 @@ namespace Frent.Native
         private readonly List<EntityCommandBuffer> _buffers = new List<EntityCommandBuffer>();
         private SystemDesc* _descs;
         private int _descCapacity;
+        private SystemExtra** _extras;            // [_descCapacity] per system (owned or the pipeline's)
+        private readonly List<bool> _ownsExtra = new List<bool>();
+        private readonly List<int> _orderEdges = new List<int>(); // extra (before, after) pairs
+        private ComponentAccess* _access;         // [_accessCount] built with the graph: what each system touches
+        private int _accessCount;
         private SystemGraphData* _graph;
         private int _generation;
 
@@ -74,6 +84,10 @@ namespace Frent.Native
 
         /// <summary>Registers a system. Systems registered later run after the earlier ones they conflict with.</summary>
         public SystemId Add<T>(T system, in SystemDesc desc) where T : struct, ISystem
+            => AddBox(new Box<T> { System = system }, desc, null);
+
+        /// <summary>Registers a boxed system; <paramref name="extra"/> is the caller's per-system state (null = own one).</summary>
+        internal SystemId AddBox(Box box, in SystemDesc desc, SystemExtra* extra)
         {
             ThrowIfRunning();
             int index = _systems.Count;
@@ -84,13 +98,36 @@ namespace Frent.Native
                 int cap = _descCapacity == 0 ? 8 : _descCapacity * 2;
                 _descs = (SystemDesc*)Mem.Realloc(_allocator, _descs, (long)_descCapacity * sizeof(SystemDesc),
                     (long)cap * sizeof(SystemDesc), (long)index * sizeof(SystemDesc));
+                _extras = (SystemExtra**)Mem.Realloc(_allocator, _extras, (long)_descCapacity * sizeof(void*),
+                    (long)cap * sizeof(void*), (long)index * sizeof(void*));
                 _descCapacity = cap;
             }
             _descs[index] = desc;
-            _systems.Add(new Box<T> { System = system });
+            _ownsExtra.Add(extra == null);
+            if (extra == null)
+            {
+                extra = (SystemExtra*)Mem.AllocZeroed(_allocator, sizeof(SystemExtra));
+                extra->Allocator = _allocator;
+            }
+            _extras[index] = extra;
+            _systems.Add(box);
             _buffers.Add(EntityCommandBuffer.Create(_allocator));
             FreeGraph();
             return new SystemId(index);
+        }
+
+        /// <summary>
+        /// Makes <paramref name="after"/> run after <paramref name="before"/> (registered earlier) without using one of the
+        /// description's eight After slots.
+        /// </summary>
+        internal void AddOrderEdge(SystemId before, SystemId after)
+        {
+            ThrowIfRunning();
+            if ((uint)before.Index >= (uint)after.Index || after.Index >= _systems.Count)
+                throw new ArgumentException("The first system must be registered before the second.");
+            _orderEdges.Add(before.Index);
+            _orderEdges.Add(after.Index);
+            FreeGraph();
         }
 
         /// <summary>The system's struct, by reference (to read or change its state between runs).</summary>
@@ -106,7 +143,23 @@ namespace Frent.Native
         /// <summary>Builds the dependency graph now (it is built on demand otherwise).</summary>
         public void Build()
         {
-            if (_graph == null) _graph = SystemGraph.Build(_allocator, _descs, _systems.Count);
+            if (_graph != null) return;
+            int n = _systems.Count;
+            int pairs = _orderEdges.Count / 2;
+            int* edges = stackalloc int[Math.Max(2, pairs <= 256 ? _orderEdges.Count : 2)];
+            if (pairs > 256) edges = (int*)Mem.Alloc(_allocator, _orderEdges.Count * sizeof(int));
+            try
+            {
+                for (int i = 0; i < _orderEdges.Count; i++) edges[i] = _orderEdges[i];
+                _graph = SystemGraph.Build(_allocator, _descs, n, edges, pairs);
+            }
+            finally
+            {
+                if (pairs > 256) Mem.Free(_allocator, edges, _orderEdges.Count * sizeof(int));
+            }
+            _access = (ComponentAccess*)Mem.Alloc(_allocator, Math.Max(1, n) * (long)sizeof(ComponentAccess));
+            _accessCount = Math.Max(1, n);
+            for (int i = 0; i < n; i++) _access[i] = ComponentAccess.FromSystem(_descs[i]);
         }
 
         /// <summary>Number of levels: level 0 holds the systems with no dependency; systems on one level never conflict.</summary>
@@ -185,7 +238,12 @@ namespace Frent.Native
                 throw new AggregateException("A system threw.", error);
             }
             NativeWorld world = _world;
-            foreach (var b in _buffers) b.Playback(ref world);
+            for (int i = 0; i < _buffers.Count; i++)
+            {
+                EntityCommandBuffer b = _buffers[i];
+                _extras[i]->Producer.Complete(); // jobs that write into the buffer
+                if (!EcbOps.IsEmpty(b._data)) b.Playback(ref world);
+            }
         }
 
         /// <summary>Runs every system once (the calling thread helps), waits, and plays back the command buffers.</summary>
@@ -239,7 +297,11 @@ namespace Frent.Native
                 if (toStart <= 0) return;
                 _workers += toStart;
             }
+#if NETCOREAPP3_0_OR_GREATER
+            for (int i = 0; i < toStart; i++) ThreadPool.UnsafeQueueUserWorkItem(this, preferLocal: false);
+#else
             for (int i = 0; i < toStart; i++) ThreadPool.UnsafeQueueUserWorkItem(_helper, null);
+#endif
         }
 
         private void Work(bool helper)
@@ -275,6 +337,11 @@ namespace Frent.Native
                 Exception? failure = null;
                 try
                 {
+                    // wait only for the async jobs that touch what this system reads or writes
+                    WorldData* wd = _world._data;
+                    if (wd->Jobs != null && wd->Jobs->InFlight != 0) JobSync.CompleteConflicting(wd, _access[sys]);
+                    SystemExtra* extra = _extras[sys];
+                    extra->Producer = default;
                     var ctx = new SystemContext
                     {
                         World = _world,
@@ -283,6 +350,7 @@ namespace Frent.Native
                             _graph->DepStart[sys + 1] - _graph->DepStart[sys], _generation),
                         CommandBuffer = _buffers[sys],
                         Options = _options,
+                        _extra = extra,
                     };
                     _systems[sys].Update(ref ctx);
                     // an exclusive system may have changed the structure; refresh before its successors start
@@ -350,10 +418,16 @@ namespace Frent.Native
             if (_inRun) throw new InvalidOperationException("The scheduler is running; call Complete first.");
         }
 
+#if NETCOREAPP3_0_OR_GREATER
+        void IThreadPoolWorkItem.Execute() => Work(helper: true);
+#endif
+
         private void FreeGraph()
         {
             SystemGraph.Free(_allocator, _graph);
             _graph = null;
+            if (_access != null) Mem.Free(_allocator, _access, _accessCount * (long)sizeof(ComponentAccess));
+            _access = null;
         }
 
         /// <summary>Frees the graph, the descriptions and every system's command buffer.</summary>
@@ -363,7 +437,15 @@ namespace Frent.Native
             {
                 try { Complete(); } catch (AggregateException) { }
             }
-            FreeGraph();
+            int count = _systems.Count;
+            if (_access != null) { Mem.Free(_allocator, _access, _accessCount * (long)sizeof(ComponentAccess)); _access = null; }
+            SystemGraph.Free(_allocator, _graph);
+            _graph = null;
+            for (int i = 0; i < count; i++)
+                if (_ownsExtra[i]) Mem.Free(_allocator, _extras[i], sizeof(SystemExtra));
+            Mem.Free(_allocator, _extras, (long)_descCapacity * sizeof(void*));
+            _extras = null;
+            _ownsExtra.Clear();
             Mem.Free(_allocator, _descs, (long)_descCapacity * sizeof(SystemDesc));
             _descs = null;
             _descCapacity = 0;
