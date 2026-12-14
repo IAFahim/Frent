@@ -321,15 +321,21 @@ public struct LocalTransform { public float3 Position; public float Scale; publi
 public struct PostTransformMatrix { public float4x4 Value; }   // local matrix = LocalTransform.ToMatrix() * Value
 public struct LocalToWorld { public float4x4 Value; }          // = LocalToWorld(parent) * local matrix
 public struct Parent { public Entity Value; }                  // user-owned
-public struct Child : IBufferElementData { public Entity Value; }    // [InternalBufferCapacity(8)], owned by ParentSystem
-public struct PreviousParent { public Entity Value; }          // owned by ParentSystem (also records the entity it was written for)
+public struct Child : IBufferElementData, ICleanupComponent { public Entity Value; }  // [InternalBufferCapacity(8)], owned by ParentSystem
+public struct PreviousParent : ICleanupComponent { public Entity Value; }  // owned by ParentSystem (also records the entity it was written for)
+public struct Static { }                                       // opt-in tag: not moved by its ancestors
+public static class TransformHelpers { float4x4 ComputeWorldMatrix(NativeWorld, Entity);   // from components, main thread
+  LocalTransform ComputeLocalTransform(in float4x4 world, in float4x4 parentWorld[, in float4x4 postTransform]);  // job-callable
+  void SetParentKeepWorld(NativeWorld, Entity child, Entity newParent); }                  // main thread
 public unsafe struct ParentSystem : ISystem, IDisposable       // main thread, structural: SystemDesc Describe() => Exclusive()
 { static ParentSystem Create(NativeWorld); void Run(NativeWorld); bool KeepWorldTransformOfOrphans; void RequestFullUpdate(); }
 public unsafe struct LocalToWorldSystem : ISystem, IDisposable // reads LocalTransform, PostTransformMatrix, Parent, Child; writes LocalToWorld
-{ static LocalToWorldSystem Create(NativeWorld); void Run(NativeWorld, in ScheduleOptions);
-  LocalToWorldPass BeginUpdate(NativeWorld); void EndUpdate(in LocalToWorldPass); void RequestFullUpdate(); }
+{ static LocalToWorldSystem Create(NativeWorld); void Run(NativeWorld, in ScheduleOptions); int WideSplitThreshold;
+  LocalToWorldPass BeginUpdate(NativeWorld[, bool splitWide]); bool NextWideBatch(ref LocalToWorldPass, out int count);
+  void EndUpdate(in LocalToWorldPass); void RequestFullUpdate(); }
 public struct LocalToWorldPass { NativeQuery ChildrenQuery, RootsQuery, RootsWithChildrenQuery; bool RunMark, Full;
-  MarkTransformHierarchyJob MarkJob; RootLocalToWorldJob RootJob; ChildLocalToWorldJob ChildJob; }   // three IChunkJobs, Burst-compatible
+  MarkTransformHierarchyJob MarkJob; RootLocalToWorldJob RootJob; ChildLocalToWorldJob ChildJob;   // three IChunkJobs, Burst-compatible
+  WideChildLocalToWorldJob WideJob; }                          // IParallelForJob, wide rounds (splitWide only)
 public static class TransformSystems { TransformSystemIds Add(SystemScheduler, NativeWorld); void Dispose(SystemScheduler, in TransformSystemIds); }
 ```
 
@@ -704,21 +710,32 @@ This section records the choices made while implementing the contract above. See
   `LocalToWorld` its owner writes; a child without `LocalToWorld` is skipped with its subtree. The job kernels
   (`TransformMath`) are scalar float code in the netstandard2.1 build (what Burst compiles) and `Vector128` code with the
   same operation order (no FMA) on net8.0+, so both builds give the same results.
-* **ParentSystem** (exclusive, main thread): gathers operations from four queries (Parent without PreviousParent = attach;
-  Parent and PreviousParent in chunks whose Parent or PreviousParent column changed = reparent, copy or dead parent;
-  PreviousParent without Parent = detach), then applies them: orphans (parent dead, `Entity.Null` or itself) lose Parent
-  and PreviousParent one by one (optionally getting a LocalTransform decomposed from their last LocalToWorld); attaches get
-  PreviousParent by one bulk add over the query; detaches drop it by one bulk remove; new parents get a Child buffer;
-  removals are grouped per old parent (heap sort of `parent index << 32 | op`), one in-order delete for a single child or
-  a hash set and one compaction for several; appends follow in query order. Buffers left empty are removed. Without
-  cleanup components, destroys are found by counting: `PreviousParent` also stores the index and version of the entity it
-  was written for (plain ints, so an instantiate that remaps `Entity` fields never touches them). A row whose stored self
-  differs is a copy (instantiate): it is registered with its Parent (append unless already listed). If the number of
-  PreviousParent holders differs from the count after the previous update plus the copies found, some child was destroyed,
-  and every Child buffer is validated; otherwise only buffers in chunks whose Child column changed are (this also drops the
-  stale entries of a copied parent). Validation keeps an entry only when the child is alive and its PreviousParent names
-  the holder and itself. If the number of Child holders changed or a holder chunk changed, every child is checked for a
-  dead parent. A quiet frame costs chunk version checks and three entity counts.
+* **ParentSystem** (exclusive, main thread): `PreviousParent` and `Child` are cleanup components, so destroys are
+  found directly: a destroyed child is a pending entity in the PreviousParent-without-Parent query (with the children
+  whose Parent was removed), a destroyed parent a pending entity in `Child` + `CleanupEntity`. It gathers operations from
+  five queries (Parent without PreviousParent = attach; Parent and PreviousParent in chunks whose Parent or PreviousParent
+  column changed = reparent, copy or invalid parent; PreviousParent without Parent = detach or destroyed child; Child with
+  CleanupEntity = destroyed parent, whose live children that are still registered with it and still name it become
+  orphans; Child without CleanupEntity = holders, for validation), then applies them: orphans (parent dead, pending,
+  `Entity.Null` or itself) lose Parent and PreviousParent one by one (optionally getting a LocalTransform decomposed from
+  their last LocalToWorld); attaches get PreviousParent by one bulk add over the query; new parents get a Child buffer;
+  removals are grouped per old parent (heap sort of `parent index << 32 | op`, pending old parents skipped), one in-order
+  delete for a single child or a hash set and one compaction for several; appends follow in query order; detached and
+  destroyed children drop PreviousParent by one bulk remove (which frees destroyed children), destroyed parents drop
+  Child by one bulk remove (which frees them unless other cleanup components hold them). Buffers left empty are removed.
+  A registered child whose Parent still names the parent it is registered with needs no lookup (that parent is live, or
+  pending with the Child buffer that lists it), so a children chunk that changed only because rows moved costs two
+  column reads per row; such a child of a pending parent is left to the destroyed-parent gather, so each orphan is
+  handled once. Copies: `Instantiate` copies cleanup components, so `PreviousParent` also stores the index and version
+  of the entity it was written for (plain ints, so an instantiate that remaps `Entity` fields never touches them); a row
+  whose stored self differs is a copy and is registered with its Parent (append unless already listed). A copied Child
+  buffer is caught by an owner table (one int per entity slot, native, grown to the entity high-water mark): it holds
+  the version of the holder whose buffer the system created or validated. Holders in chunks whose Child column changed
+  are checked against it (one read per row); only a holder that does not match (a copy, a load, a user-added buffer) is
+  validated entry by entry, keeping an entry only when the child is alive, its PreviousParent names the holder and
+  itself, and it is not listed twice (hash set). `RequestFullUpdate` validates every entry. There is no count
+  bookkeeping and no scan of the hierarchy after a destroy; a quiet frame costs chunk version checks and four empty
+  query iterations.
 * **LocalToWorldSystem**: three chunk jobs, each run with `ScheduleParallel` and planned on the rows of chunks that
   changed (a quiet frame wakes no thread). (1) Mark: for children chunks whose LocalTransform, PostTransformMatrix or
   Parent column changed, mark every row's ancestors in a per-entity-slot byte table (native, owned by the system, sized
@@ -736,13 +753,14 @@ This section records the choices made while implementing the contract above. See
   that sees it and once more in the next one. Their own LocalToWorld writes do not retrigger the walk (root changes are
   read from LocalTransform and PostTransformMatrix). Change detection is per chunk, so every row of a changed chunk is
   recomputed. The first update after `Create` or `RequestFullUpdate` recomputes everything.
-* **Transform deviations from Unity**: PreviousParent is an ordinary component (no cleanup components in this branch), so
-  destroyed children are found by counts as above; children of a destroyed parent become roots and keep their
-  LocalTransform (or, with `KeepWorldTransformOfOrphans`, their world matrix), their own children stay attached; cycles are
-  not detected (entities in a cycle are never reached by the walk; the mark pass stops after one lap); the systems are
-  structs whose native state is shared by copies, created with `Create` and freed with `Dispose` (the scheduler does not
-  dispose systems). `LocalToWorldSystem.BeginUpdate`/`EndUpdate` expose the three jobs and queries so Unity can schedule
-  them as its own jobs (`GetChunk(i)` after `UpdateChunkCache`).
+* **Transform deviations from Unity**: `Instantiate` copies cleanup components, so copied PreviousParent and Child
+  values are detected (self index, owner table) instead of never existing; children of a destroyed parent become roots
+  and keep their LocalTransform (or, with `KeepWorldTransformOfOrphans`, their world matrix), their own children stay
+  attached; cycles are not detected (entities in a cycle are never reached by the walk; the mark pass stops after one
+  lap); `Static` keeps LocalTransform and Parent and is recomputed on its own changes (no baking-time flattening); the
+  systems are structs whose native state is shared by copies, created with `Create` and freed with `Dispose` (the
+  scheduler does not dispose systems). `LocalToWorldSystem.BeginUpdate`/`NextWideBatch`/`EndUpdate` expose the jobs and
+  queries so Unity can schedule them as its own jobs (`GetChunk(i)` after `UpdateChunkCache`).
 
 * **World serialization** (`Serialization/`, new files only; one line in `Frent.Native.Perf/Program.cs` adds the
   `--serialize` switch). Main thread; managed bookkeeping (lists, dictionaries) lives only for the duration of a call.

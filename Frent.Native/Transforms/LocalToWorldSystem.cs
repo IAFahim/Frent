@@ -493,7 +493,8 @@ namespace Frent.Native.Transforms
         /// <summary>
         /// <see cref="Run(NativeWorld, in ScheduleOptions)"/> hands a parent with at least this many children to the wide
         /// pass, which splits its children over the threads (a hierarchy whose fan-out is under one root or one node is
-        /// otherwise walked by one thread). 0 turns splitting off. Default <see cref="DefaultWideSplitThreshold"/>.
+        /// otherwise walked by one thread). 0 turns splitting off; it is also off when the options allow one thread.
+        /// Default <see cref="DefaultWideSplitThreshold"/>.
         /// </summary>
         public int WideSplitThreshold
         {
@@ -513,7 +514,9 @@ namespace Frent.Native.Transforms
         /// </summary>
         public readonly void Run(NativeWorld world, in ScheduleOptions options)
         {
-            LocalToWorldPass pass = BeginUpdate(world, splitWide: true);
+            // wide splitting only pays off with more than one thread
+            int threads = options.MaxThreads > 0 ? options.MaxThreads : Environment.ProcessorCount;
+            LocalToWorldPass pass = BeginUpdate(world, splitWide: threads > 1);
             State* s = _state;
             try
             {

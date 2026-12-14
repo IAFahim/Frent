@@ -211,6 +211,10 @@ namespace Frent.Native.Transforms
                     Entity p = parents[i].Value;
                     bool registered = previous[i].IsFor(e);
                     Entity old = registered ? previous[i].Value : default;
+                    // Unchanged registration: the parent held this child in its (cleanup) Child buffer, so it is live, or
+                    // destroyed and pending with that buffer, which GatherDeadParents handles. No lookup needed (a chunk
+                    // also changes when an unrelated row moves into it, so this is the common case).
+                    if (registered && p == old && !scanAll) continue;
                     if (p == e || !TransformAccess.IsLive(w, p))
                     {
                         // a registered child of a destroyed parent is orphaned by GatherDeadParents (from the parent's buffer)
