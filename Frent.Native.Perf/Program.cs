@@ -1,7 +1,8 @@
 // Frent.Native.Perf - Stopwatch harness for Frent.Native, mirroring Frent.Perf (same scenarios, warmup, output format)
 // so numbers are directly comparable with Frent.Perf/results-baseline.md.
-// Usage: dotnet run -c Release --project Frent.Native.Perf -- [label] [--quick] [--parity]     (label defaults to "native";
-//        --parity runs only b. iteration and i. enableable/buffer scenarios; --prefab runs only j. prefab scenarios)
+// Usage: dotnet run -c Release --project Frent.Native.Perf -- [label] [--quick] [--parity] [--prefab] [--jobentity]  (label defaults to "native";
+//        --parity runs only b. iteration and i. enableable/buffer scenarios; --prefab only j. prefab scenarios;
+//        --jobentity only generated IJobEntity jobs against hand-written loops)
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime;
@@ -90,6 +91,7 @@ public static unsafe partial class Program
         bool quick = args.Contains("--quick");
         bool parityOnly = args.Contains("--parity");
         bool prefabOnly = args.Contains("--prefab");
+        bool jobEntityOnly = args.Contains("--jobentity");
         if (quick) { N = 100_000; AddRemoveN = 10_000; }
 
         var total = Stopwatch.StartNew();
@@ -102,6 +104,13 @@ public static unsafe partial class Program
         {
             // j. prefabs, linked groups and singletons only
             rows.AddRange(Prefabs());
+            goto done;
+        }
+
+        if (jobEntityOnly)
+        {
+            // Generated IJobEntity jobs against the hand-written loops they replace (JobEntityBench.cs).
+            rows.AddRange(JobEntity());
             goto done;
         }
 
