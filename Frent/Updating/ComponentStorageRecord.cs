@@ -92,5 +92,6 @@ internal unsafe struct ComponentStorageRecord
     internal readonly object GetAt(int index) => BufferManager.GetBoxed(in this, index);
     internal readonly void CallIniter(Entity self, int index) => BufferManager.CallIniter(in this, self, index);
     internal readonly void CallDestroyer(int index) => BufferManager.CallDestroyer(in this, index);
+    internal readonly void ClearRange(int start, int count) => BufferManager.ClearRange(in this, start, count);
     internal readonly void CopyTo(int sourceIndex, in ComponentStorageRecord destination, int destinationIndex, int count) => BufferManager.CopyRange(in this, sourceIndex, in destination, destinationIndex, count);
 }

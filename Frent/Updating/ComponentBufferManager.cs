@@ -57,6 +57,10 @@ internal abstract class ComponentBufferManager
     internal abstract void ResizeBuffer(ref ComponentStorageRecord buffer, int oldSize, int size);
     internal abstract void ClearCopiedReferences(in ComponentStorageRecord buffer, int count);
     /// <summary>
+    /// Clears references in rows [<paramref name="start"/>, <paramref name="start"/> + <paramref name="count"/>) of a managed column so the GC can collect them. Does nothing for native columns.
+    /// </summary>
+    internal abstract void ClearRange(in ComponentStorageRecord buffer, int start, int count);
+    /// <summary>
     /// Only copies component. Initer and Destroyer not called.
     /// </summary>
     internal abstract void PullComponentFromAndClear(in ComponentStorageRecord buffer, in ComponentStorageRecord otherRunner, int me, int other, int otherRemove);
@@ -147,6 +151,12 @@ internal sealed unsafe class ComponentBufferManager<TComponent> : ComponentBuffe
     {
         if (RuntimeHelpers.IsReferenceOrContainsReferences<TComponent>())
             Array.Clear(buffer.Buffer, 0, count);
+    }
+
+    internal sealed override void ClearRange(in ComponentStorageRecord buffer, int start, int count)
+    {
+        if (RuntimeHelpers.IsReferenceOrContainsReferences<TComponent>() && count > 0)
+            Array.Clear(buffer.Buffer, start, count);
     }
 
     internal sealed override void ResizeBuffer(ref ComponentStorageRecord buffer, int oldSize, int size)

@@ -80,6 +80,8 @@ internal sealed unsafe partial class Archetype
     [MethodImpl(MethodImplOptions.NoInlining)]
     private ArchetypeMovePlan CreateDeletePlan() => _deletePlan = ArchetypeMovePlan.Create(this, null);
 
+    internal ArchetypeMovePlan DeletePlan => _deletePlan ?? CreateDeletePlan();
+
     // Move plans from this archetype to each destination it has moved rows to. The last used plan is checked first,
     // which hits for every repeated add/remove/tag of the same component from the same archetype.
     private ArchetypeMovePlan? _lastMovePlan;

@@ -23,7 +23,11 @@ internal sealed class RefDictionary<TKey, TValue> where TKey : notnull
     }
 
     private Entry[] _entries;
+    private int _count;
     private int _next;
+
+    /// <summary>Number of live entries.</summary>
+    public int Count => _count;
     private int _free = EndOfChain;
 
     [StructLayout(LayoutKind.Auto)]
@@ -58,6 +62,7 @@ internal sealed class RefDictionary<TKey, TValue> where TKey : notnull
 
     public void Clear()
     {
+        _count = 0;
         _free = EndOfChain;
         _next = 0;
         foreach (ref var entry in _entries.AsSpan())
@@ -116,6 +121,7 @@ internal sealed class RefDictionary<TKey, TValue> where TKey : notnull
                     current.Value = default!;
                 current.NextIndex = EncodeFreeListNext(_free);
                 _free = next;
+                _count--;
                 return true;
             }
 
@@ -135,6 +141,7 @@ internal sealed class RefDictionary<TKey, TValue> where TKey : notnull
         if (Unsafe.IsNullRef(ref entry))
         {
             exists = false;
+            _count++;
             return ref CreateEntry(key).Value!;
         }
         exists = true;
