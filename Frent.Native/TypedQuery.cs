@@ -24,6 +24,10 @@ namespace Frent.Native
             => Bit<T>(ComponentType<T1>.Value, ComponentType<T2>.Value, ComponentType<T3>.Value);
         public static int Bit<T, T1, T2, T3, T4>() where T : unmanaged where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged
             => Bit<T>(ComponentType<T1>.Value, ComponentType<T2>.Value, ComponentType<T3>.Value, ComponentType<T4>.Value);
+        public static int Bit<T, T1, T2, T3, T4, T5>() where T : unmanaged where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged
+            => Bit<T>(ComponentType<T1>.Value, ComponentType<T2>.Value, ComponentType<T3>.Value, ComponentType<T4>.Value, ComponentType<T5>.Value);
+        public static int Bit<T, T1, T2, T3, T4, T5, T6>() where T : unmanaged where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged where T6 : unmanaged
+            => Bit<T>(ComponentType<T1>.Value, ComponentType<T2>.Value, ComponentType<T3>.Value, ComponentType<T4>.Value, ComponentType<T5>.Value, ComponentType<T6>.Value);
 
         private static int Bit<T>(params ComponentType[] args) where T : unmanaged
         {

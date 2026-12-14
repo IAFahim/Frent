@@ -1081,6 +1081,17 @@ namespace Frent.Native
             if (SafetyChecks.Blocked(w, type, write: true)) ThrowMain(w, type, write: true);
         }
 
+        /// <summary><see cref="MainRun{TBody}(WorldData*, QueryData*, int, int, int, int, ref TBody)"/> for jobs over five or six components.</summary>
+        public static void MainRun<TBody>(WorldData* w, QueryData* query, int w1, int w2, int w3, int w4, int w5, int w6, ref TBody body)
+        {
+            if (w != null)
+            {
+                if (w5 > 0) MainTouch(w, w5);
+                if (w6 > 0) MainTouch(w, w6);
+            }
+            MainRun(w, query, w1, w2, w3, w4, ref body);
+        }
+
         /// <summary>
         /// A blocking run (ForEach, RunChunks, ScheduleParallel*, ParallelFor) on the calling thread and its helpers: the
         /// query's types are read, <paramref name="w1"/>..<paramref name="w4"/> (0 = none) written, and the lookups of the

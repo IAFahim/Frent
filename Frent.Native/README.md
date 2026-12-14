@@ -92,7 +92,7 @@ world.Dispose();   // frees every chunk, table and query
 
 ## Typed queries
 
-`world.Query<T1, ...>()` (one to four types) builds a `NativeQuery<T1, ...>` that knows the types it hands out. Per-entity
+`world.Query<T1, ...>()` (one to six types) builds a `NativeQuery<T1, ...>` that knows the types it hands out. Per-entity
 jobs then need no type arguments, and `Chunks` gives typed spans over runs of matching rows.
 
 ```csharp
@@ -404,7 +404,7 @@ world.CompleteAllJobs();                // end of frame: wait for the rest and r
   Each exception is thrown once.
 * `JobHandle.CombineDependencies(a, b)` (also three handles, a pointer and count, or a span) gives one handle for
   several jobs; `JobHandle.CompleteAll` completes several.
-* Entry points: `query.Schedule(chunkJob, access, dependsOn)`, `query.ScheduleForEach<TJob, T1..T4>` and
+* Entry points: `query.Schedule(chunkJob, access, dependsOn)`, `query.ScheduleForEach<TJob, T1..T6>` and
   `ScheduleForEachWithEntity`, `world.ScheduleParallelFor(job, count, access, dependsOn)`, and
   `NativeJobs.Schedule(job, count, dependsOn)` for work that no world tracks. Each has an overload that takes
   `ScheduleOptions`. The query's chunk list is copied when the job is scheduled. `ScheduleForEach` applies the query's
@@ -414,7 +414,7 @@ world.CompleteAllJobs();                // end of frame: wait for the rest and r
   `FromQuery(desc)`, `AndRead`, `AndWrite`, `|`. `FromQuery` reads the same types as `SystemDesc.ReadQuery`: All, Any,
   WithDisabled, WithPresent and the enableable Without types (their enable bits), unless the query ignores the enabled
   state. A job waits for the last writer of every type it reads and for the last
-  writer and the readers of every type it writes. ForEach jobs use the query's types as reads and their `T1..T4` as
+  writer and the readers of every type it writes. ForEach jobs use the query's types as reads and their `T1..T6` as
   writes, plus an optional extra set, for example types read through a `ComponentLookup`. An empty set means "touches
   everything": the job waits for every job in flight and every later job waits for it.
 * Structural changes (create, destroy, add, remove, bulk changes by query, command buffer playback) complete only the jobs
@@ -463,7 +463,7 @@ What throws:
 * A structural change (or a syncing write) on types that an uncompleted `NativeJobs.Schedule` job uses through a lookup:
   the world cannot wait for such a job. `world.Dispose()` throws while one is uncompleted.
 * A world job whose struct holds a writable lookup of a type its `ComponentAccess` does not write, or a read-only
-  lookup of a type it does not declare at all. ForEach jobs declare their `T1..T4` as writes and the extra access set.
+  lookup of a type it does not declare at all. ForEach jobs declare their `T1..T6` as writes and the extra access set.
 * Writes through a read-only lookup: `ComponentLookup.SetComponent`, `SetComponentEnabled`, `BufferLookup.SetBufferEnabled`,
   and every change to a `DynamicBuffer<T>` taken from a read-only `BufferLookup` (`Add`, `Clear`, `Resize`, ...).
   In Release builds a read-only lookup only skips the change-version bump.
@@ -822,7 +822,7 @@ world.RemoveComponent<NativeHandle>(dead); // last cleanup component removed: th
 | `ArchetypeChunk` (16 KiB) | `ChunkView` (16 KiB chunk, SoA columns, no 128-entity cap) |
 | `EntityManager.AddComponent(query, type)` and friends | `world.AddComponent<T>(query)`, `RemoveComponent<T>(query)`, `DestroyEntities(query)` |
 | `EntityQuery`, `EntityQueryBuilder` | `NativeQuery`, `QueryBuilder` / `QueryDesc` (All, None, Any, Disabled, Present) |
-| `IJobEntity` / `SystemAPI.Query` foreach | `IJobEntity` with Frent.Native.Generator (any number of parameters), or `IForEach<T1..T4>`, `IForEachWithEntity<T1..T4>` with `query.ForEach` |
+| `IJobEntity` / `SystemAPI.Query` foreach | `IJobEntity` with Frent.Native.Generator (any number of parameters), or `IForEach<T1..T6>`, `IForEachWithEntity<T1..T6>` with `query.ForEach` |
 | `IJobChunk` | `IChunkJob` with `query.RunChunks` / `query.ScheduleParallel` |
 | Change filters (`WithChangeFilter`, `DidChange`, `LastSystemVersion`) | `QueryBuilder.WithChangeFilter<T>()` with `query.WithChangeVersion(v)`, `ChunkView.DidChange(type, v)`, `MarkChanged`, `SystemContext.LastSystemVersion` |
 | `ComponentLookup<T>` | `ComponentLookup<T>` |
@@ -868,7 +868,7 @@ Some behaviour differs from Unity:
 ## Generated per-entity jobs (`IJobEntity`)
 
 `Frent.Native.Generator` is a Roslyn source generator (in `../Frent.Native.Generator`, a separate DLL) that turns a
-`partial struct` with one `Execute` method into a chunk job, the way Unity's IJobEntity does. It is not limited to four
+`partial struct` with one `Execute` method into a chunk job, the way Unity's IJobEntity does. It is not limited to six
 component types like `IForEach`, and it knows from the signature which columns the job reads and which it writes.
 
 ```xml

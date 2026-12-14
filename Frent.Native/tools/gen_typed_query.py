@@ -2,7 +2,7 @@
 """Generates TypedQuery.g.cs: typed queries (NativeQuery<T1..Tn>), their builders and typed chunk runs."""
 import os
 
-N = 4
+N = 6
 out = []
 w = out.append
 
