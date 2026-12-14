@@ -140,3 +140,12 @@ namespace Frent.Native
         }
     }
 }
+
+namespace Frent.Native
+{
+    /// <summary>Stack room for one chunk's enabled mask.</summary>
+    internal unsafe struct EnabledMaskBuffer
+    {
+        public fixed ulong Words[EnableOps.MaxMaskWords];
+    }
+}

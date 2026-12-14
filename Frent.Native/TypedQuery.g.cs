@@ -87,6 +87,54 @@ namespace Frent.Native
     }
 
     /// <summary>
+    /// A job over runs of matching rows with typed spans: the typed counterpart of <see cref="IChunkJob"/>. Scheduled through
+    /// <see cref="NativeQuery{T1}"/> (<c>RunChunks</c>, <c>ScheduleParallelChunks</c>, <c>ScheduleChunks</c>), which captures
+    /// the component types, applies the enabled-state filter (rows that fail it are never in a run) and marks the
+    /// columns changed, so the job holds only its own data.
+    /// </summary>
+    public interface IChunkJob<T1> where T1 : unmanaged
+    {
+        /// <summary>
+        /// Processes one run of consecutive passing rows. A chunk may hand out several runs, all with the same
+        /// <paramref name="chunkIndexInQuery"/> (a good command buffer sort key); <c>run.Chunk.ThreadIndex</c> names the thread.
+        /// </summary>
+        void Execute(in ChunkRun<T1> run, int chunkIndexInQuery);
+    }
+
+    /// <summary>Wraps an <see cref="IChunkJob{T1}"/> as an <see cref="IChunkJob"/>.</summary>
+    internal unsafe struct ChunkRunJob<TJob, T1> : IChunkJob where TJob : struct, IChunkJob<T1> where T1 : unmanaged
+    {
+        public TJob Job;
+        public ComponentType Type1;
+        public uint Version;
+
+        public ChunkRunJob(TJob job, uint version)
+        {
+            Job = job;
+            Type1 = ComponentType<T1>.Value;
+            Version = version;
+        }
+
+        [SkipLocalsInit]
+        public void Execute(in ChunkView chunk, int chunkIndexInQuery)
+        {
+            T1* p1 = chunk.GetComponents<T1>(Type1);
+            EnabledMaskBuffer buffer;
+            ulong* mask = buffer.Words;
+            int count = chunk.Count;
+            if (!chunk.GetEnabledMask(mask))
+                Job.Execute(new ChunkRun<T1>(p1, count, 0, chunk), chunkIndexInQuery);
+            else
+            {
+                int pos = 0;
+                while (EnableOps.NextRun(mask, ref pos, count, out int a, out int b))
+                    Job.Execute(new ChunkRun<T1>(p1 + a, b - a, a, chunk), chunkIndexInQuery);
+            }
+            chunk.MarkChanged(Type1, Version);
+        }
+    }
+
+    /// <summary>
     /// A <see cref="NativeQuery"/> that knows the component types it hands to jobs, so per-entity jobs need no type
     /// arguments (<c>query.ForEach(ref job)</c>) and <see cref="Chunks"/> yields typed spans. Blittable, one handle wide;
     /// converts to <see cref="NativeQuery"/> for every other API.
@@ -162,6 +210,32 @@ namespace Frent.Native
         public JobHandle ScheduleForEachWithEntity<TJob>(TJob job, JobHandle dependsOn = default) where TJob : struct, IForEachWithEntity<T1> => Query.ScheduleForEachWithEntity<TJob, T1>(job, dependsOn);
         /// <summary>Schedules <paramref name="job"/> with the entity asynchronously with explicit options.</summary>
         public JobHandle ScheduleForEachWithEntity<TJob>(TJob job, JobHandle dependsOn, in ScheduleOptions options) where TJob : struct, IForEachWithEntity<T1> => Query.ScheduleForEachWithEntity<TJob, T1>(job, dependsOn, options);
+
+        /// <summary>Runs <paramref name="job"/> over every matching chunk on the calling thread (see <see cref="IChunkJob{T1}"/>).</summary>
+        public void RunChunks<TJob>(ref TJob job) where TJob : struct, IChunkJob<T1>
+        {
+            var body = new ChunkRunJob<TJob, T1>(job, Query._world->GlobalVersion);
+            Query.RunChunks(ref body);
+            job = body.Job;
+        }
+        /// <summary>Runs a copy of <paramref name="job"/> over every matching chunk on the calling thread.</summary>
+        public void RunChunks<TJob>(TJob job) where TJob : struct, IChunkJob<T1> => RunChunks(ref job);
+        /// <summary>Runs <paramref name="job"/> over all cores and blocks until done (see <see cref="NativeQuery.ScheduleParallel{TJob}(TJob)"/>).</summary>
+        public void ScheduleParallelChunks<TJob>(TJob job) where TJob : struct, IChunkJob<T1> => ScheduleParallelChunks(job, default);
+        /// <summary>Runs <paramref name="job"/> over all cores with explicit options and blocks until done.</summary>
+        public void ScheduleParallelChunks<TJob>(TJob job, in ScheduleOptions options) where TJob : struct, IChunkJob<T1>
+            => Query.ScheduleParallel(new ChunkRunJob<TJob, T1>(job, Query._world->GlobalVersion), options);
+        /// <summary>
+        /// Schedules <paramref name="job"/> asynchronously, tracked by the world: it reads the query's types and writes
+        /// T1, so it waits for the jobs that conflict with that and structural changes complete it first.
+        /// </summary>
+        public JobHandle ScheduleChunks<TJob>(TJob job, JobHandle dependsOn = default) where TJob : struct, IChunkJob<T1> => ScheduleChunks(job, default, dependsOn, default);
+        /// <summary>Schedules <paramref name="job"/> asynchronously; <paramref name="extraAccess"/> adds what the job touches through lookups or other columns.</summary>
+        public JobHandle ScheduleChunks<TJob>(TJob job, in ComponentAccess extraAccess, JobHandle dependsOn, in ScheduleOptions options) where TJob : struct, IChunkJob<T1>
+        {
+            ComponentAccess access = extraAccess.AndQuery(Query.Desc).AndWrite<T1>();
+            return Query.Schedule(new ChunkRunJob<TJob, T1>(job, Query._world->GlobalVersion), access, dependsOn, options);
+        }
 
         /// <summary>
         /// Main thread: the matching entities as runs of consecutive rows with typed spans, so a plain <c>for</c> loop over
@@ -317,6 +391,58 @@ namespace Frent.Native
     }
 
     /// <summary>
+    /// A job over runs of matching rows with typed spans: the typed counterpart of <see cref="IChunkJob"/>. Scheduled through
+    /// <see cref="NativeQuery{T1, T2}"/> (<c>RunChunks</c>, <c>ScheduleParallelChunks</c>, <c>ScheduleChunks</c>), which captures
+    /// the component types, applies the enabled-state filter (rows that fail it are never in a run) and marks the
+    /// columns changed, so the job holds only its own data.
+    /// </summary>
+    public interface IChunkJob<T1, T2> where T1 : unmanaged where T2 : unmanaged
+    {
+        /// <summary>
+        /// Processes one run of consecutive passing rows. A chunk may hand out several runs, all with the same
+        /// <paramref name="chunkIndexInQuery"/> (a good command buffer sort key); <c>run.Chunk.ThreadIndex</c> names the thread.
+        /// </summary>
+        void Execute(in ChunkRun<T1, T2> run, int chunkIndexInQuery);
+    }
+
+    /// <summary>Wraps an <see cref="IChunkJob{T1, T2}"/> as an <see cref="IChunkJob"/>.</summary>
+    internal unsafe struct ChunkRunJob<TJob, T1, T2> : IChunkJob where TJob : struct, IChunkJob<T1, T2> where T1 : unmanaged where T2 : unmanaged
+    {
+        public TJob Job;
+        public ComponentType Type1;
+        public ComponentType Type2;
+        public uint Version;
+
+        public ChunkRunJob(TJob job, uint version)
+        {
+            Job = job;
+            Type1 = ComponentType<T1>.Value;
+            Type2 = ComponentType<T2>.Value;
+            Version = version;
+        }
+
+        [SkipLocalsInit]
+        public void Execute(in ChunkView chunk, int chunkIndexInQuery)
+        {
+            T1* p1 = chunk.GetComponents<T1>(Type1);
+            T2* p2 = chunk.GetComponents<T2>(Type2);
+            EnabledMaskBuffer buffer;
+            ulong* mask = buffer.Words;
+            int count = chunk.Count;
+            if (!chunk.GetEnabledMask(mask))
+                Job.Execute(new ChunkRun<T1, T2>(p1, p2, count, 0, chunk), chunkIndexInQuery);
+            else
+            {
+                int pos = 0;
+                while (EnableOps.NextRun(mask, ref pos, count, out int a, out int b))
+                    Job.Execute(new ChunkRun<T1, T2>(p1 + a, p2 + a, b - a, a, chunk), chunkIndexInQuery);
+            }
+            chunk.MarkChanged(Type1, Version);
+            chunk.MarkChanged(Type2, Version);
+        }
+    }
+
+    /// <summary>
     /// A <see cref="NativeQuery"/> that knows the component types it hands to jobs, so per-entity jobs need no type
     /// arguments (<c>query.ForEach(ref job)</c>) and <see cref="Chunks"/> yields typed spans. Blittable, one handle wide;
     /// converts to <see cref="NativeQuery"/> for every other API.
@@ -393,6 +519,32 @@ namespace Frent.Native
         public JobHandle ScheduleForEachWithEntity<TJob>(TJob job, JobHandle dependsOn = default) where TJob : struct, IForEachWithEntity<T1, T2> => Query.ScheduleForEachWithEntity<TJob, T1, T2>(job, dependsOn);
         /// <summary>Schedules <paramref name="job"/> with the entity asynchronously with explicit options.</summary>
         public JobHandle ScheduleForEachWithEntity<TJob>(TJob job, JobHandle dependsOn, in ScheduleOptions options) where TJob : struct, IForEachWithEntity<T1, T2> => Query.ScheduleForEachWithEntity<TJob, T1, T2>(job, dependsOn, options);
+
+        /// <summary>Runs <paramref name="job"/> over every matching chunk on the calling thread (see <see cref="IChunkJob{T1, T2}"/>).</summary>
+        public void RunChunks<TJob>(ref TJob job) where TJob : struct, IChunkJob<T1, T2>
+        {
+            var body = new ChunkRunJob<TJob, T1, T2>(job, Query._world->GlobalVersion);
+            Query.RunChunks(ref body);
+            job = body.Job;
+        }
+        /// <summary>Runs a copy of <paramref name="job"/> over every matching chunk on the calling thread.</summary>
+        public void RunChunks<TJob>(TJob job) where TJob : struct, IChunkJob<T1, T2> => RunChunks(ref job);
+        /// <summary>Runs <paramref name="job"/> over all cores and blocks until done (see <see cref="NativeQuery.ScheduleParallel{TJob}(TJob)"/>).</summary>
+        public void ScheduleParallelChunks<TJob>(TJob job) where TJob : struct, IChunkJob<T1, T2> => ScheduleParallelChunks(job, default);
+        /// <summary>Runs <paramref name="job"/> over all cores with explicit options and blocks until done.</summary>
+        public void ScheduleParallelChunks<TJob>(TJob job, in ScheduleOptions options) where TJob : struct, IChunkJob<T1, T2>
+            => Query.ScheduleParallel(new ChunkRunJob<TJob, T1, T2>(job, Query._world->GlobalVersion), options);
+        /// <summary>
+        /// Schedules <paramref name="job"/> asynchronously, tracked by the world: it reads the query's types and writes
+        /// T1, T2, so it waits for the jobs that conflict with that and structural changes complete it first.
+        /// </summary>
+        public JobHandle ScheduleChunks<TJob>(TJob job, JobHandle dependsOn = default) where TJob : struct, IChunkJob<T1, T2> => ScheduleChunks(job, default, dependsOn, default);
+        /// <summary>Schedules <paramref name="job"/> asynchronously; <paramref name="extraAccess"/> adds what the job touches through lookups or other columns.</summary>
+        public JobHandle ScheduleChunks<TJob>(TJob job, in ComponentAccess extraAccess, JobHandle dependsOn, in ScheduleOptions options) where TJob : struct, IChunkJob<T1, T2>
+        {
+            ComponentAccess access = extraAccess.AndQuery(Query.Desc).AndWrite<T1>().AndWrite<T2>();
+            return Query.Schedule(new ChunkRunJob<TJob, T1, T2>(job, Query._world->GlobalVersion), access, dependsOn, options);
+        }
 
         /// <summary>
         /// Main thread: the matching entities as runs of consecutive rows with typed spans, so a plain <c>for</c> loop over
@@ -560,6 +712,62 @@ namespace Frent.Native
     }
 
     /// <summary>
+    /// A job over runs of matching rows with typed spans: the typed counterpart of <see cref="IChunkJob"/>. Scheduled through
+    /// <see cref="NativeQuery{T1, T2, T3}"/> (<c>RunChunks</c>, <c>ScheduleParallelChunks</c>, <c>ScheduleChunks</c>), which captures
+    /// the component types, applies the enabled-state filter (rows that fail it are never in a run) and marks the
+    /// columns changed, so the job holds only its own data.
+    /// </summary>
+    public interface IChunkJob<T1, T2, T3> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged
+    {
+        /// <summary>
+        /// Processes one run of consecutive passing rows. A chunk may hand out several runs, all with the same
+        /// <paramref name="chunkIndexInQuery"/> (a good command buffer sort key); <c>run.Chunk.ThreadIndex</c> names the thread.
+        /// </summary>
+        void Execute(in ChunkRun<T1, T2, T3> run, int chunkIndexInQuery);
+    }
+
+    /// <summary>Wraps an <see cref="IChunkJob{T1, T2, T3}"/> as an <see cref="IChunkJob"/>.</summary>
+    internal unsafe struct ChunkRunJob<TJob, T1, T2, T3> : IChunkJob where TJob : struct, IChunkJob<T1, T2, T3> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged
+    {
+        public TJob Job;
+        public ComponentType Type1;
+        public ComponentType Type2;
+        public ComponentType Type3;
+        public uint Version;
+
+        public ChunkRunJob(TJob job, uint version)
+        {
+            Job = job;
+            Type1 = ComponentType<T1>.Value;
+            Type2 = ComponentType<T2>.Value;
+            Type3 = ComponentType<T3>.Value;
+            Version = version;
+        }
+
+        [SkipLocalsInit]
+        public void Execute(in ChunkView chunk, int chunkIndexInQuery)
+        {
+            T1* p1 = chunk.GetComponents<T1>(Type1);
+            T2* p2 = chunk.GetComponents<T2>(Type2);
+            T3* p3 = chunk.GetComponents<T3>(Type3);
+            EnabledMaskBuffer buffer;
+            ulong* mask = buffer.Words;
+            int count = chunk.Count;
+            if (!chunk.GetEnabledMask(mask))
+                Job.Execute(new ChunkRun<T1, T2, T3>(p1, p2, p3, count, 0, chunk), chunkIndexInQuery);
+            else
+            {
+                int pos = 0;
+                while (EnableOps.NextRun(mask, ref pos, count, out int a, out int b))
+                    Job.Execute(new ChunkRun<T1, T2, T3>(p1 + a, p2 + a, p3 + a, b - a, a, chunk), chunkIndexInQuery);
+            }
+            chunk.MarkChanged(Type1, Version);
+            chunk.MarkChanged(Type2, Version);
+            chunk.MarkChanged(Type3, Version);
+        }
+    }
+
+    /// <summary>
     /// A <see cref="NativeQuery"/> that knows the component types it hands to jobs, so per-entity jobs need no type
     /// arguments (<c>query.ForEach(ref job)</c>) and <see cref="Chunks"/> yields typed spans. Blittable, one handle wide;
     /// converts to <see cref="NativeQuery"/> for every other API.
@@ -637,6 +845,32 @@ namespace Frent.Native
         public JobHandle ScheduleForEachWithEntity<TJob>(TJob job, JobHandle dependsOn = default) where TJob : struct, IForEachWithEntity<T1, T2, T3> => Query.ScheduleForEachWithEntity<TJob, T1, T2, T3>(job, dependsOn);
         /// <summary>Schedules <paramref name="job"/> with the entity asynchronously with explicit options.</summary>
         public JobHandle ScheduleForEachWithEntity<TJob>(TJob job, JobHandle dependsOn, in ScheduleOptions options) where TJob : struct, IForEachWithEntity<T1, T2, T3> => Query.ScheduleForEachWithEntity<TJob, T1, T2, T3>(job, dependsOn, options);
+
+        /// <summary>Runs <paramref name="job"/> over every matching chunk on the calling thread (see <see cref="IChunkJob{T1, T2, T3}"/>).</summary>
+        public void RunChunks<TJob>(ref TJob job) where TJob : struct, IChunkJob<T1, T2, T3>
+        {
+            var body = new ChunkRunJob<TJob, T1, T2, T3>(job, Query._world->GlobalVersion);
+            Query.RunChunks(ref body);
+            job = body.Job;
+        }
+        /// <summary>Runs a copy of <paramref name="job"/> over every matching chunk on the calling thread.</summary>
+        public void RunChunks<TJob>(TJob job) where TJob : struct, IChunkJob<T1, T2, T3> => RunChunks(ref job);
+        /// <summary>Runs <paramref name="job"/> over all cores and blocks until done (see <see cref="NativeQuery.ScheduleParallel{TJob}(TJob)"/>).</summary>
+        public void ScheduleParallelChunks<TJob>(TJob job) where TJob : struct, IChunkJob<T1, T2, T3> => ScheduleParallelChunks(job, default);
+        /// <summary>Runs <paramref name="job"/> over all cores with explicit options and blocks until done.</summary>
+        public void ScheduleParallelChunks<TJob>(TJob job, in ScheduleOptions options) where TJob : struct, IChunkJob<T1, T2, T3>
+            => Query.ScheduleParallel(new ChunkRunJob<TJob, T1, T2, T3>(job, Query._world->GlobalVersion), options);
+        /// <summary>
+        /// Schedules <paramref name="job"/> asynchronously, tracked by the world: it reads the query's types and writes
+        /// T1, T2, T3, so it waits for the jobs that conflict with that and structural changes complete it first.
+        /// </summary>
+        public JobHandle ScheduleChunks<TJob>(TJob job, JobHandle dependsOn = default) where TJob : struct, IChunkJob<T1, T2, T3> => ScheduleChunks(job, default, dependsOn, default);
+        /// <summary>Schedules <paramref name="job"/> asynchronously; <paramref name="extraAccess"/> adds what the job touches through lookups or other columns.</summary>
+        public JobHandle ScheduleChunks<TJob>(TJob job, in ComponentAccess extraAccess, JobHandle dependsOn, in ScheduleOptions options) where TJob : struct, IChunkJob<T1, T2, T3>
+        {
+            ComponentAccess access = extraAccess.AndQuery(Query.Desc).AndWrite<T1>().AndWrite<T2>().AndWrite<T3>();
+            return Query.Schedule(new ChunkRunJob<TJob, T1, T2, T3>(job, Query._world->GlobalVersion), access, dependsOn, options);
+        }
 
         /// <summary>
         /// Main thread: the matching entities as runs of consecutive rows with typed spans, so a plain <c>for</c> loop over
@@ -816,6 +1050,66 @@ namespace Frent.Native
     }
 
     /// <summary>
+    /// A job over runs of matching rows with typed spans: the typed counterpart of <see cref="IChunkJob"/>. Scheduled through
+    /// <see cref="NativeQuery{T1, T2, T3, T4}"/> (<c>RunChunks</c>, <c>ScheduleParallelChunks</c>, <c>ScheduleChunks</c>), which captures
+    /// the component types, applies the enabled-state filter (rows that fail it are never in a run) and marks the
+    /// columns changed, so the job holds only its own data.
+    /// </summary>
+    public interface IChunkJob<T1, T2, T3, T4> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged
+    {
+        /// <summary>
+        /// Processes one run of consecutive passing rows. A chunk may hand out several runs, all with the same
+        /// <paramref name="chunkIndexInQuery"/> (a good command buffer sort key); <c>run.Chunk.ThreadIndex</c> names the thread.
+        /// </summary>
+        void Execute(in ChunkRun<T1, T2, T3, T4> run, int chunkIndexInQuery);
+    }
+
+    /// <summary>Wraps an <see cref="IChunkJob{T1, T2, T3, T4}"/> as an <see cref="IChunkJob"/>.</summary>
+    internal unsafe struct ChunkRunJob<TJob, T1, T2, T3, T4> : IChunkJob where TJob : struct, IChunkJob<T1, T2, T3, T4> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged
+    {
+        public TJob Job;
+        public ComponentType Type1;
+        public ComponentType Type2;
+        public ComponentType Type3;
+        public ComponentType Type4;
+        public uint Version;
+
+        public ChunkRunJob(TJob job, uint version)
+        {
+            Job = job;
+            Type1 = ComponentType<T1>.Value;
+            Type2 = ComponentType<T2>.Value;
+            Type3 = ComponentType<T3>.Value;
+            Type4 = ComponentType<T4>.Value;
+            Version = version;
+        }
+
+        [SkipLocalsInit]
+        public void Execute(in ChunkView chunk, int chunkIndexInQuery)
+        {
+            T1* p1 = chunk.GetComponents<T1>(Type1);
+            T2* p2 = chunk.GetComponents<T2>(Type2);
+            T3* p3 = chunk.GetComponents<T3>(Type3);
+            T4* p4 = chunk.GetComponents<T4>(Type4);
+            EnabledMaskBuffer buffer;
+            ulong* mask = buffer.Words;
+            int count = chunk.Count;
+            if (!chunk.GetEnabledMask(mask))
+                Job.Execute(new ChunkRun<T1, T2, T3, T4>(p1, p2, p3, p4, count, 0, chunk), chunkIndexInQuery);
+            else
+            {
+                int pos = 0;
+                while (EnableOps.NextRun(mask, ref pos, count, out int a, out int b))
+                    Job.Execute(new ChunkRun<T1, T2, T3, T4>(p1 + a, p2 + a, p3 + a, p4 + a, b - a, a, chunk), chunkIndexInQuery);
+            }
+            chunk.MarkChanged(Type1, Version);
+            chunk.MarkChanged(Type2, Version);
+            chunk.MarkChanged(Type3, Version);
+            chunk.MarkChanged(Type4, Version);
+        }
+    }
+
+    /// <summary>
     /// A <see cref="NativeQuery"/> that knows the component types it hands to jobs, so per-entity jobs need no type
     /// arguments (<c>query.ForEach(ref job)</c>) and <see cref="Chunks"/> yields typed spans. Blittable, one handle wide;
     /// converts to <see cref="NativeQuery"/> for every other API.
@@ -894,6 +1188,32 @@ namespace Frent.Native
         public JobHandle ScheduleForEachWithEntity<TJob>(TJob job, JobHandle dependsOn = default) where TJob : struct, IForEachWithEntity<T1, T2, T3, T4> => Query.ScheduleForEachWithEntity<TJob, T1, T2, T3, T4>(job, dependsOn);
         /// <summary>Schedules <paramref name="job"/> with the entity asynchronously with explicit options.</summary>
         public JobHandle ScheduleForEachWithEntity<TJob>(TJob job, JobHandle dependsOn, in ScheduleOptions options) where TJob : struct, IForEachWithEntity<T1, T2, T3, T4> => Query.ScheduleForEachWithEntity<TJob, T1, T2, T3, T4>(job, dependsOn, options);
+
+        /// <summary>Runs <paramref name="job"/> over every matching chunk on the calling thread (see <see cref="IChunkJob{T1, T2, T3, T4}"/>).</summary>
+        public void RunChunks<TJob>(ref TJob job) where TJob : struct, IChunkJob<T1, T2, T3, T4>
+        {
+            var body = new ChunkRunJob<TJob, T1, T2, T3, T4>(job, Query._world->GlobalVersion);
+            Query.RunChunks(ref body);
+            job = body.Job;
+        }
+        /// <summary>Runs a copy of <paramref name="job"/> over every matching chunk on the calling thread.</summary>
+        public void RunChunks<TJob>(TJob job) where TJob : struct, IChunkJob<T1, T2, T3, T4> => RunChunks(ref job);
+        /// <summary>Runs <paramref name="job"/> over all cores and blocks until done (see <see cref="NativeQuery.ScheduleParallel{TJob}(TJob)"/>).</summary>
+        public void ScheduleParallelChunks<TJob>(TJob job) where TJob : struct, IChunkJob<T1, T2, T3, T4> => ScheduleParallelChunks(job, default);
+        /// <summary>Runs <paramref name="job"/> over all cores with explicit options and blocks until done.</summary>
+        public void ScheduleParallelChunks<TJob>(TJob job, in ScheduleOptions options) where TJob : struct, IChunkJob<T1, T2, T3, T4>
+            => Query.ScheduleParallel(new ChunkRunJob<TJob, T1, T2, T3, T4>(job, Query._world->GlobalVersion), options);
+        /// <summary>
+        /// Schedules <paramref name="job"/> asynchronously, tracked by the world: it reads the query's types and writes
+        /// T1, T2, T3, T4, so it waits for the jobs that conflict with that and structural changes complete it first.
+        /// </summary>
+        public JobHandle ScheduleChunks<TJob>(TJob job, JobHandle dependsOn = default) where TJob : struct, IChunkJob<T1, T2, T3, T4> => ScheduleChunks(job, default, dependsOn, default);
+        /// <summary>Schedules <paramref name="job"/> asynchronously; <paramref name="extraAccess"/> adds what the job touches through lookups or other columns.</summary>
+        public JobHandle ScheduleChunks<TJob>(TJob job, in ComponentAccess extraAccess, JobHandle dependsOn, in ScheduleOptions options) where TJob : struct, IChunkJob<T1, T2, T3, T4>
+        {
+            ComponentAccess access = extraAccess.AndQuery(Query.Desc).AndWrite<T1>().AndWrite<T2>().AndWrite<T3>().AndWrite<T4>();
+            return Query.Schedule(new ChunkRunJob<TJob, T1, T2, T3, T4>(job, Query._world->GlobalVersion), access, dependsOn, options);
+        }
 
         /// <summary>
         /// Main thread: the matching entities as runs of consecutive rows with typed spans, so a plain <c>for</c> loop over

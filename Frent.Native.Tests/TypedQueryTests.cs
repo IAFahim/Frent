@@ -164,4 +164,76 @@ public unsafe class TypedQueryTests : WorldTest
         foreach (var run in World.Query<Position, Velocity, Health, Counter>().Build().Chunks) n += run.Length;
         Assert.That(n, Is.EqualTo(0));
     }
+
+    struct AddVel : IChunkJob<Position, Velocity>
+    {
+        public float Dt;
+        public int Runs, Rows;
+        public void Execute(in ChunkRun<Position, Velocity> run, int chunkIndexInQuery)
+        {
+            Runs++;
+            Rows += run.Length;
+            var (p, v) = run;
+            for (int i = 0; i < p.Length; i++) p[i].X += v[i].X * Dt;
+        }
+    }
+
+    struct Stamp : IChunkJob<Health, EnA>
+    {
+        public EntityCommandBuffer.ParallelWriter Writer;
+        public void Execute(in ChunkRun<Health, EnA> run, int chunkIndexInQuery)
+        {
+            Span<Health> h = run.Span1;
+            for (int i = 0; i < run.Length; i++)
+            {
+                h[i].Value = run.EntityAt(i).Index;
+                if (run.Span2[i].V % 5 == 0) Writer.AddComponent<TagA>(chunkIndexInQuery, run.EntityAt(i), default);
+            }
+        }
+    }
+
+    [Test]
+    public void Chunk_run_job_runs_on_main_thread_and_keeps_state()
+    {
+        for (int i = 0; i < 1000; i++) World.CreateEntity(new Position(), new Velocity(2, 0, 0));
+        var q = World.Query<Position, Velocity>().Build();
+        var job = new AddVel { Dt = 0.5f };
+        q.RunChunks(ref job);
+        Assert.That(job.Rows, Is.EqualTo(1000));
+        Assert.That(job.Runs, Is.EqualTo(q.Query.CalculateChunkCount()));
+        foreach (var (p, _) in q.Chunks) foreach (var x in p) Assert.That(x.X, Is.EqualTo(1f));
+    }
+
+    [Test]
+    public void Chunk_run_job_in_parallel_and_async_skips_disabled_rows()
+    {
+        const int N = 20_000;
+        var es = new Entity[N];
+        for (int i = 0; i < N; i++)
+        {
+            es[i] = World.CreateEntity(new Health(-1), new EnA(i));
+            if (i % 2 == 1) World.SetComponentEnabled<EnA>(es[i], false);
+        }
+        var q = World.Query<Health, EnA>().Build();
+        var ecb = World.CreateCommandBuffer();
+        q.ScheduleParallelChunks(new Stamp { Writer = ecb.AsParallelWriter() });
+        for (int i = 0; i < N; i++)
+            Assert.That(World.GetComponent<Health>(es[i]).Value, Is.EqualTo(i % 2 == 1 ? -1 : es[i].Index));
+        ecb.Playback(ref World);
+        Assert.That(World.Query().With<TagA>().Build().CalculateEntityCount(), Is.EqualTo(N / 10));
+        ecb.Dispose();
+
+        for (int i = 0; i < N; i++) World.SetComponent(es[i], new Health(-1));
+        World.IncrementVersion();
+        uint before = World.GlobalVersion;
+        World.IncrementVersion();
+        var ecb2 = World.CreateCommandBuffer();
+        JobHandle h = q.ScheduleChunks(new Stamp { Writer = ecb2.AsParallelWriter() });
+        h.Complete();
+        for (int i = 0; i < N; i += 7)
+            Assert.That(World.GetComponent<Health>(es[i]).Value, Is.EqualTo(i % 2 == 1 ? -1 : es[i].Index));
+        var changed = World.Query<Health>().WithChangeFilter<Health>().Build().WithChangeVersion(before);
+        Assert.That(changed.IsEmpty, Is.False);
+        ecb2.Dispose();
+    }
 }
