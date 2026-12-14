@@ -158,7 +158,7 @@ namespace Frent.Native
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static InstantiatePlan* GetPlan(WorldData* w, ArchetypeData* src)
         {
-            if (w->Jobs != null && w->Jobs->InFlight != 0) SyncPlan(w, src);
+            if (JobSync.Pending(w)) SyncPlan(w, src);
             return GetPlanCore(w, src);
         }
 
@@ -748,7 +748,7 @@ namespace Frent.Native
         /// <summary>Destroys a root and every live member of its <see cref="LinkedEntityGroup"/> (one level: members' own groups are not followed).</summary>
         public static void DestroyGroup(WorldData* w, Entity root)
         {
-            if (w->Jobs != null && w->Jobs->InFlight != 0) JobSync.Archetype(w, w->ChunkTable[WorldOps.GetRecordChecked(w, root)->ChunkId].Archetype); // its group buffer is read first
+            if (JobSync.Pending(w)) JobSync.Archetype(w, w->ChunkTable[WorldOps.GetRecordChecked(w, root)->ChunkId].Archetype); // its group buffer is read first
             Entity* stack = stackalloc Entity[StackGroup];
             Entity* members = ReadGroup(w, root, stack, StackGroup, out int g, out long bytes);
             try

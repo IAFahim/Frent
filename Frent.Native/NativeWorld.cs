@@ -245,6 +245,9 @@ namespace Frent.Native
             if (t.IsBuffer) ThrowBufferAccess();
             if (t.IsShared) SharedOps.ThrowSharedAccess(); // GetSharedComponent<T>
             int ti = t.TypeIndex;
+#if FRENT_SAFETY
+            SafetyRegistry.MainRead(w, ti); // the ref may be written: only SetComponent is checked as a write
+#endif
             if ((uint)ti >= (uint)a->TypeLookupLength) WorldOps.ThrowMissing(entity, ti);
             int off = a->OffsetByType[ti];
             if (off < 0) WorldOps.ThrowMissing(entity, ti);
@@ -256,6 +259,9 @@ namespace Frent.Native
         {
             if (ComponentType<T>.Value.IsBuffer) ThrowBufferAccess();
             if (ComponentType<T>.Value.IsShared) SharedOps.ThrowSharedAccess(); // GetSharedComponent<T>
+#if FRENT_SAFETY
+            SafetyRegistry.MainRead(_data, ComponentType<T>.Value.TypeIndex);
+#endif
             T* p = (T*)GetComponentPtr(entity, ComponentType<T>.Value);
             if (p == null)
             {
@@ -275,6 +281,9 @@ namespace Frent.Native
             ComponentType t = ComponentType<T>.Value;
             if (t.IsBuffer) ThrowBufferAccess();
             if (t.IsShared) SharedOps.ThrowSharedAccess(); // SetSharedComponent<T>
+#if FRENT_SAFETY
+            SafetyRegistry.MainWrite(w, t.TypeIndex);
+#endif
             int col = WorldOps.ColumnOf(slot.Archetype, t.TypeIndex);
             if (col < 0) WorldOps.ThrowMissing(entity, t.TypeIndex);
             if (t.Size > 0)
@@ -305,7 +314,12 @@ namespace Frent.Native
 
         /// <summary>True when the entity's <typeparamref name="T"/> is enabled (see <see cref="IsComponentEnabled(Entity, ComponentType)"/>).</summary>
         public readonly bool IsComponentEnabled<T>(Entity entity) where T : unmanaged
-            => IsComponentEnabled(entity, ComponentType<T>.Value);
+        {
+#if FRENT_SAFETY
+            SafetyRegistry.MainRead(_data, ComponentType<T>.Value.TypeIndex);
+#endif
+            return IsComponentEnabled(entity, ComponentType<T>.Value);
+        }
 
         /// <summary>
         /// Enables or disables an enableable component (<see cref="IEnableableComponent"/>) of an entity. No structural
@@ -335,7 +349,10 @@ namespace Frent.Native
         public readonly void SetComponentEnabled<T>(Entity entity, bool enabled) where T : unmanaged
         {
             ComponentType t = ComponentType<T>.Value;
-            if (_data->Jobs != null && _data->Jobs->InFlight != 0) JobSync.Type(_data, t.TypeIndex);
+            if (JobSync.Pending(_data)) JobSync.Type(_data, t.TypeIndex);
+#if FRENT_SAFETY
+            SafetyRegistry.MainWrite(_data, t.TypeIndex);
+#endif
             SetComponentEnabled(entity, t, enabled);
         }
 
@@ -359,7 +376,10 @@ namespace Frent.Native
         {
             ComponentType t = ComponentType<T>.Value;
             if (!t.IsBuffer) ThrowNotBuffer();
-            if (_data->Jobs != null && _data->Jobs->InFlight != 0) JobSync.Type(_data, t.TypeIndex);
+            if (JobSync.Pending(_data)) JobSync.Type(_data, t.TypeIndex);
+#if FRENT_SAFETY
+            SafetyRegistry.MainWrite(_data, t.TypeIndex);
+#endif
             return GetBuffer<T>(entity, t);
         }
 
@@ -470,19 +490,39 @@ namespace Frent.Native
 
         /// <summary>Random-access component lookup for jobs. Captures the type and the current <see cref="GlobalVersion"/>.</summary>
         public readonly ComponentLookup<T> GetComponentLookup<T>(bool readOnly = false) where T : unmanaged
-            => new ComponentLookup<T>(_data, ComponentType<T>.Value, readOnly);
+        {
+#if FRENT_SAFETY
+            SafetyRegistry.LookupCreated(_data, ComponentType<T>.Value.TypeIndex, readOnly);
+#endif
+            return new ComponentLookup<T>(_data, ComponentType<T>.Value, readOnly);
+        }
 
         /// <summary>Random-access lookup with an explicit (job-safe) component type.</summary>
         public readonly ComponentLookup<T> GetComponentLookup<T>(ComponentType type, bool readOnly = false) where T : unmanaged
-            => new ComponentLookup<T>(_data, type, readOnly);
+        {
+#if FRENT_SAFETY
+            SafetyRegistry.LookupCreated(_data, type.TypeIndex, readOnly);
+#endif
+            return new ComponentLookup<T>(_data, type, readOnly);
+        }
 
         /// <summary>Random-access dynamic buffer lookup for jobs (main thread: reads <see cref="ComponentType{T}"/>).</summary>
         public readonly BufferLookup<T> GetBufferLookup<T>(bool readOnly = false) where T : unmanaged
-            => new BufferLookup<T>(_data, ComponentType<T>.Value, readOnly);
+        {
+#if FRENT_SAFETY
+            SafetyRegistry.LookupCreated(_data, ComponentType<T>.Value.TypeIndex, readOnly);
+#endif
+            return new BufferLookup<T>(_data, ComponentType<T>.Value, readOnly);
+        }
 
         /// <summary>Random-access dynamic buffer lookup with an explicit (job-safe) component type.</summary>
         public readonly BufferLookup<T> GetBufferLookup<T>(ComponentType type, bool readOnly = false) where T : unmanaged
-            => new BufferLookup<T>(_data, type, readOnly);
+        {
+#if FRENT_SAFETY
+            SafetyRegistry.LookupCreated(_data, type.TypeIndex, readOnly);
+#endif
+            return new BufferLookup<T>(_data, type, readOnly);
+        }
 
         /// <summary>Creates a command buffer that uses this world's allocator. Play it back with <see cref="EntityCommandBuffer.Playback"/>.</summary>
         public readonly EntityCommandBuffer CreateCommandBuffer() => new EntityCommandBuffer(_data->Allocator);

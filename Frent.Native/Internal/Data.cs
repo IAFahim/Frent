@@ -241,6 +241,9 @@ namespace Frent.Native
         public fixed long CreateCacheArch[CreateCacheSize];
 
         public JobTracker* Jobs;         // job dependency tracker, created by the first scheduled job (null = none)
+#if FRENT_SAFETY
+        public SafetyCounters* Safety;   // job safety: uncompleted jobs per type (Internal/JobSafety.cs), null = none yet
+#endif
     }
 
     /// <summary>

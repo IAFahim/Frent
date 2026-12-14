@@ -56,6 +56,9 @@ namespace Frent.Native
         internal ChunkHeader* _chunk;
         internal ArchetypeData* _archetype;
         internal QueryData* _query; // the query the chunk came from (enabled-state filter), or null
+#if FRENT_SAFETY
+        internal ComponentAccess* _safetyAccess; // safety builds: the declared access of the scheduled chunk job, or null
+#endif
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal ChunkView(ChunkHeader* chunk)
@@ -64,6 +67,9 @@ namespace Frent.Native
             _chunk = chunk;
             _archetype = a;
             _query = null;
+#if FRENT_SAFETY
+            _safetyAccess = null;
+#endif
             Count = chunk->Count;
             Entities = new ChunkEntities((int*)((byte*)chunk + a->EntityOffset), a->World->Entities);
             ThreadIndex = -1;
@@ -122,6 +128,9 @@ namespace Frent.Native
             if (col < 0) ThrowAbsent();
             int s = a->EnableSlot[col];
             if (s < 0) ThrowNotEnableable();
+#if FRENT_SAFETY
+            SafetyChecks.ChunkWrite(_safetyAccess, type.TypeIndex);
+#endif
             Checks.Assert((uint)row < (uint)Count, "Row out of range.");
             if (EnableOps.SetAtomic(a, _chunk, s, row, enabled))
                 ((uint*)((byte*)_chunk + ChunkHeader.VersionsOffset))[col] = version;
@@ -152,6 +161,9 @@ namespace Frent.Native
         public readonly BufferAccessor<T> GetBufferAccessor<T>(ComponentType type) where T : unmanaged
         {
             Checks.Assert(type.IsBuffer && type.BufferElementSize == sizeof(T), "ComponentType is not a buffer of T.");
+#if FRENT_SAFETY
+            SafetyChecks.ChunkRead(_safetyAccess, type.TypeIndex);
+#endif
             ArchetypeData* a = _archetype;
             int col = WorldOps.ColumnOf(a, type.TypeIndex);
             if (col < 0) return default;
@@ -176,6 +188,9 @@ namespace Frent.Native
         {
             Checks.Assert(type.Size == 0 || type.Size == sizeof(T), "ComponentType size does not match T.");
             int ti = type.TypeIndex;
+#if FRENT_SAFETY
+            SafetyChecks.ChunkRead(_safetyAccess, ti);
+#endif
             ArchetypeData* a = _archetype;
             if ((uint)ti >= (uint)a->TypeLookupLength) return null;
             int off = a->OffsetByType[ti];
@@ -187,6 +202,9 @@ namespace Frent.Native
         public readonly void* GetComponentsRaw(ComponentType type)
         {
             int ti = type.TypeIndex;
+#if FRENT_SAFETY
+            SafetyChecks.ChunkRead(_safetyAccess, ti);
+#endif
             ArchetypeData* a = _archetype;
             if ((uint)ti >= (uint)a->TypeLookupLength) return null;
             int off = a->OffsetByType[ti];
@@ -234,6 +252,9 @@ namespace Frent.Native
         public readonly void MarkChanged(ComponentType type, uint version)
         {
             int ti = type.TypeIndex;
+#if FRENT_SAFETY
+            SafetyChecks.ChunkWrite(_safetyAccess, ti);
+#endif
             ArchetypeData* a = _archetype;
             if ((uint)ti >= (uint)a->TypeLookupLength) return;
             int col = a->ColumnByType[ti];

@@ -21,9 +21,12 @@ namespace Frent.Native
         /// blocks until done. Each thread works on its own copy of the job. Exceptions are rethrown in an
         /// <see cref="AggregateException"/>.
         /// </summary>
-        public static void ParallelFor<TJob>(ref TJob job, int count, in ScheduleOptions options) where TJob : struct, IParallelForJob
+        public static unsafe void ParallelFor<TJob>(ref TJob job, int count, in ScheduleOptions options) where TJob : struct, IParallelForJob
         {
             if (count <= 0) return;
+#if FRENT_SAFETY
+            SafetyRegistry.MainRun<TJob>(null, null, 0, 0, 0, 0, ref job);
+#endif
             int workers = options.PlanRun(count, count, out int batch, out int wake);
             var body = new ParallelForBody<TJob> { Job = job };
             ParallelRunner<ParallelForBody<TJob>>.Run(ref body, count, batch, workers - 1, wake);
@@ -58,6 +61,9 @@ namespace Frent.Native
         /// </summary>
         public readonly void ScheduleParallel<TJob>(TJob job, in ScheduleOptions options) where TJob : struct, IChunkJob
         {
+#if FRENT_SAFETY
+            SafetyRegistry.MainRun(_world, _query, 0, 0, 0, 0, ref job);
+#endif
             int count = WorldOps.UpdateChunkCache(_world, _query);
             if (count == 0) return;
             long entities = 0;

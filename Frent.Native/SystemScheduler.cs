@@ -61,6 +61,9 @@ namespace Frent.Native
         private int[] _serial = Array.Empty<int>(); // one-worker order (FIFO Kahn over the graph), built with it
         private int _generation;
         private uint[] _lastVersion = new uint[8]; // per system: the world version when it last finished
+#if FRENT_SAFETY
+        private readonly List<SystemAccessRecorder> _recorders = new List<SystemAccessRecorder>(); // per system (safety builds)
+#endif
 
         // run state (guarded by _lock)
         private readonly object _lock = new object();
@@ -122,6 +125,9 @@ namespace Frent.Native
             }
             _extras[index] = extra;
             _systems.Add(box);
+#if FRENT_SAFETY
+            _recorders.Add(new SystemAccessRecorder());
+#endif
             if (index == _lastVersion.Length) Array.Resize(ref _lastVersion, index * 2);
             // a pipeline keeps each system's own buffer across rebuilds; a plain scheduler owns it
             _buffers.Add(extra->Own != null ? new EntityCommandBuffer(extra->Own) : EntityCommandBuffer.Create(_allocator));
@@ -474,7 +480,7 @@ namespace Frent.Native
         {
             // wait only for the async jobs that touch what this system reads or writes
             WorldData* wd = _world._data;
-            if (wd->Jobs != null && wd->Jobs->InFlight != 0) JobSync.CompleteConflicting(wd, _access[sys]);
+            if (JobSync.Pending(wd)) JobSync.CompleteConflicting(wd, _access[sys]);
             SystemExtra* extra = _extras[sys];
             extra->Producer = default;
             var ctx = new SystemContext
@@ -488,7 +494,24 @@ namespace Frent.Native
                 LastSystemVersion = _lastVersion[sys],
                 _extra = extra,
             };
+#if FRENT_SAFETY
+            // record what the system touches and compare it with its SystemDesc
+            SystemAccessRecorder rec = _recorders[sys];
+            rec.Reset(wd);
+            SystemAccessRecorder? prev = SystemAccessRecorder.Install(rec);
+            try
+            {
+                _systems[sys].Update(ref ctx);
+            }
+            finally
+            {
+                SystemAccessRecorder.Install(prev);
+            }
+            string? mismatch = rec.Compare(_descs[sys], _systems[sys].SystemType);
+            if (mismatch != null) throw new InvalidOperationException("Job safety: " + mismatch);
+#else
             _systems[sys].Update(ref ctx);
+#endif
             // an exclusive system may have changed the structure; refresh before its successors start
             if (_descs[sys].IsExclusive) RefreshQueries(_world._data);
         }
@@ -605,6 +628,9 @@ namespace Frent.Native
             _descCapacity = 0;
             _buffers.Clear();
             _systems.Clear();
+#if FRENT_SAFETY
+            _recorders.Clear();
+#endif
         }
     }
 }

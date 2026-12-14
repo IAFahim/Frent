@@ -277,6 +277,22 @@ namespace Frent.Native
             return _buffer;
         }
 
+#if FRENT_SAFETY
+        private ComponentAccess* _safetyAccess;
+
+        /// <summary>
+        /// A native copy of a scheduled chunk job's access set that its chunk views check against (null when the set is
+        /// empty, which allows everything). Owned by the item, kept for reuse.
+        /// </summary>
+        public ComponentAccess* SafetyAccess(in ComponentAccess access)
+        {
+            if (access.IsEverything) return null;
+            if (_safetyAccess == null) _safetyAccess = (ComponentAccess*)RawMem.Alloc(sizeof(ComponentAccess));
+            *_safetyAccess = access;
+            return _safetyAccess;
+        }
+
+#endif
         /// <summary>Runs the body (fans out through the parallel runner). May throw.</summary>
         public abstract void RunBody();
 
@@ -1049,6 +1065,20 @@ namespace Frent.Native
             cap = newCap;
         }
 
+#if FRENT_SAFETY
+        /// <summary>A record of its own that completes with <paramref name="h"/> (job safety: combined handles stay distinct).</summary>
+        public static JobHandle Glue(JobHandle h)
+        {
+            JobHandle* deps = stackalloc JobHandle[1];
+            deps[0] = h;
+            int n = Filter(deps, 1);
+            JobRecord* r = Create(-1, deps, n, null);
+            var g = new JobHandle(r, JobState.Generation(r->Word));
+            Start(r);
+            return g;
+        }
+
+#endif
         /// <summary>Schedules a job that no world tracks: its only dependency is <paramref name="dependsOn"/>.</summary>
         public static JobHandle ScheduleDetached(JobItem? item, JobHandle dependsOn)
         {

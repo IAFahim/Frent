@@ -16,8 +16,8 @@ from Unity's Entities package, which is under the Unity Companion License.
    query iteration, `NativeWorld.Get/Has/Exists`) uses only pointers, primitive math and other such methods.
    No `Span<T>` in those signatures (Span is allowed on the main-thread convenience API only).
    No `System.Runtime.CompilerServices.Unsafe` in job-callable code; use raw pointer arithmetic.
-   Exceptions thrown from job-callable code use constant string messages only, and sit behind `FRENT_NATIVE_CHECKS`
-   or a `[Conditional]` check helper so release builds have no branches.
+   Exceptions thrown from job-callable code use constant string messages only, and sit behind `FRENT_NATIVE_CHECKS`,
+   `FRENT_SAFETY` or a `[Conditional]` check helper so release builds have no branches.
 3. Generic type parameters on job-callable APIs are constrained to `unmanaged` (components) or `struct` (jobs).
 4. Static state that jobs need (component type sizes) is copied into the world's native type table at registration;
    jobs never read managed statics. `ComponentType<T>` (a static generic cache) is main-thread only; jobs carry
@@ -596,7 +596,7 @@ This section records the choices made while implementing the contract above. See
   in-flight entry per job with its type indices (access plus the query's All, Any, WithDisabled and WithPresent types
   and the types of its enable-bit constraints, which covers enableable Without types unless the query ignores the
   enabled state; a query that requires no type marks the entry as touching everything). Structural entry points call a
-  hook guarded by `w->Jobs != null && w->Jobs->InFlight != 0`; the hook waits only for entries whose types meet the
+  hook guarded by `JobSync.Pending(w)` (`w->Jobs != null && w->Jobs->InFlight != 0` in Release builds); the hook waits only for entries whose types meet the
   archetype(s) being changed (for `AddComponent` also the added type, for command buffer playback the archetypes the
   commands' entities live in or are created in, plus every type the commands add, remove or set; Set, SetEnabled and
   AppendToBuffer commands add only their type, since they move nothing). Non-structural main-thread writes that cover
@@ -629,6 +629,24 @@ This section records the choices made while implementing the contract above. See
   pays for a wake-up (about 10 µs; unmeasured systems count as big), so measured tiny systems run on the threads already
   working; idle workers spin up to 20 µs on a completion counter before sleeping or leaving. Before a system starts, it
   completes only the in-flight async jobs that touch its declared types (`JobSync.CompleteConflicting`).
+* **Job safety** (`Internal/JobSafety.cs`, compiled only with `FRENT_SAFETY`, which Debug builds define): a process-wide
+  registry (managed, one lock) holds a node per uncompleted `JobHandle` record (world job, `NativeJobs.Schedule` job or
+  combined handle), keyed by (record, generation), with its access set, the types structural changes look at, the
+  command buffers its struct holds and its logical dependencies: `dependsOn`, plus for world jobs the earlier world
+  jobs it conflicts with (its own last-writer/readers bookkeeping that, unlike the tracker, keeps finished jobs). A node
+  lives until the job is completed by a sync point (`Complete` on it or on a node depending on it, `CompleteJobs`,
+  `CompleteAllJobs`, a structural or type sync that waited for it, world dispose), not until it finishes, as in Unity.
+  Per world, a native `SafetyCounters` block (`WorldData.Safety`) keeps per-type read and write counts of the nodes,
+  so the job-callable checks (`SafetyChecks`) are a few pointer reads with no lock; grown tables are retired, not freed.
+  Scheduling scans the job struct for `ComponentLookup`/`BufferLookup`/`EntityCommandBuffer` fields at offsets found
+  once per type by reflection (markers written into a boxed default) and marks the lookups in the copy the job runs
+  with as in-job (`LookupSafety`, 16 bytes, inside each lookup in safety builds). A world job only needs checking
+  against `NativeJobs.Schedule` nodes (the tracker orders it after every conflicting world job); an untracked job takes
+  its world and access from its lookups and is checked against every node that is not an ancestor. Scheduled chunk jobs
+  carry a native copy of their access set in `ChunkView` (pooled per `JobItem`). `SystemScheduler.RunOne` installs a
+  per-system `[ThreadStatic]` recorder around `Update`; the main-thread entry points report to it, and the result is
+  compared with the `SystemDesc` (exclusive systems skipped). In Release builds none of these fields, branches or
+  calls exist; `DynamicBuffer.CheckWritable` is `[Conditional("FRENT_SAFETY")]`.
 * **System groups and playback points** (`SystemGroups.cs`, `SystemPipeline.cs`, `Internal/SystemSorter.cs`): a
   `SystemPipeline` is a tree of groups (empty structs implementing `ISystemGroup`), systems and command-buffer playback
   points (`ICommandBufferPoint`). `UpdateInGroup`, `UpdateBefore` and `UpdateAfter` attributes (read by reflection once

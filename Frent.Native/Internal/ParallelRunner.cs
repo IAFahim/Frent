@@ -613,6 +613,9 @@ namespace Frent.Native
         public ChunkHeader** Chunks;
         public QueryData* Query;
         public uint Since; // the handle's change version (chunks the change filter rejects are skipped)
+#if FRENT_SAFETY
+        public ComponentAccess* SafetyAccess; // a scheduled job's declared access (null: not checked)
+#endif
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Execute(int start, int end, int threadIndex)
@@ -624,6 +627,9 @@ namespace Frent.Native
                 if (change && !WorldOps.ChunkPassesChange(Query, c->Archetype, c, Since)) continue;
                 var view = new ChunkView(c, Query);
                 view.ThreadIndex = threadIndex;
+#if FRENT_SAFETY
+                view._safetyAccess = SafetyAccess;
+#endif
                 Job.Execute(in view, i);
             }
         }

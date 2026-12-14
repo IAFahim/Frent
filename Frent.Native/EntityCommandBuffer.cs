@@ -138,7 +138,13 @@ namespace Frent.Native
         public readonly ParallelWriter AsParallelWriter() => new ParallelWriter(_data, 0);
 
         /// <summary>Plays back all commands on <paramref name="world"/> (main thread), then empties the buffer.</summary>
-        public readonly void Playback(ref NativeWorld world) => EcbOps.Playback(_data, world._data);
+        public readonly void Playback(ref NativeWorld world)
+        {
+#if FRENT_SAFETY
+            SafetyRegistry.CheckCommandBuffer(_data, dispose: false);
+#endif
+            EcbOps.Playback(_data, world._data);
+        }
 
         /// <summary>Drops all recorded commands without playing them (keeps the buffer's memory for reuse).</summary>
         public readonly void Clear() => EcbOps.Reset(_data);
@@ -150,6 +156,9 @@ namespace Frent.Native
         public void Dispose()
         {
             if (_data == null) return;
+#if FRENT_SAFETY
+            SafetyRegistry.CheckCommandBuffer(_data, dispose: true);
+#endif
             EcbOps.Destroy(_data);
             _data = null;
         }
@@ -820,7 +829,7 @@ namespace Frent.Native
                     }
                 }
 
-                if (w->Jobs != null && w->Jobs->InFlight != 0) JobSync.BeforePlayback(w, cmds, n);
+                if (JobSync.Pending(w)) JobSync.BeforePlayback(w, cmds, n);
                 if (setOnly)
                 {
                     for (int i = 0; i < n; i++) ApplyInPlace(w, cmds[i]);
