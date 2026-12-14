@@ -133,28 +133,28 @@ namespace Frent.Native
         /// is overwritten when <paramref name="value"/> is not null. Main thread.
         /// </summary>
         public readonly void AddComponent(NativeQuery query, ComponentType type, void* value)
-            => WorldOps.ChangeComponentForQuery(_data, QueryOf(query), type, value, add: true);
+            => WorldOps.ChangeComponentForQuery(_data, QueryOf(query), query._changeVersion, type, value, add: true);
 
         /// <summary>Removes <paramref name="type"/> from every entity matching <paramref name="query"/> (bulk; see
         /// <see cref="AddComponent(NativeQuery, ComponentType, void*)"/>). Main thread.</summary>
         public readonly void RemoveComponent(NativeQuery query, ComponentType type)
-            => WorldOps.ChangeComponentForQuery(_data, QueryOf(query), type, null, add: false);
+            => WorldOps.ChangeComponentForQuery(_data, QueryOf(query), query._changeVersion, type, null, add: false);
 
         /// <summary>Adds a zeroed <typeparamref name="T"/> (or a tag) to every entity matching <paramref name="query"/> (bulk).</summary>
         public readonly void AddComponent<T>(NativeQuery query) where T : unmanaged
-            => WorldOps.ChangeComponentForQuery(_data, QueryOf(query), ComponentType<T>.Value, null, add: true);
+            => WorldOps.ChangeComponentForQuery(_data, QueryOf(query), query._changeVersion, ComponentType<T>.Value, null, add: true);
 
         /// <summary>Adds <typeparamref name="T"/> set to <paramref name="value"/> to every entity matching <paramref name="query"/> (bulk).</summary>
         public readonly void AddComponent<T>(NativeQuery query, in T value) where T : unmanaged
         {
             if (ComponentType<T>.Value.IsBuffer) WorldOps.ThrowBufferValue();
             T copy = value;
-            WorldOps.ChangeComponentForQuery(_data, QueryOf(query), ComponentType<T>.Value, &copy, add: true);
+            WorldOps.ChangeComponentForQuery(_data, QueryOf(query), query._changeVersion, ComponentType<T>.Value, &copy, add: true);
         }
 
         /// <summary>Removes <typeparamref name="T"/> from every entity matching <paramref name="query"/> (bulk).</summary>
         public readonly void RemoveComponent<T>(NativeQuery query) where T : unmanaged
-            => WorldOps.ChangeComponentForQuery(_data, QueryOf(query), ComponentType<T>.Value, null, add: false);
+            => WorldOps.ChangeComponentForQuery(_data, QueryOf(query), query._changeVersion, ComponentType<T>.Value, null, add: false);
 
         private readonly QueryData* QueryOf(NativeQuery query)
         {

@@ -23,6 +23,11 @@ namespace Frent.Native
     /// (<see cref="IEnableableComponent"/>) "has" means "has it enabled": All and Any types must be enabled, a None type
     /// matches when absent or disabled, a Disabled type must be present and disabled, a Present type may be either.
     /// <see cref="QueryOptions.IgnoreEnabledState"/> turns the enabled state off for the whole query.
+    /// <para>
+    /// ChangeFilter types filter whole chunks: a chunk passes when the column of at least one of them was changed after the
+    /// version the <see cref="NativeQuery"/> handle carries (<see cref="NativeQuery.WithChangeVersion"/>). A ChangeFilter type
+    /// does not have to be in another list; a chunk whose archetype lacks every ChangeFilter type never passes.
+    /// </para>
     /// </summary>
     public unsafe struct QueryDesc
     {
@@ -34,6 +39,8 @@ namespace Frent.Native
         private fixed int _any[MaxTypes];
         private fixed int _disabled[MaxTypes];
         private fixed int _present[MaxTypes];
+        private fixed int _change[MaxTypes];
+        private int _changeCount;
         private int _allCount;
         private int _noneCount;
         private int _anyCount;
@@ -59,6 +66,14 @@ namespace Frent.Native
         public readonly QueryDesc WithDisabled(ComponentType type) { var c = this; c.AddDisabled(type); return c; }
         /// <summary>Returns a copy with a "present, any state" type added.</summary>
         public readonly QueryDesc WithPresent(ComponentType type) { var c = this; c.AddPresent(type); return c; }
+        /// <summary>Number of change-filter types.</summary>
+        public readonly int ChangeFilterCount => _changeCount;
+        /// <summary>Type index of the i-th change-filter type.</summary>
+        public readonly int GetChangeFilter(int i) => _change[i];
+        /// <summary>Adds a change-filter type: only chunks whose column of it changed after the handle's change version pass.</summary>
+        public void AddChangeFilter(ComponentType type) { Check(type, _changeCount); _change[_changeCount++] = type.TypeIndex; }
+        /// <summary>Returns a copy with a change-filter type added.</summary>
+        public readonly QueryDesc WithChangeFilter(ComponentType type) { var c = this; c.AddChangeFilter(type); return c; }
         /// <summary>Returns a copy with options set.</summary>
         public readonly QueryDesc WithOptions(QueryOptions options) { var c = this; c._options = options; return c; }
 
@@ -103,12 +118,14 @@ namespace Frent.Native
             fixed (int* a = _any) _anyCount = SortUnique(a, _anyCount);
             fixed (int* a = _disabled) _disabledCount = SortUnique(a, _disabledCount);
             fixed (int* a = _present) _presentCount = SortUnique(a, _presentCount);
+            fixed (int* a = _change) _changeCount = SortUnique(a, _changeCount);
             // zero the unused tail so equality can compare whole lists
             for (int i = _allCount; i < MaxTypes; i++) _all[i] = 0;
             for (int i = _noneCount; i < MaxTypes; i++) _none[i] = 0;
             for (int i = _anyCount; i < MaxTypes; i++) _any[i] = 0;
             for (int i = _disabledCount; i < MaxTypes; i++) _disabled[i] = 0;
             for (int i = _presentCount; i < MaxTypes; i++) _present[i] = 0;
+            for (int i = _changeCount; i < MaxTypes; i++) _change[i] = 0;
         }
 
         private static int SortUnique(int* p, int n)
@@ -131,6 +148,8 @@ namespace Frent.Native
             if (_disabledCount != other._disabledCount || _presentCount != other._presentCount || _options != other._options) return false;
             for (int i = 0; i < _disabledCount; i++) if (_disabled[i] != other._disabled[i]) return false;
             for (int i = 0; i < _presentCount; i++) if (_present[i] != other._present[i]) return false;
+            if (_changeCount != other._changeCount) return false;
+            for (int i = 0; i < _changeCount; i++) if (_change[i] != other._change[i]) return false;
             for (int i = 0; i < _allCount; i++) if (_all[i] != other._all[i]) return false;
             for (int i = 0; i < _noneCount; i++) if (_none[i] != other._none[i]) return false;
             for (int i = 0; i < _anyCount; i++) if (_any[i] != other._any[i]) return false;
@@ -145,6 +164,7 @@ namespace Frent.Native
             for (int i = 0; i < _anyCount; i++) m = Math.Max(m, _any[i]);
             for (int i = 0; i < _disabledCount; i++) m = Math.Max(m, _disabled[i]);
             for (int i = 0; i < _presentCount; i++) m = Math.Max(m, _present[i]);
+            for (int i = 0; i < _changeCount; i++) m = Math.Max(m, _change[i]);
             return m;
         }
     }
@@ -181,6 +201,10 @@ namespace Frent.Native
         public QueryBuilder WithDisabled(ComponentType type) { _desc.AddDisabled(type); return this; }
         /// <summary>Requires <paramref name="type"/> to be present, enabled or not.</summary>
         public QueryBuilder WithPresent(ComponentType type) { _desc.AddPresent(type); return this; }
+        /// <summary>Only chunks whose <typeparamref name="T"/> column changed after the handle's change version pass.</summary>
+        public QueryBuilder WithChangeFilter<T>() where T : unmanaged { _desc.AddChangeFilter(ComponentType<T>.Value); return this; }
+        /// <summary>Only chunks whose <paramref name="type"/> column changed after the handle's change version pass.</summary>
+        public QueryBuilder WithChangeFilter(ComponentType type) { _desc.AddChangeFilter(type); return this; }
         /// <summary>Sets query options, for example <see cref="QueryOptions.IgnoreEnabledState"/>.</summary>
         public QueryBuilder WithOptions(QueryOptions options) { _desc.Options = options; return this; }
         /// <summary>The description built so far.</summary>
@@ -198,12 +222,41 @@ namespace Frent.Native
     {
         internal WorldData* _world;
         internal QueryData* _query;
+        internal uint _changeVersion;
 
         internal NativeQuery(WorldData* world, QueryData* query)
         {
             _world = world;
             _query = query;
+            _changeVersion = 0;
         }
+
+        /// <summary>
+        /// The version the change filter compares against: a chunk passes when one of the query's change-filter columns was
+        /// changed after it (wrap-around safe). Part of this handle, not of the shared query, so several users of one query
+        /// can each keep their own. 0 (the default) lets every chunk written since the world was created pass.
+        /// </summary>
+        public readonly uint ChangeVersion => _changeVersion;
+
+        /// <summary>
+        /// A copy of this handle whose change filter compares against <paramref name="sinceVersion"/>, for example
+        /// <see cref="SystemContext.LastSystemVersion"/> or a <see cref="NativeWorld.GlobalVersion"/> read earlier.
+        /// </summary>
+        public readonly NativeQuery WithChangeVersion(uint sinceVersion)
+        {
+            var c = this;
+            c._changeVersion = sinceVersion;
+            return c;
+        }
+
+        /// <summary>True when the query has change-filter types.</summary>
+        public readonly bool HasChangeFilter => _query->ChangeCount != 0;
+
+        /// <summary>
+        /// Job-callable: true when the chunk passes the query's change filter with this handle's <see cref="ChangeVersion"/>
+        /// (always true without change-filter types). For chunk jobs over <see cref="GetChunk"/>, which does not filter.
+        /// </summary>
+        public readonly bool DidChunkChange(in ChunkView chunk) => WorldOps.ChunkPassesChange(_query, chunk._archetype, chunk._chunk, _changeVersion);
 
         /// <summary>True when this query was created by a world.</summary>
         public readonly bool IsCreated => _query != null;
@@ -211,10 +264,10 @@ namespace Frent.Native
         /// <summary>The normalized description of this query.</summary>
         public readonly QueryDesc Desc => _query->Desc;
 
-        /// <summary>Number of entities matching the query, enabled-state filters included (main thread).</summary>
+        /// <summary>Number of entities matching the query, enabled-state and change filters included (main thread).</summary>
         public readonly int CalculateEntityCount() => Count(chunks: false);
 
-        /// <summary>Number of entities in the matching archetypes, ignoring enabled-state filters (main thread).</summary>
+        /// <summary>Number of entities in the matching archetypes, ignoring enabled-state and change filters (main thread).</summary>
         public readonly int CalculateEntityCountWithoutFiltering()
         {
             WorldOps.UpdateMatches(_world, _query);
@@ -223,10 +276,10 @@ namespace Frent.Native
             return n;
         }
 
-        /// <summary>Number of chunks holding at least one matching entity, enabled-state filters included (main thread).</summary>
+        /// <summary>Number of chunks holding at least one matching entity, enabled-state and change filters included (main thread).</summary>
         public readonly int CalculateChunkCount() => Count(chunks: true);
 
-        /// <summary>Number of non-empty chunks of the matching archetypes, ignoring enabled-state filters (main thread).</summary>
+        /// <summary>Number of non-empty chunks of the matching archetypes, ignoring enabled-state and change filters (main thread).</summary>
         public readonly int CalculateChunkCountWithoutFiltering()
         {
             WorldOps.UpdateMatches(_world, _query);
@@ -254,7 +307,7 @@ namespace Frent.Native
                     n += chunks ? a->ChunkCount : a->EntityCount;
                     continue;
                 }
-                EnableOps.Resolve(q, a, f);
+                EnableOps.Resolve(q, a, f, _changeVersion);
                 for (int ci = 0; ci < a->ChunkCount; ci++)
                 {
                     ChunkHeader* c = a->Chunks[ci];
@@ -300,13 +353,17 @@ namespace Frent.Native
         public readonly ChunkIterator GetChunkIterator()
         {
             WorldOps.UpdateMatches(_world, _query);
-            return new ChunkIterator(_query);
+            return new ChunkIterator(_query, _changeVersion);
         }
 
-        /// <summary>Destroys every entity matching this query (main thread).</summary>
-        public readonly void DestroyAll() => WorldOps.DestroyForQuery(_world, _query);
+        /// <summary>Destroys every entity matching this query, enabled-state and change filters included (main thread).</summary>
+        public readonly void DestroyAll() => WorldOps.DestroyForQuery(_world, _query, _changeVersion);
 
-        /// <summary>Runs <paramref name="job"/> once per matching chunk on the calling thread.</summary>
+        /// <summary>
+        /// Runs <paramref name="job"/> once per matching chunk on the calling thread. Chunks the change filter rejects are
+        /// skipped (their index is still counted, so indices match <see cref="GetChunk"/> after <see cref="UpdateChunkCache"/>);
+        /// enabled-state filters are left to the job (<see cref="ChunkView.GetEnabledMask"/>).
+        /// </summary>
         public readonly void RunChunks<TJob>(ref TJob job) where TJob : struct, IChunkJob
         {
             WorldOps.UpdateMatches(_world, _query);
@@ -316,11 +373,13 @@ namespace Frent.Native
             for (int ai = 0; ai < q->MatchCount; ai++)
             {
                 ArchetypeData* a = q->Matches[ai];
-                for (int ci = 0; ci < a->ChunkCount; ci++)
+                bool change = q->ChangeCount != 0;
+                for (int ci = 0; ci < a->ChunkCount; ci++, index++)
                 {
+                    if (change && !WorldOps.ChunkPassesChange(q, a, a->Chunks[ci], _changeVersion)) continue;
                     var view = new ChunkView(a->Chunks[ci], q);
                     view.ThreadIndex = thread;
-                    job.Execute(in view, index++);
+                    job.Execute(in view, index);
                 }
             }
         }
@@ -332,18 +391,22 @@ namespace Frent.Native
         private static void ThrowDuplicate() => throw new InvalidOperationException("ForEach type parameters must be distinct.");
     }
 
-    /// <summary>Enumerator over the non-empty chunks of a query. Also its own enumerable for <c>foreach</c>.</summary>
+    /// <summary>
+    /// Enumerator over the non-empty chunks of a query that pass its change filter. Also its own enumerable for <c>foreach</c>.
+    /// </summary>
     public unsafe struct ChunkIterator
     {
         private readonly QueryData* _query;
+        private readonly uint _since;
         private int _archetype;
         private int _chunk;
         private int _index;
         private ChunkView _current;
 
-        internal ChunkIterator(QueryData* query)
+        internal ChunkIterator(QueryData* query, uint since)
         {
             _query = query;
+            _since = since;
             _archetype = 0;
             _chunk = -1;
             _index = -1;
@@ -353,7 +416,7 @@ namespace Frent.Native
         /// <summary>The current chunk.</summary>
         public readonly ChunkView Current => _current;
 
-        /// <summary>Index of the current chunk within the query (0-based, archetype order then chunk order).</summary>
+        /// <summary>Index of the current chunk within the query (0-based, archetype order then chunk order, skipped chunks counted).</summary>
         public readonly int ChunkIndexInQuery => _index;
 
         /// <summary>Advances to the next non-empty chunk.</summary>
@@ -362,10 +425,11 @@ namespace Frent.Native
             while (_archetype < _query->MatchCount)
             {
                 ArchetypeData* a = _query->Matches[_archetype];
-                if (++_chunk < a->ChunkCount)
+                while (++_chunk < a->ChunkCount)
                 {
-                    _current = new ChunkView(a->Chunks[_chunk], _query);
                     _index++;
+                    if (_query->ChangeCount != 0 && !WorldOps.ChunkPassesChange(_query, a, a->Chunks[_chunk], _since)) continue;
+                    _current = new ChunkView(a->Chunks[_chunk], _query);
                     return true;
                 }
                 _archetype++;

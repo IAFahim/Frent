@@ -73,8 +73,8 @@ namespace Frent.Native
         }
 
         /// <summary>
-        /// Adds the query's All, Any, WithDisabled and WithPresent types as reads, plus its None types that are
-        /// enableable (the query reads their enable bits). Types already written stay written. Main thread.
+        /// Adds the query's All, Any, WithDisabled, WithPresent and change-filter types as reads, plus its None types that
+        /// are enableable (the query reads their enable bits). Types already written stay written. Main thread.
         /// </summary>
         public SystemDesc ReadQuery(in QueryDesc query)
         {
@@ -82,6 +82,7 @@ namespace Frent.Native
             for (int i = 0; i < query.AnyCount; i++) AddRead(query.GetAny(i));
             for (int i = 0; i < query.DisabledCount; i++) AddRead(query.GetDisabled(i));
             for (int i = 0; i < query.PresentCount; i++) AddRead(query.GetPresent(i));
+            for (int i = 0; i < query.ChangeFilterCount; i++) AddRead(query.GetChangeFilter(i));
             if ((query.Options & QueryOptions.IgnoreEnabledState) == 0)
                 for (int i = 0; i < query.NoneCount; i++)
                     if ((TypeRegistry.GetInfo(query.GetNone(i)) & ComponentType.FlagEnableable) != 0) AddRead(query.GetNone(i));
@@ -262,6 +263,14 @@ namespace Frent.Native
 
         /// <summary>Options the system should pass to its own parallel calls (the scheduler's thread limit).</summary>
         public ScheduleOptions Options;
+
+        /// <summary>
+        /// The world's <see cref="NativeWorld.GlobalVersion"/> when this system last finished (0 before its first run). Pass it
+        /// to <see cref="NativeQuery.WithChangeVersion"/> to see only chunks written since then, by other systems, the main
+        /// thread or command buffer playback; the system's own writes of its previous run are not reported again. The
+        /// scheduler advances the version after every system, so later writes always carry a newer version than this.
+        /// </summary>
+        public uint LastSystemVersion;
     }
 
     /// <summary>A system: a struct functor the scheduler calls once per run. State in the struct persists between runs.</summary>

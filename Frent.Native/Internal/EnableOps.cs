@@ -48,14 +48,18 @@ namespace Frent.Native
     }
 
     /// <summary>
-    /// The enabled-state constraints of one query resolved against one archetype: which enable bitsets a row must have set
-    /// or cleared, and the enableable Any types of which a row needs at least one enabled.
+    /// The filters of one query resolved against one archetype: which enable bitsets a row must have set or cleared, the
+    /// enableable Any types of which a row needs at least one enabled, and the columns of the change-filter types (a chunk
+    /// passes when one of them changed after <see cref="Since"/>).
     /// </summary>
     internal unsafe struct ArchFilter
     {
         public int Count;                // constraints in Slot/Kind
         public int AnyCount;             // enable slots of the archetype's enableable Any types; 0 = no Any check
         public int Active;               // 0 = every row of every chunk passes
+        public int ChangeCount;          // 0 = no change filter; -1 = change filter whose types the archetype lacks (no chunk passes)
+        public uint Since;               // the handle's change version
+        public fixed int ChangeCol[QueryDesc.MaxTypes];
         public fixed int Slot[EnableOps.MaxFilters];
         public fixed byte Kind[EnableOps.MaxFilters];
         public fixed int AnySlot[QueryDesc.MaxTypes];
@@ -251,12 +255,42 @@ namespace Frent.Native
 
         // ------------------------------------------------------------------ query filter
 
-        /// <summary>Resolves the query's enabled-state constraints against an archetype the query matches.</summary>
+        /// <summary>
+        /// Resolves the query's enabled-state constraints and its change filter (against <paramref name="since"/>) for an
+        /// archetype the query matches.
+        /// </summary>
+        public static void Resolve(QueryData* q, ArchetypeData* a, ArchFilter* f, uint since)
+        {
+            Resolve(q, a, f);
+            if (q->ChangeCount == 0) return;
+            int n = 0;
+            for (int i = 0; i < q->ChangeCount; i++)
+            {
+                int col = WorldOps.ColumnOf(a, q->ChangeType[i]);
+                if (col >= 0) f->ChangeCol[n++] = col;
+            }
+            f->ChangeCount = n == 0 ? -1 : n;
+            f->Since = since;
+            f->Active = 1;
+        }
+
+        /// <summary>True when one of the resolved change-filter columns of the chunk changed after the filter's version.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool ChunkChanged(ArchFilter* f, ChunkHeader* c)
+        {
+            uint* versions = (uint*)((byte*)c + ChunkHeader.VersionsOffset);
+            for (int i = 0; i < f->ChangeCount; i++) // -1: none
+                if ((int)(versions[f->ChangeCol[i]] - f->Since) > 0) return true;
+            return false;
+        }
+
+        /// <summary>Resolves only the query's enabled-state constraints against an archetype the query matches (no change filter).</summary>
         public static void Resolve(QueryData* q, ArchetypeData* a, ArchFilter* f)
         {
             f->Count = 0;
             f->AnyCount = 0;
             f->Active = 0;
+            f->ChangeCount = 0;
             if ((q->FilterCount | q->HasEnableableAny) == 0 || a->EnableableCount == 0) return;
             for (int k = 0; k < q->FilterCount; k++)
             {
@@ -284,13 +318,18 @@ namespace Frent.Native
         }
 
         /// <summary>
-        /// Evaluates a resolved filter on one chunk. Returns -1 when every row passes (no mask needed), 0 when no row
+        /// Evaluates a resolved filter on one chunk (the change filter first: an unchanged chunk returns 0). Returns -1 when every row passes (no mask needed), 0 when no row
         /// passes, 1 when <paramref name="mask"/> (at least <see cref="MaxMaskWords"/> words) holds the passing rows, with
         /// the bits of rows past the count cleared.
         /// </summary>
         public static int Evaluate(ArchFilter* f, ArchetypeData* a, ChunkHeader* c, ulong* mask)
         {
             if (f->Active == 0) return -1;
+            if (f->ChangeCount != 0)
+            {
+                if (!ChunkChanged(f, c)) return 0;
+                if ((f->Count | f->AnyCount) == 0) return -1;
+            }
             int n = c->Count;
             int words = (n + 63) >> 6;
             int* counts = Counts(a, c);

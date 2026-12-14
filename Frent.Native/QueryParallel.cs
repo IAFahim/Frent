@@ -51,7 +51,8 @@ namespace Frent.Native
         /// until every chunk was processed. Threads are only woken when the query holds at least twice
         /// <see cref="ScheduleOptions.MinItemsPerThread"/> entities; chunks are handed out in batches (about
         /// <see cref="ScheduleOptions.BatchesPerThread"/> per thread) through one atomic counter. Each thread works on its own
-        /// copy of the job; <see cref="ChunkView.ThreadIndex"/> tells which thread runs a chunk. Exceptions are rethrown in an
+        /// copy of the job; <see cref="ChunkView.ThreadIndex"/> tells which thread runs a chunk. Chunks the change filter
+        /// rejects are skipped (indices stay those of the flat list). Exceptions are rethrown in an
         /// <see cref="AggregateException"/>. No structural changes may happen while it runs (use an
         /// <see cref="EntityCommandBuffer.ParallelWriter"/>).
         /// </summary>
@@ -62,7 +63,7 @@ namespace Frent.Native
             long entities = 0;
             for (int i = 0; i < _query->MatchCount; i++) entities += _query->Matches[i]->EntityCount;
             int workers = options.Plan(entities, count, out int batch);
-            var body = new ChunkJobBody<TJob> { Job = job, Chunks = _query->FlatChunks, Query = _query };
+            var body = new ChunkJobBody<TJob> { Job = job, Chunks = _query->FlatChunks, Query = _query, Since = _changeVersion };
             ParallelRunner<ChunkJobBody<TJob>>.Run(ref body, count, batch, workers - 1);
         }
 

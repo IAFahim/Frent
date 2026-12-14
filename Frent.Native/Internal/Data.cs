@@ -147,6 +147,8 @@ namespace Frent.Native
         public int HasEnableableAny;     // the Any list holds an enableable type (rows need at least one of them enabled)
         public fixed int FilterType[EnableOps.MaxFilters];
         public fixed byte FilterKind[EnableOps.MaxFilters]; // EnableOps.KindEnabled / KindDisabled
+        public int ChangeCount;          // change-filter types (0 = no change filter)
+        public fixed int ChangeType[QueryDesc.MaxTypes];
         public ulong* All;
         public ulong* None;
         public ulong* Any;

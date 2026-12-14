@@ -9,6 +9,7 @@ namespace Frent.Native
         public EntitySpace Space;
         public QueryData* Query;
         public uint Version;
+        public uint Since;
         public int Type1;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
@@ -17,7 +18,7 @@ namespace Frent.Native
             FilterScratch scratch;
             ArchFilter* filter = null;
             ulong* mask = null;
-            if ((Query->FilterCount | Query->HasEnableableAny) != 0)
+            if ((Query->FilterCount | Query->HasEnableableAny | Query->ChangeCount) != 0)
             {
                 filter = &scratch.Filter;
                 mask = scratch.Mask;
@@ -35,9 +36,9 @@ namespace Frent.Native
                 if (col1 >= 0)
                 {
                     bool masked = false, skip = false;
-                    if (filter != null && a->EnableableCount != 0)
+                    if (filter != null && (a->EnableableCount | Query->ChangeCount) != 0)
                     {
-                        EnableOps.Resolve(Query, a, filter);
+                        EnableOps.Resolve(Query, a, filter, Since);
                         int r = EnableOps.Evaluate(filter, a, chunk, mask);
                         skip = r == 0;
                         masked = r > 0;
@@ -79,6 +80,7 @@ namespace Frent.Native
         public EntitySpace Space;
         public QueryData* Query;
         public uint Version;
+        public uint Since;
         public int Type1;
         public int Type2;
 
@@ -88,7 +90,7 @@ namespace Frent.Native
             FilterScratch scratch;
             ArchFilter* filter = null;
             ulong* mask = null;
-            if ((Query->FilterCount | Query->HasEnableableAny) != 0)
+            if ((Query->FilterCount | Query->HasEnableableAny | Query->ChangeCount) != 0)
             {
                 filter = &scratch.Filter;
                 mask = scratch.Mask;
@@ -108,9 +110,9 @@ namespace Frent.Native
                 if (col1 >= 0 && col2 >= 0)
                 {
                     bool masked = false, skip = false;
-                    if (filter != null && a->EnableableCount != 0)
+                    if (filter != null && (a->EnableableCount | Query->ChangeCount) != 0)
                     {
-                        EnableOps.Resolve(Query, a, filter);
+                        EnableOps.Resolve(Query, a, filter, Since);
                         int r = EnableOps.Evaluate(filter, a, chunk, mask);
                         skip = r == 0;
                         masked = r > 0;
@@ -155,6 +157,7 @@ namespace Frent.Native
         public EntitySpace Space;
         public QueryData* Query;
         public uint Version;
+        public uint Since;
         public int Type1;
         public int Type2;
         public int Type3;
@@ -165,7 +168,7 @@ namespace Frent.Native
             FilterScratch scratch;
             ArchFilter* filter = null;
             ulong* mask = null;
-            if ((Query->FilterCount | Query->HasEnableableAny) != 0)
+            if ((Query->FilterCount | Query->HasEnableableAny | Query->ChangeCount) != 0)
             {
                 filter = &scratch.Filter;
                 mask = scratch.Mask;
@@ -187,9 +190,9 @@ namespace Frent.Native
                 if (col1 >= 0 && col2 >= 0 && col3 >= 0)
                 {
                     bool masked = false, skip = false;
-                    if (filter != null && a->EnableableCount != 0)
+                    if (filter != null && (a->EnableableCount | Query->ChangeCount) != 0)
                     {
-                        EnableOps.Resolve(Query, a, filter);
+                        EnableOps.Resolve(Query, a, filter, Since);
                         int r = EnableOps.Evaluate(filter, a, chunk, mask);
                         skip = r == 0;
                         masked = r > 0;
@@ -237,6 +240,7 @@ namespace Frent.Native
         public EntitySpace Space;
         public QueryData* Query;
         public uint Version;
+        public uint Since;
         public int Type1;
         public int Type2;
         public int Type3;
@@ -248,7 +252,7 @@ namespace Frent.Native
             FilterScratch scratch;
             ArchFilter* filter = null;
             ulong* mask = null;
-            if ((Query->FilterCount | Query->HasEnableableAny) != 0)
+            if ((Query->FilterCount | Query->HasEnableableAny | Query->ChangeCount) != 0)
             {
                 filter = &scratch.Filter;
                 mask = scratch.Mask;
@@ -272,9 +276,9 @@ namespace Frent.Native
                 if (col1 >= 0 && col2 >= 0 && col3 >= 0 && col4 >= 0)
                 {
                     bool masked = false, skip = false;
-                    if (filter != null && a->EnableableCount != 0)
+                    if (filter != null && (a->EnableableCount | Query->ChangeCount) != 0)
                     {
-                        EnableOps.Resolve(Query, a, filter);
+                        EnableOps.Resolve(Query, a, filter, Since);
                         int r = EnableOps.Evaluate(filter, a, chunk, mask);
                         skip = r == 0;
                         masked = r > 0;
@@ -325,6 +329,7 @@ namespace Frent.Native
         public EntitySpace Space;
         public QueryData* Query;
         public uint Version;
+        public uint Since;
         public int Type1;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]
@@ -333,7 +338,7 @@ namespace Frent.Native
             FilterScratch scratch;
             ArchFilter* filter = null;
             ulong* mask = null;
-            if ((Query->FilterCount | Query->HasEnableableAny) != 0)
+            if ((Query->FilterCount | Query->HasEnableableAny | Query->ChangeCount) != 0)
             {
                 filter = &scratch.Filter;
                 mask = scratch.Mask;
@@ -351,9 +356,9 @@ namespace Frent.Native
                 if (col1 >= 0)
                 {
                     bool masked = false, skip = false;
-                    if (filter != null && a->EnableableCount != 0)
+                    if (filter != null && (a->EnableableCount | Query->ChangeCount) != 0)
                     {
-                        EnableOps.Resolve(Query, a, filter);
+                        EnableOps.Resolve(Query, a, filter, Since);
                         int r = EnableOps.Evaluate(filter, a, chunk, mask);
                         skip = r == 0;
                         masked = r > 0;
@@ -397,6 +402,7 @@ namespace Frent.Native
         public EntitySpace Space;
         public QueryData* Query;
         public uint Version;
+        public uint Since;
         public int Type1;
         public int Type2;
 
@@ -406,7 +412,7 @@ namespace Frent.Native
             FilterScratch scratch;
             ArchFilter* filter = null;
             ulong* mask = null;
-            if ((Query->FilterCount | Query->HasEnableableAny) != 0)
+            if ((Query->FilterCount | Query->HasEnableableAny | Query->ChangeCount) != 0)
             {
                 filter = &scratch.Filter;
                 mask = scratch.Mask;
@@ -426,9 +432,9 @@ namespace Frent.Native
                 if (col1 >= 0 && col2 >= 0)
                 {
                     bool masked = false, skip = false;
-                    if (filter != null && a->EnableableCount != 0)
+                    if (filter != null && (a->EnableableCount | Query->ChangeCount) != 0)
                     {
-                        EnableOps.Resolve(Query, a, filter);
+                        EnableOps.Resolve(Query, a, filter, Since);
                         int r = EnableOps.Evaluate(filter, a, chunk, mask);
                         skip = r == 0;
                         masked = r > 0;
@@ -475,6 +481,7 @@ namespace Frent.Native
         public EntitySpace Space;
         public QueryData* Query;
         public uint Version;
+        public uint Since;
         public int Type1;
         public int Type2;
         public int Type3;
@@ -485,7 +492,7 @@ namespace Frent.Native
             FilterScratch scratch;
             ArchFilter* filter = null;
             ulong* mask = null;
-            if ((Query->FilterCount | Query->HasEnableableAny) != 0)
+            if ((Query->FilterCount | Query->HasEnableableAny | Query->ChangeCount) != 0)
             {
                 filter = &scratch.Filter;
                 mask = scratch.Mask;
@@ -507,9 +514,9 @@ namespace Frent.Native
                 if (col1 >= 0 && col2 >= 0 && col3 >= 0)
                 {
                     bool masked = false, skip = false;
-                    if (filter != null && a->EnableableCount != 0)
+                    if (filter != null && (a->EnableableCount | Query->ChangeCount) != 0)
                     {
-                        EnableOps.Resolve(Query, a, filter);
+                        EnableOps.Resolve(Query, a, filter, Since);
                         int r = EnableOps.Evaluate(filter, a, chunk, mask);
                         skip = r == 0;
                         masked = r > 0;
@@ -559,6 +566,7 @@ namespace Frent.Native
         public EntitySpace Space;
         public QueryData* Query;
         public uint Version;
+        public uint Since;
         public int Type1;
         public int Type2;
         public int Type3;
@@ -570,7 +578,7 @@ namespace Frent.Native
             FilterScratch scratch;
             ArchFilter* filter = null;
             ulong* mask = null;
-            if ((Query->FilterCount | Query->HasEnableableAny) != 0)
+            if ((Query->FilterCount | Query->HasEnableableAny | Query->ChangeCount) != 0)
             {
                 filter = &scratch.Filter;
                 mask = scratch.Mask;
@@ -594,9 +602,9 @@ namespace Frent.Native
                 if (col1 >= 0 && col2 >= 0 && col3 >= 0 && col4 >= 0)
                 {
                     bool masked = false, skip = false;
-                    if (filter != null && a->EnableableCount != 0)
+                    if (filter != null && (a->EnableableCount | Query->ChangeCount) != 0)
                     {
-                        EnableOps.Resolve(Query, a, filter);
+                        EnableOps.Resolve(Query, a, filter, Since);
                         int r = EnableOps.Evaluate(filter, a, chunk, mask);
                         skip = r == 0;
                         masked = r > 0;
@@ -653,7 +661,8 @@ namespace Frent.Native
         /// Runs <paramref name="job"/> for every matching entity on the calling thread plus .NET thread-pool threads and
         /// blocks until done (main thread). The query's chunks form one entity range that threads take in batches, so a
         /// query with few chunks still spreads; work below twice <see cref="ScheduleOptions.MinItemsPerThread"/> runs on
-        /// the calling thread. Each thread works on its own copy of the job. Marks the visited columns as changed.
+        /// the calling thread. Each thread works on its own copy of the job. Enabled-state and change filters apply as in
+        /// ForEach. Marks the visited columns as changed.
         /// Exceptions are rethrown in an <see cref="System.AggregateException"/>. No structural changes while it runs.
         /// </summary>
         public readonly void ScheduleParallelForEach<TJob, T1>(TJob job, in ScheduleOptions options) where TJob : struct, IForEach<T1> where T1 : unmanaged
@@ -661,7 +670,7 @@ namespace Frent.Native
             ComponentType t1 = ComponentType<T1>.Value;
             if (t1.Size == 0) ThrowTag();
             if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
-            var body = new ForEachBody<TJob, T1> { Job = job, Query = _query, Version = _world->GlobalVersion, Type1 = t1.TypeIndex };
+            var body = new ForEachBody<TJob, T1> { Job = job, Query = _query, Version = _world->GlobalVersion, Since = _changeVersion, Type1 = t1.TypeIndex };
             RunEntityRange(ref body, ref body.Space, options);
         }
 
@@ -673,7 +682,8 @@ namespace Frent.Native
         /// Runs <paramref name="job"/> for every matching entity on the calling thread plus .NET thread-pool threads and
         /// blocks until done (main thread). The query's chunks form one entity range that threads take in batches, so a
         /// query with few chunks still spreads; work below twice <see cref="ScheduleOptions.MinItemsPerThread"/> runs on
-        /// the calling thread. Each thread works on its own copy of the job. Marks the visited columns as changed.
+        /// the calling thread. Each thread works on its own copy of the job. Enabled-state and change filters apply as in
+        /// ForEach. Marks the visited columns as changed.
         /// Exceptions are rethrown in an <see cref="System.AggregateException"/>. No structural changes while it runs.
         /// </summary>
         public readonly void ScheduleParallelForEach<TJob, T1, T2>(TJob job, in ScheduleOptions options) where TJob : struct, IForEach<T1, T2> where T1 : unmanaged where T2 : unmanaged
@@ -684,7 +694,7 @@ namespace Frent.Native
             if (t1.TypeIndex == t2.TypeIndex) ThrowDuplicate();
             if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
             if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
-            var body = new ForEachBody<TJob, T1, T2> { Job = job, Query = _query, Version = _world->GlobalVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex };
+            var body = new ForEachBody<TJob, T1, T2> { Job = job, Query = _query, Version = _world->GlobalVersion, Since = _changeVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex };
             RunEntityRange(ref body, ref body.Space, options);
         }
 
@@ -696,7 +706,8 @@ namespace Frent.Native
         /// Runs <paramref name="job"/> for every matching entity on the calling thread plus .NET thread-pool threads and
         /// blocks until done (main thread). The query's chunks form one entity range that threads take in batches, so a
         /// query with few chunks still spreads; work below twice <see cref="ScheduleOptions.MinItemsPerThread"/> runs on
-        /// the calling thread. Each thread works on its own copy of the job. Marks the visited columns as changed.
+        /// the calling thread. Each thread works on its own copy of the job. Enabled-state and change filters apply as in
+        /// ForEach. Marks the visited columns as changed.
         /// Exceptions are rethrown in an <see cref="System.AggregateException"/>. No structural changes while it runs.
         /// </summary>
         public readonly void ScheduleParallelForEach<TJob, T1, T2, T3>(TJob job, in ScheduleOptions options) where TJob : struct, IForEach<T1, T2, T3> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged
@@ -709,7 +720,7 @@ namespace Frent.Native
             if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
             if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
             if (t3.IsBuffer != ParamKind<T3>.IsBuffer) ForEachArg.Check<T3>(t3);
-            var body = new ForEachBody<TJob, T1, T2, T3> { Job = job, Query = _query, Version = _world->GlobalVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex, Type3 = t3.TypeIndex };
+            var body = new ForEachBody<TJob, T1, T2, T3> { Job = job, Query = _query, Version = _world->GlobalVersion, Since = _changeVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex, Type3 = t3.TypeIndex };
             RunEntityRange(ref body, ref body.Space, options);
         }
 
@@ -721,7 +732,8 @@ namespace Frent.Native
         /// Runs <paramref name="job"/> for every matching entity on the calling thread plus .NET thread-pool threads and
         /// blocks until done (main thread). The query's chunks form one entity range that threads take in batches, so a
         /// query with few chunks still spreads; work below twice <see cref="ScheduleOptions.MinItemsPerThread"/> runs on
-        /// the calling thread. Each thread works on its own copy of the job. Marks the visited columns as changed.
+        /// the calling thread. Each thread works on its own copy of the job. Enabled-state and change filters apply as in
+        /// ForEach. Marks the visited columns as changed.
         /// Exceptions are rethrown in an <see cref="System.AggregateException"/>. No structural changes while it runs.
         /// </summary>
         public readonly void ScheduleParallelForEach<TJob, T1, T2, T3, T4>(TJob job, in ScheduleOptions options) where TJob : struct, IForEach<T1, T2, T3, T4> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged
@@ -736,7 +748,7 @@ namespace Frent.Native
             if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
             if (t3.IsBuffer != ParamKind<T3>.IsBuffer) ForEachArg.Check<T3>(t3);
             if (t4.IsBuffer != ParamKind<T4>.IsBuffer) ForEachArg.Check<T4>(t4);
-            var body = new ForEachBody<TJob, T1, T2, T3, T4> { Job = job, Query = _query, Version = _world->GlobalVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex, Type3 = t3.TypeIndex, Type4 = t4.TypeIndex };
+            var body = new ForEachBody<TJob, T1, T2, T3, T4> { Job = job, Query = _query, Version = _world->GlobalVersion, Since = _changeVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex, Type3 = t3.TypeIndex, Type4 = t4.TypeIndex };
             RunEntityRange(ref body, ref body.Space, options);
         }
 
@@ -748,7 +760,8 @@ namespace Frent.Native
         /// Runs <paramref name="job"/> for every matching entity on the calling thread plus .NET thread-pool threads and
         /// blocks until done (main thread). The query's chunks form one entity range that threads take in batches, so a
         /// query with few chunks still spreads; work below twice <see cref="ScheduleOptions.MinItemsPerThread"/> runs on
-        /// the calling thread. Each thread works on its own copy of the job. Marks the visited columns as changed.
+        /// the calling thread. Each thread works on its own copy of the job. Enabled-state and change filters apply as in
+        /// ForEach. Marks the visited columns as changed.
         /// Exceptions are rethrown in an <see cref="System.AggregateException"/>. No structural changes while it runs.
         /// </summary>
         public readonly void ScheduleParallelForEachWithEntity<TJob, T1>(TJob job, in ScheduleOptions options) where TJob : struct, IForEachWithEntity<T1> where T1 : unmanaged
@@ -756,7 +769,7 @@ namespace Frent.Native
             ComponentType t1 = ComponentType<T1>.Value;
             if (t1.Size == 0) ThrowTag();
             if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
-            var body = new ForEachWithEntityBody<TJob, T1> { Job = job, Query = _query, Version = _world->GlobalVersion, Type1 = t1.TypeIndex };
+            var body = new ForEachWithEntityBody<TJob, T1> { Job = job, Query = _query, Version = _world->GlobalVersion, Since = _changeVersion, Type1 = t1.TypeIndex };
             RunEntityRange(ref body, ref body.Space, options);
         }
 
@@ -768,7 +781,8 @@ namespace Frent.Native
         /// Runs <paramref name="job"/> for every matching entity on the calling thread plus .NET thread-pool threads and
         /// blocks until done (main thread). The query's chunks form one entity range that threads take in batches, so a
         /// query with few chunks still spreads; work below twice <see cref="ScheduleOptions.MinItemsPerThread"/> runs on
-        /// the calling thread. Each thread works on its own copy of the job. Marks the visited columns as changed.
+        /// the calling thread. Each thread works on its own copy of the job. Enabled-state and change filters apply as in
+        /// ForEach. Marks the visited columns as changed.
         /// Exceptions are rethrown in an <see cref="System.AggregateException"/>. No structural changes while it runs.
         /// </summary>
         public readonly void ScheduleParallelForEachWithEntity<TJob, T1, T2>(TJob job, in ScheduleOptions options) where TJob : struct, IForEachWithEntity<T1, T2> where T1 : unmanaged where T2 : unmanaged
@@ -779,7 +793,7 @@ namespace Frent.Native
             if (t1.TypeIndex == t2.TypeIndex) ThrowDuplicate();
             if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
             if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
-            var body = new ForEachWithEntityBody<TJob, T1, T2> { Job = job, Query = _query, Version = _world->GlobalVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex };
+            var body = new ForEachWithEntityBody<TJob, T1, T2> { Job = job, Query = _query, Version = _world->GlobalVersion, Since = _changeVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex };
             RunEntityRange(ref body, ref body.Space, options);
         }
 
@@ -791,7 +805,8 @@ namespace Frent.Native
         /// Runs <paramref name="job"/> for every matching entity on the calling thread plus .NET thread-pool threads and
         /// blocks until done (main thread). The query's chunks form one entity range that threads take in batches, so a
         /// query with few chunks still spreads; work below twice <see cref="ScheduleOptions.MinItemsPerThread"/> runs on
-        /// the calling thread. Each thread works on its own copy of the job. Marks the visited columns as changed.
+        /// the calling thread. Each thread works on its own copy of the job. Enabled-state and change filters apply as in
+        /// ForEach. Marks the visited columns as changed.
         /// Exceptions are rethrown in an <see cref="System.AggregateException"/>. No structural changes while it runs.
         /// </summary>
         public readonly void ScheduleParallelForEachWithEntity<TJob, T1, T2, T3>(TJob job, in ScheduleOptions options) where TJob : struct, IForEachWithEntity<T1, T2, T3> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged
@@ -804,7 +819,7 @@ namespace Frent.Native
             if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
             if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
             if (t3.IsBuffer != ParamKind<T3>.IsBuffer) ForEachArg.Check<T3>(t3);
-            var body = new ForEachWithEntityBody<TJob, T1, T2, T3> { Job = job, Query = _query, Version = _world->GlobalVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex, Type3 = t3.TypeIndex };
+            var body = new ForEachWithEntityBody<TJob, T1, T2, T3> { Job = job, Query = _query, Version = _world->GlobalVersion, Since = _changeVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex, Type3 = t3.TypeIndex };
             RunEntityRange(ref body, ref body.Space, options);
         }
 
@@ -816,7 +831,8 @@ namespace Frent.Native
         /// Runs <paramref name="job"/> for every matching entity on the calling thread plus .NET thread-pool threads and
         /// blocks until done (main thread). The query's chunks form one entity range that threads take in batches, so a
         /// query with few chunks still spreads; work below twice <see cref="ScheduleOptions.MinItemsPerThread"/> runs on
-        /// the calling thread. Each thread works on its own copy of the job. Marks the visited columns as changed.
+        /// the calling thread. Each thread works on its own copy of the job. Enabled-state and change filters apply as in
+        /// ForEach. Marks the visited columns as changed.
         /// Exceptions are rethrown in an <see cref="System.AggregateException"/>. No structural changes while it runs.
         /// </summary>
         public readonly void ScheduleParallelForEachWithEntity<TJob, T1, T2, T3, T4>(TJob job, in ScheduleOptions options) where TJob : struct, IForEachWithEntity<T1, T2, T3, T4> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged
@@ -831,7 +847,7 @@ namespace Frent.Native
             if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
             if (t3.IsBuffer != ParamKind<T3>.IsBuffer) ForEachArg.Check<T3>(t3);
             if (t4.IsBuffer != ParamKind<T4>.IsBuffer) ForEachArg.Check<T4>(t4);
-            var body = new ForEachWithEntityBody<TJob, T1, T2, T3, T4> { Job = job, Query = _query, Version = _world->GlobalVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex, Type3 = t3.TypeIndex, Type4 = t4.TypeIndex };
+            var body = new ForEachWithEntityBody<TJob, T1, T2, T3, T4> { Job = job, Query = _query, Version = _world->GlobalVersion, Since = _changeVersion, Type1 = t1.TypeIndex, Type2 = t2.TypeIndex, Type3 = t3.TypeIndex, Type4 = t4.TypeIndex };
             RunEntityRange(ref body, ref body.Space, options);
         }
 
