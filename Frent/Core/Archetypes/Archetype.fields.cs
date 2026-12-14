@@ -1,20 +1,24 @@
-﻿using Frent.Collections;
+using Frent.Collections;
 using Frent.Updating;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 
 namespace Frent.Core.Archetypes;
 
-partial class Archetype(ArchetypeID archetypeID, ComponentStorageRecord[] components, bool isTempCreateArchetype)
+unsafe partial class Archetype(ArchetypeID archetypeID, ComponentStorageRecord[] components, bool isTempCreateArchetype)
 {
     //8
     internal readonly ComponentStorageRecord[] Components = components;
 
     //8
-    //we include version
-    //this is so we dont need to lookup
-    //the world table every time
-    private EntityIDOnly[] _entities = isTempCreateArchetype ? Array.Empty<EntityIDOnly>() : new EntityIDOnly[1];
+    // Native half of the archetype: row count, capacity, entity ids and column pointers.
+    // Entity ids include version so we dont need to lookup the world table every time.
+    // The header address is stable for the archetype's lifetime; unmanaged code (Burst jobs) reads it directly.
+    internal readonly ArchetypeHeader* Header = ArchetypeHeader.Allocate(archetypeID, components, isTempCreateArchetype, isTempCreateArchetype ? 0 : 1);
+
+    //4
+    // ArchetypeRegistry slot; what EntityLocation stores instead of a reference to this archetype. 0 until the world registers it.
+    internal int RegistrySlot;
 
     //8
     //information for tag existence & component index per id
@@ -36,14 +40,9 @@ partial class Archetype(ArchetypeID archetypeID, ComponentStorageRecord[] compon
     //2
     private readonly ArchetypeID _archetypeID = archetypeID;
     //4
-    /// <summary>
-    /// The next component index or deferred entity count
-    /// </summary>
-    /// <remarks>
-    /// You can think of this as a discrimminated union. Next component index is the non-deferred count of a normal archetype. 
-    /// Deferred entity count is the total number of deferred entities, some of which may be stored directly on the normal archetype.
-    /// </remarks>
-    private int _nextComponentIndexOrDeferredEntityCount = 0;
+    // The next component index or deferred entity count lives in Header->Count.
+    // You can think of it as a discrimminated union. Next component index is the non-deferred count of a normal archetype.
+    // Deferred entity count is the total number of deferred entities, some of which may be stored directly on the normal archetype.
     private int _deferredSpillStart;
 
 #if DEBUG
@@ -53,7 +52,7 @@ partial class Archetype(ArchetypeID archetypeID, ComponentStorageRecord[] compon
         get
         {
             Debug.Assert(!_isTempCreationArchetype, "NextComponentIndex called on non-temp creation archetype");
-            return ref _nextComponentIndexOrDeferredEntityCount;
+            return ref Header->Count;
         }
     }
 
@@ -63,13 +62,13 @@ partial class Archetype(ArchetypeID archetypeID, ComponentStorageRecord[] compon
         get
         {
             Debug.Assert(_isTempCreationArchetype, "DeferredEntityCount called on temp creation archetype");
-            return ref _nextComponentIndexOrDeferredEntityCount;
+            return ref Header->Count;
         }
     }
 
     private readonly bool _isTempCreationArchetype = isTempCreateArchetype;
 #else
-    private ref int NextComponentIndex => ref _nextComponentIndexOrDeferredEntityCount;
-    private ref int DeferredEntityCount => ref _nextComponentIndexOrDeferredEntityCount;
+    private ref int NextComponentIndex => ref Header->Count;
+    private ref int DeferredEntityCount => ref Header->Count;
 #endif
 }

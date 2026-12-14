@@ -1,4 +1,4 @@
-﻿using Frent.Collections;
+using Frent.Collections;
 using Frent.Core;
 using Frent.Updating;
 using Frent.Variadic.Generator;
@@ -49,6 +49,10 @@ partial class EntityExtensions
     private static Ref<TC> GetComp<TC>(byte[] archetypeTable, ComponentStorageRecord[] comps, int index)
     {
         int compIndex = archetypeTable.UnsafeArrayIndex(Component<TC>.ID.RawIndex) & GlobalWorldTables.IndexBits;
-        return new Ref<TC>(UnsafeExtensions.UnsafeCast<TC[]>(comps.UnsafeArrayIndex(compIndex).Buffer), index);
+#if NET7_0_OR_GREATER
+        return new Ref<TC>(ref comps.UnsafeArrayIndex(compIndex).UnsafeIndex<TC>(index));
+#else
+        return new Ref<TC>(comps.UnsafeArrayIndex(compIndex).AsSpan<TC>(index + 1), index);
+#endif
     }
 }

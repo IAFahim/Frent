@@ -52,16 +52,71 @@ internal class WorldTests
     }
 
     [Test]
+    public void EntityLocation_IsTwelveBlittableBytes()
+    {
+        Assert.That(Unsafe.SizeOf<EntityLocation>(), Is.EqualTo(12));
+        Assert.That(RuntimeHelpers.IsReferenceOrContainsReferences<EntityLocation>(), Is.False);
+    }
+
+    [Test]
+    public void EntityTable_RefsSurviveGrowthAndGcHeapHoldsNoTable()
+    {
+        using World world = new();
+        Entity first = world.Create(1);
+        ref EntityLocation location = ref world.EntityTable[first.EntityID];
+        long gcBefore = GC.GetAllocatedBytesForCurrentThread();
+        world.EnsureCapacity(EntityType.EntityTypeOf([Component<int>.ID], []), 50_000);
+        for (int i = 0; i < 50_000; i++)
+            world.Create(i);
+        // the table grew by many pages, but the first page did not move
+        Assert.That(GC.GetAllocatedBytesForCurrentThread() - gcBefore, Is.LessThan(64 * 1024));
+        Assert.That(location.Version, Is.EqualTo(first.EntityVersion));
+        Assert.That(Unsafe.AreSame(ref location, ref world.EntityTable[first.EntityID]), Is.True);
+        first.Add(2L);
+        Assert.That(location.Archetype, Is.SameAs(world.EntityTable[first.EntityID].Archetype));
+        Assert.That(location.Archetype.ComponentTypeCount, Is.EqualTo(2));
+    }
+
+    [Test]
+    public void Dispose_ReleasesArchetypeRegistrySlots()
+    {
+        static int LiveSlots() => Frent.Core.Archetypes.ArchetypeRegistry.Entries.Count(e => e.Archetype is not null);
+
+        int before = LiveSlots();
+        World world = new();
+        Entity a = world.Create(1, 2L);
+        a.Add(3f);
+        world.Create("x");
+        Assert.That(LiveSlots(), Is.GreaterThan(before));
+        world.Dispose();
+        Assert.That(LiveSlots(), Is.EqualTo(before));
+        Assert.That(a.IsAlive, Is.False);
+
+        // slots are reused by the next world, whose entities resolve to its own archetypes
+        using World next = new();
+        Entity b = next.Create(5, 6L);
+        Assert.That(b.Get<int>(), Is.EqualTo(5));
+        Assert.That(b.Get<long>(), Is.EqualTo(6L));
+        Assert.That(a.IsAlive, Is.False);
+    }
+
+    [Test]
     public void EnsureCapacityGeneric_Allocates()
     {
         const int EntitiesToAllocate = 1000;
     
         using World world = new();
     
+        // Unmanaged component columns, entity rows and the entity table all live in native memory.
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
         Memory.Record();
+        GC.WaitForPendingFinalizers();
+        long nativeBefore = Frent.Core.Memory.NativeAlloc.LiveBytes;
         world.EnsureCapacity(EntityType.EntityTypeOf([Component<int>.ID, Component<long>.ID], []), EntitiesToAllocate);
         world.Create<int, long>(default, default).Delete();
-        Memory.AllocatedAtLeast(EntitiesToAllocate * (sizeof(int) + sizeof(long) + Unsafe.SizeOf<EntityLocation>()));
+        Assert.That(Frent.Core.Memory.NativeAlloc.LiveBytes - nativeBefore,
+            Is.GreaterThanOrEqualTo(EntitiesToAllocate * (sizeof(int) + sizeof(long) + Unsafe.SizeOf<EntityLocation>())));
 
         Memory.Record();
         for (int i = 0; i < EntitiesToAllocate - 1; i++) 

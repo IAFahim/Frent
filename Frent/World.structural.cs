@@ -1,4 +1,4 @@
-﻿using Frent.Collections;
+using Frent.Collections;
 using Frent.Core;
 using Frent.Core.Archetypes;
 using Frent.Updating;
@@ -32,147 +32,59 @@ partial class World
         MoveEntityToArchetypeAdd(entity, ref lookup, out entityLocation, destination);
     }
 
-    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void MoveEntityToArchetypeAdd(Entity entity, ref EntityLocation currentLookup, out EntityLocation nextLocation, Archetype destination)
     {
-        Archetype from = currentLookup.Archetype;
-
-        Debug.Assert(from.Components.Length < destination.Components.Length);
-
-        destination.CreateEntityLocation(currentLookup.Flags, out nextLocation).Init(entity);
-        nextLocation.Version = currentLookup.Version;
-
-        Archetype.CopyBitset(from, destination, currentLookup.Index, nextLocation.Index);
-
-        EntityIDOnly movedDown = from.DeleteEntityFromEntityArray(currentLookup.Index, out int deletedIndex);
-
-        Archetype.MoveLinks(this, from, destination, currentLookup.Index, deletedIndex, nextLocation.Index);
-
-        ComponentStorageRecord[] fromRunners = from.Components;
-        ComponentStorageRecord[] destRunners = destination.Components;
-        byte[] fromMap = from.ComponentTagTable;
-
-        ImmutableArray<ComponentID> destinationComponents = destination.ArchetypeTypeArray;
-
-        //int writeToIndex = 0;
-        for (int i = 0; i < destinationComponents.Length;)
-        {
-            ComponentID componentToMove = destinationComponents[i];
-            int fromIndex = fromMap.UnsafeArrayIndex(componentToMove.RawIndex) & GlobalWorldTables.IndexBits;
-
-            //index for dest is offset by one for hardware trap
-            i++;
-
-            if (fromIndex == 0)
-            {
-                //writeTo.UnsafeSpanIndex(writeToIndex++) = destRunners[i];
-            }
-            else
-            {
-                destRunners.UnsafeArrayIndex(i).PullComponentFromAndClear(fromRunners.UnsafeArrayIndex(fromIndex).Buffer, nextLocation.Index, currentLookup.Index, deletedIndex);
-            }
-        }
-
-        ref var displacedEntityLocation = ref EntityTable.UnsafeIndexNoResize(movedDown.ID);
-        // displacedEntityLocation.Archetype = currentLookup.Archetype;
-        displacedEntityLocation.Index = currentLookup.Index;
-
-        currentLookup.Archetype = nextLocation.Archetype;
-        currentLookup.Index = nextLocation.Index;
+        Debug.Assert(currentLookup.Archetype.Components.Length < destination.Components.Length);
+        MoveEntityToArchetypeCore(entity, ref currentLookup, out nextLocation, destination);
     }
 
     /// <remarks>
     /// Does not handle events. Calls Destroy implicitly
     /// </remarks>>
-    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void MoveEntityToArchetypeRemove(Entity entity, ref EntityLocation currentLookup, Archetype destination)
+    {
+        Debug.Assert(currentLookup.Archetype.Components.Length > destination.Components.Length);
+        MoveEntityToArchetypeCore(entity, ref currentLookup, out _, destination);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void MoveEntityToArchetypeIso(Entity entity, ref EntityLocation currentLookup, Archetype destination)
+    {
+        Debug.Assert(currentLookup.Archetype.Components.Length == destination.Components.Length);
+        MoveEntityToArchetypeCore(entity, ref currentLookup, out _, destination);
+    }
+
+    /// <summary>
+    /// Moves an entity's row from its current archetype to <paramref name="destination"/>.
+    /// Components in both archetypes are moved, components only in the source are destroyed (destroyer called),
+    /// components only in the destination are left for the caller to write.
+    /// </summary>
+    [SkipLocalsInit]
+    private void MoveEntityToArchetypeCore(Entity entity, ref EntityLocation currentLookup, out EntityLocation nextLocation, Archetype destination)
     {
         //NOTE: when moving EntityLocation between archetypes, version and flags cannot change
         Archetype from = currentLookup.Archetype;
+        ArchetypeMovePlan plan = from.GetMovePlan(destination);
+        int row = currentLookup.Index;
 
-        Debug.Assert(from.Components.Length > destination.Components.Length);
-
-        destination.CreateEntityLocation(currentLookup.Flags, out var nextLocation).Init(entity);
+        destination.CreateEntityLocation(currentLookup.Flags, out nextLocation).Init(entity);
         nextLocation.Version = currentLookup.Version;
 
-        Archetype.CopyBitset(from, destination, currentLookup.Index, nextLocation.Index);
+        Archetype.CopyBitset(from, destination, row, nextLocation.Index);
 
-        EntityIDOnly movedDown = from.DeleteEntityFromEntityArray(currentLookup.Index, out int deletedIndex);
+        EntityIDOnly movedDown = from.DeleteEntityFromEntityArray(row, out int deletedIndex);
 
-        Archetype.MoveLinks(this, from, destination, currentLookup.Index, deletedIndex, nextLocation.Index);
+        Archetype.MoveLinks(this, from, destination, row, deletedIndex, nextLocation.Index);
 
-        ComponentStorageRecord[] fromRunners = from.Components;
-        ComponentStorageRecord[] destRunners = destination.Components;
-        byte[] destMap = destination.ComponentTagTable;
-
-        ImmutableArray<ComponentID> fromComponents = from.ArchetypeTypeArray;
-
-        DeleteComponentData deleteData = new DeleteComponentData(currentLookup.Index, deletedIndex);
-
-        for (int i = 0; i < fromComponents.Length;)
-        {
-            // from -> to
-            ComponentID componentToMove = fromComponents[i];
-            int toIndex = destMap.UnsafeArrayIndex(componentToMove.RawIndex) & GlobalWorldTables.IndexBits;
-
-            i++;
-
-            if (toIndex == 0)
-            {
-                var runner = fromRunners.UnsafeArrayIndex(i);
-                runner.Delete(deleteData);
-            }
-            else
-            {
-                destRunners.UnsafeArrayIndex(toIndex).PullComponentFromAndClear(fromRunners.UnsafeArrayIndex(i).Buffer, nextLocation.Index, currentLookup.Index, deletedIndex);
-            }
-        }
-
-        //copy everything but 
-        ref var displacedEntityLocation = ref EntityTable.UnsafeIndexNoResize(movedDown.ID);
-        // displacedEntityLocation.Archetype = currentLookup.Archetype;
-        displacedEntityLocation.Index = currentLookup.Index;
-
-        currentLookup.Archetype = nextLocation.Archetype;
-        currentLookup.Index = nextLocation.Index;
-    }
-
-    [SkipLocalsInit]
-    internal void MoveEntityToArchetypeIso(Entity entity, ref EntityLocation currentLookup, Archetype destination)
-    {
-        Archetype from = currentLookup.Archetype;
-
-        Debug.Assert(from.Components.Length == destination.Components.Length);
-
-        destination.CreateEntityLocation(currentLookup.Flags, out var nextLocation).Init(entity);
-        nextLocation.Version = currentLookup.Version;
-
-        Archetype.CopyBitset(from, destination, currentLookup.Index, nextLocation.Index);
-
-        EntityIDOnly movedDown = from.DeleteEntityFromEntityArray(currentLookup.Index, out int deletedIndex);
-
-        Archetype.MoveLinks(this, from, destination, currentLookup.Index, deletedIndex, nextLocation.Index);
-
-        ComponentStorageRecord[] fromRunners = from.Components;
-        ComponentStorageRecord[] destRunners = destination.Components;
-        byte[] destMap = destination.ComponentTagTable;
-
-        ImmutableArray<ComponentID> fromComponents = from.ArchetypeTypeArray;
-
-        for (int i = 0; i < fromComponents.Length;)
-        {
-            int toIndex = destMap.UnsafeArrayIndex(fromComponents[i].RawIndex) & GlobalWorldTables.IndexBits;
-
-            i++;
-
-            destRunners[toIndex].PullComponentFromAndClear(fromRunners[i].Buffer, nextLocation.Index, currentLookup.Index, deletedIndex);
-        }
+        plan.Execute(from, row, deletedIndex, nextLocation.Index);
 
         ref var displacedEntityLocation = ref EntityTable.UnsafeIndexNoResize(movedDown.ID);
         // displacedEntityLocation.Archetype = currentLookup.Archetype;
-        displacedEntityLocation.Index = currentLookup.Index;
+        displacedEntityLocation.Index = row;
 
-        currentLookup.Archetype = nextLocation.Archetype;
+        currentLookup.ArchetypeSlot = destination.RegistrySlot;
         currentLookup.Index = nextLocation.Index;
     }
 
@@ -230,15 +142,15 @@ partial class World
         }
         EntityIDOnly replacedEntity = currentLookup.Archetype!.DeleteEntity(this, currentLookup.Index);
 
-        Debug.Assert(replacedEntity.ID < EntityTable._buffer.Length);
-        Debug.Assert(entity.EntityID < EntityTable._buffer.Length);
+        Debug.Assert(replacedEntity.ID < EntityTable.Capacity);
+        Debug.Assert(entity.EntityID < EntityTable.Capacity);
 
         currentLookup = ref EntityTable.UnsafeIndexNoResize(entity.EntityID);
         ref var replaced = ref EntityTable.UnsafeIndexNoResize(replacedEntity.ID);
         replaced.Index = currentLookup.Index;
         // replaced.Archetype = currentLookup.Archetype;
 
-        currentLookup.Archetype = null!;
+        currentLookup.ArchetypeSlot = 0;
         currentLookup.Version++;
 
         if (currentLookup.Version != ushort.MaxValue)

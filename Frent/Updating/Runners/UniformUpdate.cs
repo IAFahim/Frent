@@ -13,7 +13,7 @@ public sealed class UniformUpdateRunner<TPredicate, TComp, TUniform>(Delegate? f
     where TPredicate : IFilterPredicate
     where TComp : IUniformUpdate<TUniform>
 {
-    void IRunner.RunArchetypical(Array array, Archetype b, World world, int start, int length)
+    void IRunner.RunArchetypical(in ComponentStorageRecord array, Archetype b, World world, int start, int length)
     {
         TUniform uniform = GetUniformOrValueTuple<TUniform>(world.UniformProvider);
 
@@ -106,7 +106,7 @@ public sealed class UniformUpdateRunner<TPredicate, TComp, TUniform, TArg>(Deleg
     where TPredicate : IFilterPredicate
     where TComp : IUniformUpdate<TUniform, TArg>
 {
-    void IRunner.RunArchetypical(Array array, Archetype b, World world, int start, int length)
+    void IRunner.RunArchetypical(in ComponentStorageRecord array, Archetype b, World world, int start, int length)
     {
         using var argumentLease = ComponentSparseSet<TArg>.Borrow(world);
         // specialize no sparse components and filter predicates:

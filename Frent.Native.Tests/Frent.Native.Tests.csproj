@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <LangVersion>latest</LangVersion>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" Version="6.0.0" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.8.0" />
+    <PackageReference Include="NUnit" Version="3.14.0" />
+    <PackageReference Include="NUnit.Analyzers" Version="3.9.0" />
+    <PackageReference Include="NUnit3TestAdapter" Version="4.5.0" />
+  </ItemGroup>
+
+  <!-- `dotnet test -p:NativeTfm=netstandard2.1` runs the suite against the netstandard2.1 build (the one Unity consumes). -->
+  <ItemGroup Condition="'$(NativeTfm)' == ''">
+    <ProjectReference Include="..\Frent.Native\Frent.Native.csproj" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(NativeTfm)' == 'netstandard2.1'">
+    <DefineConstants>$(DefineConstants);NATIVE_NETSTANDARD</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(NativeTfm)' != ''">
+    <ProjectReference Include="..\Frent.Native\Frent.Native.csproj" SetTargetFramework="TargetFramework=$(NativeTfm)" />
+  </ItemGroup>
+
+  <!-- IJobEntity source generator (JobEntityTests.cs). -->
+  <ItemGroup>
+    <ProjectReference Include="..\Frent.Native.Generator\Frent.Native.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="NUnit.Framework" />
+  </ItemGroup>
+
+</Project>

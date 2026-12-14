@@ -15,7 +15,7 @@ internal sealed class DeferredSpillRetentionTests
         Entity seed = world.Create(seedValue, new Wrapped(seedValue), 17);
         world.Create(true);
         Archetype live = world.EntityTable[seed.EntityID].Archetype;
-        Assert.That(live.EntityIDArray.Length, Is.EqualTo(1));
+        Assert.That(live.Capacity, Is.EqualTo(1));
         Payload[] values = [new(), new(), new()];
         Entity[] rows = new Entity[values.Length];
         Archetype? temporary = null;
@@ -40,10 +40,10 @@ internal sealed class DeferredSpillRetentionTests
         Assert.That(world.WorldArchetypeTable[live.ID.RawIndex].DeferredCreationArchetype, Is.SameAs(temporary));
         var classBuffer = (Payload[])temporary!.GetComponentStorage<Payload>().Buffer;
         var mixedBuffer = (Wrapped[])temporary.GetComponentStorage<Wrapped>().Buffer;
-        var scalarBuffer = (int[])temporary.GetComponentStorage<int>().Buffer;
+        var scalarBuffer = temporary.GetComponentStorage<int>().AsSpan<int>(temporary.Capacity).ToArray();
+        unsafe { Assert.That((nint)temporary.GetComponentStorage<int>().Native, Is.Not.EqualTo((nint)live.GetComponentStorage<int>().Native)); }
         Assert.That(classBuffer, Is.Not.SameAs(live.GetComponentStorage<Payload>().Buffer));
         Assert.That(mixedBuffer, Is.Not.SameAs(live.GetComponentStorage<Wrapped>().Buffer));
-        Assert.That(scalarBuffer, Is.Not.SameAs(live.GetComponentStorage<int>().Buffer));
         Assert.That(seed.Get<Payload>(), Is.SameAs(seedValue));
         Assert.That(seed.Get<int>(), Is.EqualTo(17));
         for (int i = 0; i < rows.Length; i++)

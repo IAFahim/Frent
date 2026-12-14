@@ -1,4 +1,4 @@
-﻿using Frent.Collections;
+using Frent.Collections;
 using Frent.Core;
 using Frent.Core.Archetypes;
 using Frent.Core.Events;
@@ -87,8 +87,24 @@ public partial struct Entity : IEquatable<Entity>
     internal readonly ref EntityLocation AssertIsAlive(out World world)
     {
         world = GlobalWorldTables.Worlds.UnsafeIndexNoResize(WorldID);
-        //hardware trap
-        ref var lookup = ref world.EntityTable.UnsafeIndexNoResize(EntityID);
+        // reads the table through the world-id directory, not through world, so callers that do not use world skip
+        // that load. A disposed world has no directory: hardware trap, like the null world before.
+        ref var lookup = ref WorldNativeState.UnsafeLocation(WorldID, EntityID);
+        if (lookup.Version != EntityVersion)
+            Throw_EntityIsDead();
+        return ref lookup;
+    }
+
+    /// <summary>
+    /// <see cref="AssertIsAlive(out World)"/> for callers that do not need the world: it never loads the
+    /// <see cref="World"/> object.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">This <see cref="Entity"/> has been deleted.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal readonly ref EntityLocation AssertIsAlive()
+    {
+        // A disposed world has no directory: hardware trap, like the null world before.
+        ref var lookup = ref WorldNativeState.UnsafeLocation(WorldID, EntityID);
         if (lookup.Version != EntityVersion)
             Throw_EntityIsDead();
         return ref lookup;
@@ -525,7 +541,7 @@ public partial struct Entity : IEquatable<Entity>
         public ComponentStorageRecord[] Components = componentStorageRecord;
         public readonly nint Index = index;
 
-        public ref T Get<T>() => ref UnsafeExtensions.UnsafeCast<T[]>(Components.UnsafeArrayIndex(ComponentIndexMap.UnsafeArrayIndex(Component<T>.ID.RawIndex) & GlobalWorldTables.IndexBits).Buffer).UnsafeArrayIndex(Index);
+        public ref T Get<T>() => ref Components.UnsafeArrayIndex(ComponentIndexMap.UnsafeArrayIndex(Component<T>.ID.RawIndex) & GlobalWorldTables.IndexBits).UnsafeIndex<T>((int)Index);
 
         public bool HasComponent<T>()
         {
@@ -550,8 +566,7 @@ public partial struct Entity : IEquatable<Entity>
         public readonly ref T Get<T>()
         {
             var index = Unsafe.Add(ref ComponentIndexMap, Component<T>.ID.RawIndex) & GlobalWorldTables.IndexBits;
-            T[] buffer = UnsafeExtensions.UnsafeCast<T[]>(Unsafe.Add(ref Components, index).Buffer);
-            return ref buffer.UnsafeArrayIndex(Index);
+            return ref Unsafe.Add(ref Unsafe.Add(ref Components, index).DataReference<T>(), Index);
         }
 
         public readonly bool HasComponent<T>()

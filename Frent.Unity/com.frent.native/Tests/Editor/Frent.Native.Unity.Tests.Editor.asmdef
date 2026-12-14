@@ -1,0 +1,27 @@
+{
+    "name": "Frent.Native.Unity.Tests.Editor",
+    "rootNamespace": "Frent.Native.UnityBridge.EditorTests",
+    "references": [
+        "Frent.Native.Unity",
+        "Unity.Burst",
+        "Unity.Collections",
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": true,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll",
+        "Frent.Native.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

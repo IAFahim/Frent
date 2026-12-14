@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Frent master, compiled from the sources of the master worktree ($(FrentMasterDir), pinned to f7ded64 by
+    setup-master.sh) under a different assembly name, so it can be loaded next to the branch's Frent.dll.
+    Namespaces and type names are unchanged (Frent.World, ...). Only the bench adapter project
+    Frent.HeadToHead.FrentMasterBench references this assembly, so no source file ever sees both.
+    Settings mirror $(FrentMasterDir)/Frent/Frent.csproj (net10.0 only, no packaging).
+    Intermediate output stays under this folder; only the two generators build inside the master worktree.
+  -->
+  <PropertyGroup>
+    <AssemblyName>Frent.Master</AssemblyName>
+    <RootNamespace>Frent</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591;CS1573;CS1574;CS1584;CS1581;CS1580;CS0419;CS1711;CS1734</NoWarn>
+    <FrentMasterSrc>$(FrentMasterDir)/Frent</FrentMasterSrc>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="$(FrentMasterSrc)/**/*.cs" Exclude="$(FrentMasterSrc)/obj/**;$(FrentMasterSrc)/bin/**" />
+    <AdditionalFiles Include="$(FrentMasterSrc)/**/*.template" Exclude="$(FrentMasterSrc)/obj/**;$(FrentMasterSrc)/bin/**" />
+    <ProjectReference Include="$(FrentMasterDir)/Frent.Variadic.Generator/Frent.Variadic.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <Target Name="CheckFrentMasterDir" BeforeTargets="CollectPackageReferences;BeforeBuild">
+    <Error Condition="!Exists('$(FrentMasterSrc)/World.cs')" Text="Frent master sources not found at '$(FrentMasterSrc)'. Run Frent.HeadToHead/setup-master.sh or pass -p:FrentMasterDir=..." />
+  </Target>
+</Project>

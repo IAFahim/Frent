@@ -58,7 +58,7 @@ internal sealed class DeferredCapacityReservationTests
         var seed = world.Create(17);
         world.Create(true);
         var type = EntityType.EntityTypeOf([Component<int>.ID], []);
-        Assert.That(world.EntityTable[seed.EntityID].Archetype.EntityIDArray.Length, Is.EqualTo(1));
+        Assert.That(world.EntityTable[seed.EntityID].Archetype.Capacity, Is.EqualTo(1));
         Entity first = default, second = default;
 
         world.Query<bool>().Delegate<bool>((ref bool _) =>

@@ -1,0 +1,13 @@
+<!--
+  NativeAOT keeps field accessors for component types used through ComponentType<T> (Frent.Native annotates T), but not
+  for structs nested inside them. Serialization and prefab entity remapping find Entity and BlobAssetReference fields by
+  reflection, so a nested Frent struct needs its fields kept. This is what a game shipping on NativeAOT adds for its own
+  nested component structs too. (The test assembly itself is rooted in the csproj.)
+-->
+<Directives xmlns="http://schemas.microsoft.com/netfx/2013/01/metadata">
+  <Application>
+    <Assembly Name="Frent.Native">
+      <Type Name="Frent.Native.BlobAssetReference`1[[Frent.Native.Tests.SerBlobRoot,Frent.Native.Tests]]" Dynamic="Required All" />
+    </Assembly>
+  </Application>
+</Directives>

@@ -1,0 +1,22 @@
+<Project>
+  <!--
+    Shared settings for every project under Frent.HeadToHead/.
+    FrentMasterDir: the root of a checkout of Frent master (pinned to f7ded64 by setup-master.sh).
+    Override with:  dotnet build -p:FrentMasterDir=/abs/path   or the FRENT_MASTER_DIR environment variable.
+  -->
+  <PropertyGroup>
+    <FrentRepoDir>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..'))</FrentRepoDir>
+    <FrentMasterDir Condition="'$(FrentMasterDir)' == '' and '$(FRENT_MASTER_DIR)' != ''">$(FRENT_MASTER_DIR)</FrentMasterDir>
+    <FrentMasterDir Condition="'$(FrentMasterDir)' == ''">$(FrentRepoDir)/../frent-master</FrentMasterDir>
+    <FrentMasterDir>$([System.IO.Path]::GetFullPath('$(FrentMasterDir)'))</FrentMasterDir>
+
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsPackable>false</IsPackable>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <Optimize Condition="'$(Configuration)' == 'Release'">true</Optimize>
+  </PropertyGroup>
+</Project>

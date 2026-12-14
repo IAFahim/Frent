@@ -36,8 +36,8 @@ public partial class World : IDisposable
     private static int _nextWorldID = 1;
     #endregion
 
-    //entity ID -> entity metadata
-    internal Table<EntityLocation> EntityTable = new Table<EntityLocation>(256);
+    //entity ID -> entity metadata, in native memory (paged, never moves)
+    internal NativeEntityTable EntityTable;
 
     //archetype ID -> Archetype
     internal WorldArchetypeTableItem[] WorldArchetypeTable;
@@ -302,6 +302,7 @@ public partial class World : IDisposable
         UpdateDeferredCreationEntities = updateDeferredCreationEntities;
         WorldID = (ushort)Interlocked.Increment(ref _nextWorldID);
 
+        EntityTable = new NativeEntityTable(WorldID);
         GlobalWorldTables.Worlds[WorldID] = this;
 
         WorldArchetypeTable = new WorldArchetypeTableItem[GlobalWorldTables.ComponentTagLocationTable.Length];
@@ -320,7 +321,7 @@ public partial class World : IDisposable
     internal Entity CreateEntityFromLocation(EntityLocation entityLocation)
     {
         ref EntityLocation slot = ref FindNewEntityLocation(out int entityId);
-        slot.Archetype = entityLocation.Archetype;
+        slot.ArchetypeSlot = entityLocation.ArchetypeSlot;
         slot.Index = entityLocation.Index;
         slot.Flags = entityLocation.Flags;
 
@@ -363,7 +364,7 @@ public partial class World : IDisposable
 
         //read source buffers after reserving - the reservation may have resized them
         for (int i = 1; i < write.Length; i++)
-            Array.Copy(sourceLocation.Archetype.Components[i].Buffer, sourceLocation.Index, write[i].Buffer, eloc.Index, 1);
+            sourceLocation.Archetype.Components[i].CopyTo(sourceLocation.Index, in write[i], eloc.Index, 1);
 
         if (sourceLocation.HasFlag(EntityFlags.HasHadSparseComponents))
         {
@@ -500,8 +501,12 @@ public partial class World : IDisposable
         {
             archetype.ReleaseMetadata();
             temporaryCreationArchetype.ReleaseMetadata();
+            archetype.ReleaseNativeStorage();
+            temporaryCreationArchetype.ReleaseNativeStorage();
             throw new ObjectDisposedException(nameof(World));
         }
+        archetype.RegistrySlot = ArchetypeRegistry.Register(archetype);
+        temporaryCreationArchetype.RegistrySlot = ArchetypeRegistry.Register(temporaryCreationArchetype);
         bool enabled = !GlobalWorldTables.HasTag(archetype.ID, Tag<Disable>.ID);
         if (enabled)
             EnabledArchetypes.Push(archetype.ID);
@@ -711,11 +716,11 @@ public partial class World : IDisposable
 
         try
         {
-            Span<EntityLocation> tableItems = EntityTable.AsSpan();
-            for (int i = 0; i < tableItems.Length; i++)
+            int capacity = EntityTable.Capacity;
+            for (int i = 0; i < capacity; i++)
             {
-                ref EntityLocation item = ref tableItems[i];
-                if (item.Archetype is null)
+                ref EntityLocation item = ref EntityTable.UnsafeIndexNoResize(i);
+                if (!item.IsAlive)
                     continue;
                 DeleteEntity(new Entity(WorldID, item.Version, i), ref item);
             }
@@ -727,11 +732,18 @@ public partial class World : IDisposable
             {
                 pair.Archetype?.ReleaseMetadata();
                 pair.DeferredCreationArchetype?.ReleaseMetadata();
+                pair.Archetype?.ReleaseNativeStorage();
+                pair.DeferredCreationArchetype?.ReleaseNativeStorage();
+                if (pair.Archetype is not null)
+                    ArchetypeRegistry.Unregister(pair.Archetype.RegistrySlot);
+                if (pair.DeferredCreationArchetype is not null)
+                    ArchetypeRegistry.Unregister(pair.DeferredCreationArchetype.RegistrySlot);
             }
             foreach (ref var kinds in _associatedLinks.Span)
                 kinds.Dispose();
             _associatedLinks.Dispose();
             GlobalWorldTables.Worlds[WorldID] = null!;
+            EntityTable.Dispose();
             _queryDisposeCallbacks?.Invoke(WorldID);
             _queryDisposeCallbacks = null;
             _sharedCountdown.Dispose();

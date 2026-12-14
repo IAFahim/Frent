@@ -13,7 +13,7 @@ public sealed class UpdateRunner<TPredicate, TComp>(Delegate? f) : RunnerBase(f)
     where TPredicate : IFilterPredicate
     where TComp : IUpdate
 {
-    void IRunner.RunArchetypical(Array array, Archetype b, World world, int start, int length)
+    void IRunner.RunArchetypical(in ComponentStorageRecord array, Archetype b, World world, int start, int length)
     {
         // specialize no filter predicate:
         if (typeof(TPredicate) == typeof(NonePredicate))
@@ -90,7 +90,7 @@ public sealed class UpdateRunner<TPredicate, TComp, TArg>(Delegate? f) : RunnerB
     where TPredicate : IFilterPredicate
     where TComp : IUpdate<TArg>
 {
-    void IRunner.RunArchetypical(Array array, Archetype b, World world, int start, int length)
+    void IRunner.RunArchetypical(in ComponentStorageRecord array, Archetype b, World world, int start, int length)
     {
         using var argumentLease = ComponentSparseSet<TArg>.Borrow(world);
         // specialize no sparse components and filter predicates:

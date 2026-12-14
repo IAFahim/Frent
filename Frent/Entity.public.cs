@@ -1,4 +1,4 @@
-﻿using Frent.Collections;
+using Frent.Collections;
 using Frent.Core;
 using Frent.Core.Archetypes;
 using Frent.Core.Events;
@@ -35,10 +35,14 @@ partial struct Entity
     /// <returns><see langword="true"/> if the entity has a component of <typeparamref name="T"/>, otherwise <see langword="false"/>.</returns>
     public readonly bool Has<T>()
     {
-        ref EntityLocation entityLocation = ref AssertIsAlive(out World world);
         if (Component<T>.IsSparseComponent)
+        {
+            AssertIsAlive(out World world);
             return world.WorldSparseSetTable.UnsafeArrayIndex(Component<T>.SparseSetComponentIndex).Has(EntityID);
-        return entityLocation.Archetype.GetComponentIndex<T>() != 0;
+        }
+        ref EntityLocation entityLocation = ref AssertIsAlive();
+        byte[] map = ArchetypeRegistry.GetEntry(entityLocation.ArchetypeSlot).ComponentTagTable!;
+        return (map.UnsafeArrayIndex(Component<T>.ID.RawIndex) & GlobalWorldTables.IndexBits) != 0;
     }
 
     /// <summary>
@@ -117,22 +121,25 @@ partial struct Entity
     {
         //Total: 4x lookup
 
-        //2x
-        ref var lookup = ref AssertIsAlive(out var world);
-
         if (Component<T>.IsSparseComponent)
         {
+            AssertIsAlive(out var world);
             var set = world.WorldSparseSetTable.UnsafeArrayIndex(Component<T>.SparseSetComponentIndex);
             return ref UnsafeExtensions.UnsafeCast<ComponentSparseSet<T>>(set).GetExisting(EntityID);
         }
 
-        Archetype archetype = lookup.Archetype;
+        //2x (world-id directory, page) + the location
+        ref var lookup = ref AssertIsAlive();
 
-        int compIndex = archetype.GetComponentIndex<T>();
+        // the registry entry holds the archetype's index table and columns, so this is as many dependent loads as
+        // reading them from the archetype object
+        ref ArchetypeRegistry.Entry archetype = ref ArchetypeRegistry.GetEntry(lookup.ArchetypeSlot);
+
+        int compIndex = archetype.ComponentTagTable!.UnsafeArrayIndex(Component<T>.ID.RawIndex) & GlobalWorldTables.IndexBits;
 
         //2x
         //hardware trap
-        ComponentStorageRecord storage = archetype.Components.UnsafeArrayIndex(compIndex);
+        ComponentStorageRecord storage = archetype.Components!.UnsafeArrayIndex(compIndex);
         return ref storage.UnsafeIndex<T>(lookup.Index);
     }//2, 0
 
@@ -237,10 +244,7 @@ partial struct Entity
         if (compIndex == 0)
             goto doesntExist;
 
-        T[] storage = UnsafeExtensions.UnsafeCast<T[]>(
-            entityLocation.Archetype.Components.UnsafeArrayIndex(compIndex).Buffer);
-
-        value = new Ref<T>(storage, entityLocation.Index);
+        value = new Ref<T>(entityLocation.Archetype.Components.UnsafeArrayIndex(compIndex).AsSpan<T>(entityLocation.Archetype.Capacity), entityLocation.Index);
         return true;
 
     doesntExist:

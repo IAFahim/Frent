@@ -70,7 +70,9 @@ public static partial class QueryIterationExtensions
                 //use ref instead of span to avoid extra locals
                 ref T c1 = ref archetype.GetComponentDataReference<T>();
 
-                for (int i = 0; i < archetype.EntityCount; i++)
+                // hoisted: structural changes are deferred while iterating, so the row count cannot change
+                int rowCount = archetype.EntityCount;
+                for (int i = 0; i < rowCount; i++)
                 {
                     action.Run(ref c1);
 
@@ -109,7 +111,9 @@ public static partial class QueryIterationExtensions
 
             ref EntityIDOnly entity = ref archetype.GetEntityDataReference();
 
-            for (int i = 0; i < archetype.EntityCount; i++)
+            // hoisted: structural changes are deferred while iterating, so the row count cannot change
+            int rowCount = archetype.EntityCount;
+            for (int i = 0; i < rowCount; i++)
             {
                 int id = entity.ID;
                 ref Bitset sparseBits = ref (uint)i < (uint)bitset.Length
@@ -160,7 +164,9 @@ public static partial class QueryIterationExtensions
                     ref EntityIDOnly entity = ref archetype.GetEntityDataReference();
                     ref T c1 = ref archetype.GetComponentDataReference<T>();
 
-                    for (int i = 0; i < archetype.EntityCount; i++)
+                    // hoisted: structural changes are deferred while iterating, so the row count cannot change
+                    int rowCount = archetype.EntityCount;
+                    for (int i = 0; i < rowCount; i++)
                     {
                         action.Run(entity.ToEntity(world), ref c1);
 
@@ -202,7 +208,9 @@ public static partial class QueryIterationExtensions
 
             ref EntityIDOnly entity = ref archetype.GetEntityDataReference();
 
-            for (int i = 0; i < archetype.EntityCount; i++)
+            // hoisted: structural changes are deferred while iterating, so the row count cannot change
+            int rowCount = archetype.EntityCount;
+            for (int i = 0; i < rowCount; i++)
             {
                 int id = entity.ID;
                 ref Bitset sparseBits = ref (uint)i < (uint)bitset.Length

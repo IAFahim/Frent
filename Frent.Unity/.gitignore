@@ -1,0 +1,8 @@
+# The root .gitignore ignores "*~" (editor backups); Unity package samples live in "Samples~" folders.
+!com.frent.native/Samples~/
+!com.frent.views/Samples~/
+# The root .gitignore ignores "*.meta"; Unity must write .meta files for package assets, and an
+# immutable (Git URL) install ignores assets without one, so they are committed here.
+!*.meta
+# Unity 7 writes an MSBuild project next to each asmdef of a local package.
+*.gen.csproj
