@@ -179,6 +179,10 @@ public interface IEnableableComponent { }      // marker: a component (data or t
 //            CountDisabled(type), GetEnableBits(type); ChunkEntityEnumerator(useMask, mask, count).NextEntityIndex / NextRun
 // QueryBuilder/QueryDesc: With (enabled), Without (absent or disabled), WithAny (one enabled), WithDisabled (present and
 //            disabled), WithPresent (present, either state), WithOptions(QueryOptions.IgnoreEnabledState)
+// ---- Change filters (Unity: WithChangeFilter, SetChangedVersionFilter, LastSystemVersion)
+// QueryBuilder/QueryDesc: WithChangeFilter<T>() / (type); ChangeFilterCount, GetChangeFilter(i)
+// NativeQuery: ChangeVersion, WithChangeVersion(uint since) (copy of the handle), HasChangeFilter, DidChunkChange(in chunk)
+// SystemContext: uint LastSystemVersion (world version when the system last finished; the scheduler bumps per system)
 // NativeQuery: CalculateEntityCount/ChunkCount filter rows; ...WithoutFiltering variants count archetype rows; IsEmpty
 
 // ---- Dynamic buffers (Unity: IBufferElementData, DynamicBuffer<T>, BufferLookup<T>)
@@ -369,6 +373,20 @@ This section records the choices made while implementing the contract above. See
 * **Change versions**: structural changes, `SetComponent`, `ForEach`/`ForEachWithEntity` (for the columns they pass by ref),
   `ComponentLookup.SetComponent` and `ChunkView.MarkChanged` bump versions. `GetComponent` (ref), the lookup indexer and
   `ChunkView.GetComponents` do not; call `MarkChanged` after writing through raw pointers.
+* **Change filters**: `QueryData` keeps the change-filter type list; the version to compare against lives on the
+  `NativeQuery` handle (`_changeVersion`, 4 bytes; the handle is 24 bytes), so one cached query serves many users.
+  `EnableOps.Resolve(q, a, f, since)` adds the archetype's change-filter columns to the `ArchFilter` (none present = the
+  archetype never passes), and `Evaluate` checks them first: a chunk passes when some column's version `v` has
+  `(int)(v - since) > 0`, otherwise it returns 0 before any bitset work; with no enable constraints a passing chunk runs
+  the plain loop. `HasFilter` is true for every archetype of a change-filtered query, so counts, ForEach, the parallel
+  bodies (which carry `Since`) and bulk ops all go through `Resolve`/`Evaluate`. Chunk jobs (`RunChunks`,
+  `ScheduleParallel(IChunkJob)`, `ChunkIterator`) skip rejected chunks with `WorldOps.ChunkPassesChange` and keep the
+  flat-list index. Bulk add/remove by a change-filtered query classifies every archetype and collects the passing
+  entities of partial ones before the first move, since a move marks the chunk it lands in and could otherwise make
+  rows of a later archetype pass. The scheduler bumps `GlobalVersion` (CAS, skipping 0) when each system finishes and
+  records `bumped - 1` as that system's `LastSystemVersion`: its own writes are not newer, everything written later is.
+  Concurrent systems never write a type another one reads, so the race between a concurrent write and a bump cannot
+  hide a change from a reader that declared the type.
 * **Job-callable vs main-thread**: everything that takes a `ComponentType` is pointer-only. Generic overloads that do not
   (e.g. `NativeWorld.GetComponent<T>(e)`, `ECB.AddComponent<T>(e, value)`) read `ComponentType<T>` and are main-thread /
   .NET only. Extra untyped members: `HasComponent(Entity, ComponentType)`, `GetComponentPtr`, `AddComponent(Entity,

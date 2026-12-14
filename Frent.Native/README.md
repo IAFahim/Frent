@@ -244,6 +244,34 @@ ecb.SetSharedComponent(e, new Team { Id = 5 });            // command buffers an
 * Value changes are structural: the store and the archetype graph grow only on the main thread (world calls, command
   buffer playback, filter changes); jobs read values without locks.
 
+## Change filters
+
+Every chunk keeps one change version per column. A query with a change filter skips the chunks whose filtered columns
+were not written after a version you give it. The version lives on the query handle, so many users of one cached query
+can each keep their own.
+
+```csharp
+var moved = world.Query().With<Position>().WithChangeFilter<Position>().Build();
+uint since = world.GlobalVersion;
+world.IncrementVersion();
+// ... systems and jobs write Position ...
+moved.WithChangeVersion(since).ForEach<Redraw, Position>(ref redraw);   // only chunks whose Position column changed
+```
+
+* A chunk passes when at least one of the query's change-filter columns has a version newer than the handle's
+  `ChangeVersion` (wrap-around safe). An archetype that has none of the change-filter types never passes.
+* Writes that mark a column: structural changes and creation (every column of the destination chunk), `SetComponent`,
+  `ForEach` and the parallel ForEach variants (the columns they pass by ref), `ComponentLookup` writes, command buffer
+  `SetComponent`, `SetComponentEnabled` and `ChunkView.MarkChanged`. A `ref` from `GetComponent` or a raw column pointer
+  does not mark; call `MarkChanged` after such writes.
+* `ForEach`, `ForEachWithEntity`, every `ScheduleParallel*` variant, `RunChunks`, `GetChunkIterator`, the counts,
+  `IsEmpty`, `DestroyAll` and bulk add or remove by query skip rejected chunks. Chunk jobs keep their flat-list chunk
+  index. `GetChunk(i)` does not filter; a job can call `query.DidChunkChange(chunk)`.
+* It combines with enableable components: a row passes when its chunk passes the change filter and the row passes the
+  enabled-state filters.
+* In a system, use `query.WithChangeVersion(ctx.LastSystemVersion)` to see what changed since the system last ran (see
+  Systems).
+
 ## Parallel jobs and command buffers
 
 `ScheduleParallel`, `ScheduleParallelForEach`, `ScheduleParallelForEachWithEntity` and `NativeJobs.ParallelFor` flatten
@@ -302,7 +330,8 @@ systems.Add(new ReapSystem { Query = living }, SystemDesc.FromQuery(living.Desc)
 systems.Run(world);   // the two run at the same time; then each system's command buffer plays back in order
 ```
 
-* `SystemDesc.FromQuery` reads every type in the query's All and Any lists. `Write<T>()` upgrades a type to written.
+* `SystemDesc.FromQuery` reads every type in the query's All, Any, Disabled, Present and change-filter lists, plus its
+  enableable None types. `Write<T>()` upgrades a type to written.
   `After(id)` adds an explicit order. `Exclusive()` makes a system run alone.
 * Each system gets its own command buffer in `ctx.CommandBuffer`. The buffers play back after the run in registration
   order, so the result is the same as running the systems one by one.
@@ -313,6 +342,10 @@ systems.Run(world);   // the two run at the same time; then each system's comman
   `JobHandle`s.
 * Create queries before the run. Make structural changes through the command buffer, or directly only in an exclusive
   system. The scheduler refreshes query caches before the run and after each exclusive system.
+* `ctx.LastSystemVersion` is the world version when the system last finished (0 before its first run). The scheduler
+  advances `GlobalVersion` after every system, so `query.WithChangeVersion(ctx.LastSystemVersion)` sees exactly what
+  other systems, the main thread and command buffer playback wrote since then, and not the system's own earlier writes.
+  Keep change-filtered types in the system's reads (`FromQuery` does), so their writers run before or after it.
 
 ## Prefabs, singletons and blob assets
 
@@ -510,7 +543,7 @@ r.Blobs.Dispose();   // after the entities that use the loaded blobs are gone (e
 | `EntityQuery`, `EntityQueryBuilder` | `NativeQuery`, `QueryBuilder` / `QueryDesc` (All, None, Any, Disabled, Present) |
 | `IJobEntity` / `SystemAPI.Query` foreach | `IJobEntity` with Frent.Native.Generator (any number of parameters), or `IForEach<T1..T4>`, `IForEachWithEntity<T1..T4>` with `query.ForEach` |
 | `IJobChunk` | `IChunkJob` with `query.RunChunks` / `query.ScheduleParallel` |
-| Change filters (`DidChange`, `SetChangedVersionFilter`) | `ChunkView.DidChange(type, sinceVersion)`, `MarkChanged`, `world.GlobalVersion` |
+| Change filters (`WithChangeFilter`, `DidChange`, `LastSystemVersion`) | `QueryBuilder.WithChangeFilter<T>()` with `query.WithChangeVersion(v)`, `ChunkView.DidChange(type, v)`, `MarkChanged`, `SystemContext.LastSystemVersion` |
 | `ComponentLookup<T>` | `ComponentLookup<T>` |
 | `EntityCommandBuffer`, `.AsParallelWriter()` with sort keys | `EntityCommandBuffer`, `.AsParallelWriter()` with sort keys |
 | `ISystem`, system groups, `JobHandle` dependencies | `ISystem`, `SystemDesc`, `SystemScheduler`, `DependencyHandle` |
@@ -723,7 +756,9 @@ by reading `ComponentType<T>.Value` once on the main thread.
 * Shared components: values are never released before the world is disposed (no reference counts), and every value an
   entity holds costs at least one chunk. At most two value filters per query. Only unmanaged values, compared bytewise.
   `ComponentLookup<T>` and `ForEach` do not read shared values; use the world or `ChunkView`.
-* There is no per-entity change filter, only per-chunk per-column versions. Queries have no built-in change or order filters.
+* There is no per-entity change filter, only per-chunk per-column versions (as in Unity). Queries have no order filter.
+  Bulk add, remove and destroy on a change-filtered query whose chunks do not all pass move the passing entities one at a
+  time.
 * Queries and archetypes are never freed before the world is disposed. Empty chunks are pooled until `TrimFreeChunks()`.
 * `ScheduleParallel` on the `netstandard2.1` build allocates one small object per helper thread, through the
   `WaitCallback` overload. The `net8.0` and `net10.0` builds do not allocate.

@@ -22,6 +22,12 @@ namespace Frent.Native
     /// do not call <see cref="NativeWorld.IncrementVersion"/> from a non-exclusive system. Query caches are refreshed before
     /// the run and after each exclusive system, so systems running at the same time only read shared queries.
     /// </para>
+    /// <para>
+    /// Change versions: the scheduler bumps <see cref="NativeWorld.GlobalVersion"/> each time a system finishes and hands
+    /// every system its <see cref="SystemContext.LastSystemVersion"/>, so <c>query.WithChangeVersion(ctx.LastSystemVersion)</c>
+    /// sees exactly the chunks written since the system last ran. Declare change-filtered types as reads
+    /// (<see cref="SystemDesc.ReadQuery"/> does), so their writers run strictly before or after the system.
+    /// </para>
     /// </summary>
     public sealed unsafe class SystemScheduler : IDisposable
     {
@@ -43,6 +49,7 @@ namespace Frent.Native
         private int _descCapacity;
         private SystemGraphData* _graph;
         private int _generation;
+        private uint[] _lastVersion = new uint[8]; // per system: the world version when it last finished
 
         // run state (guarded by _lock)
         private readonly object _lock = new object();
@@ -88,6 +95,7 @@ namespace Frent.Native
             }
             _descs[index] = desc;
             _systems.Add(new Box<T> { System = system });
+            if (index == _lastVersion.Length) Array.Resize(ref _lastVersion, index * 2);
             _buffers.Add(EntityCommandBuffer.Create(_allocator));
             FreeGraph();
             return new SystemId(index);
@@ -283,6 +291,7 @@ namespace Frent.Native
                             _graph->DepStart[sys + 1] - _graph->DepStart[sys], _generation),
                         CommandBuffer = _buffers[sys],
                         Options = _options,
+                        LastSystemVersion = _lastVersion[sys],
                     };
                     _systems[sys].Update(ref ctx);
                     // an exclusive system may have changed the structure; refresh before its successors start
@@ -303,6 +312,9 @@ namespace Frent.Native
                     }
                     else
                     {
+                        // writes after this point (successors, other systems, the main thread, playback) carry a newer
+                        // version than the one this system filters with next run
+                        _lastVersion[sys] = AdvanceVersion(_world._data) - 1;
                         Volatile.Write(ref _graph->Done[sys], _generation);
                         _finished++;
                         for (int k = _graph->SuccStart[sys]; k < _graph->SuccStart[sys + 1]; k++)
@@ -327,6 +339,18 @@ namespace Frent.Native
                     Monitor.PulseAll(_lock);
                 }
                 if (newlyReady > 1) KickHelpers(reserve: 1); // this thread takes one; helpers for the rest
+            }
+        }
+
+        /// <summary>Atomically bumps the world's version (skipping 0) and returns the new value.</summary>
+        private static uint AdvanceVersion(WorldData* w)
+        {
+            int* v = (int*)&w->GlobalVersion;
+            while (true)
+            {
+                int old = Volatile.Read(ref *v);
+                int next = old + 1 == 0 ? 1 : old + 1;
+                if (Interlocked.CompareExchange(ref *v, next, old) == old) return (uint)next;
             }
         }
 

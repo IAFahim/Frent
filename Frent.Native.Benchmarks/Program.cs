@@ -1,7 +1,7 @@
-// Frent.Native.Benchmarks - BenchmarkDotNet suite for Frent.Native's chunk and shared components.
+// Frent.Native.Benchmarks - BenchmarkDotNet suite for Frent.Native's chunk components, shared components and change filters.
 // Usage (from the repo root):
 //   dotnet run -c Release --project Frent.Native.Benchmarks -- --filter '*Chunk*'
-//   dotnet run -c Release --project Frent.Native.Benchmarks -- --filter '*Chunk*' --job short
+//   dotnet run -c Release --project Frent.Native.Benchmarks -- --filter '*ChangeFilter*' --job short
 //   dotnet run -c Release --project Frent.Native.Benchmarks -- --list flat
 using BenchmarkDotNet.Running;
 

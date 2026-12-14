@@ -158,6 +158,7 @@ namespace Frent.Native
     {
         private void* _world;
         private void* _query;
+        private uint _changeVersion;
 
         public readonly bool IsCreated => throw new NotImplementedException();
         public readonly QueryDesc Desc => throw new NotImplementedException();
@@ -375,6 +376,7 @@ namespace Frent.Native
         public DependencyHandle Dependency;
         public EntityCommandBuffer CommandBuffer;
         public ScheduleOptions Options;
+        public uint LastSystemVersion;
     }
 
     public interface ISystem { void Update(ref SystemContext context); }

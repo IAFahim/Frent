@@ -1300,7 +1300,7 @@ namespace Frent.Native
         /// Entities that already have it (add) keep their archetype; their value is overwritten when
         /// <paramref name="value"/> is not null, like a per-entity add of a present component.
         /// </summary>
-        public static void ChangeComponentForQuery(WorldData* w, QueryData* q, ComponentType type, void* value, bool add)
+        public static void ChangeComponentForQuery(WorldData* w, QueryData* q, uint since, ComponentType type, void* value, bool add)
         {
             if (type.TypeIndex <= 0) throw new ArgumentException("Invalid component type (TypeIndex 0).");
             if (type.IsBuffer && value != null) ThrowBufferValue();
@@ -1315,6 +1315,14 @@ namespace Frent.Native
             byte* scratch = stackalloc byte[EnableOps.ScratchBytes];
             var filter = (ArchFilter*)scratch;
             var mask = (ulong*)Mem.AlignUp8(scratch + sizeof(ArchFilter));
+            if (q->ChangeCount != 0)
+            {
+                // moves mark the chunks they land in, which could make a later archetype's untouched rows pass the change
+                // filter: decide what passes before anything moves
+                try { ChangeComponentForChangeFiltered(w, q, since, snapshot, n, filter, mask, type, value, add); }
+                finally { Mem.Free(w->Allocator, snapshot, bytes); }
+                return;
+            }
             try
             {
                 for (int i = 0; i < n; i++)
@@ -1323,10 +1331,11 @@ namespace Frent.Native
                     if (a->EntityCount == 0) continue;
                     if (HasFilter(q, a))
                     {
-                        EnableOps.Resolve(q, a, filter);
+                        EnableOps.Resolve(q, a, filter, since);
                         if (!AllRowsPass(a, filter, mask))
                         {
-                            // some rows are filtered out by their enabled state: change the passing entities one by one
+                            // some rows are filtered out (enabled state, or chunks the change filter rejects): change the
+                            // passing entities one by one
                             ForEachPassing(w, a, filter, mask, type, value, add ? 1 : 2);
                             continue;
                         }
@@ -1347,6 +1356,72 @@ namespace Frent.Native
             finally
             {
                 Mem.Free(w->Allocator, snapshot, bytes);
+            }
+        }
+
+        /// <summary>
+        /// <see cref="ChangeComponentForQuery"/> for a query with a change filter: classifies every archetype (all rows pass,
+        /// none, some) and collects the passing entities of the partial ones before the first move, then moves the
+        /// archetypes that pass whole in bulk and the collected entities one by one.
+        /// </summary>
+        private static void ChangeComponentForChangeFiltered(WorldData* w, QueryData* q, uint since, ArchetypeData** snapshot, int n,
+            ArchFilter* filter, ulong* mask, ComponentType type, void* value, bool add)
+        {
+            long total = 0;
+            for (int i = 0; i < n; i++) total += snapshot[i]->EntityCount;
+            long listBytes = Math.Max(1, total) * sizeof(Entity);
+            long kindBytes = n;
+            var list = (Entity*)Mem.Alloc(w->Allocator, listBytes);
+            var kind = (byte*)Mem.AllocZeroed(w->Allocator, kindBytes);
+            try
+            {
+                int count = 0;
+                for (int i = 0; i < n; i++)
+                {
+                    ArchetypeData* a = snapshot[i];
+                    if (a->EntityCount == 0) continue;
+                    EnableOps.Resolve(q, a, filter, since);
+                    if (AllRowsPass(a, filter, mask)) { kind[i] = 1; continue; }
+                    for (int ci = 0; ci < a->ChunkCount; ci++)
+                    {
+                        ChunkHeader* c = a->Chunks[ci];
+                        int r = EnableOps.Evaluate(filter, a, c, mask);
+                        if (r == 0) continue;
+                        int* ents = (int*)((byte*)c + a->EntityOffset);
+                        for (int row = 0; row < c->Count; row++)
+                        {
+                            if (r > 0 && !EnableOps.Get(mask, row)) continue;
+                            int idx = ents[row];
+                            list[count++] = new Entity(idx, w->Entities[idx].Version);
+                        }
+                    }
+                }
+                for (int i = 0; i < n; i++)
+                {
+                    if (kind[i] == 0) continue;
+                    ArchetypeData* a = snapshot[i];
+                    if (a->EntityCount == 0) continue;
+                    bool has = OffsetOf(a, type.TypeIndex) >= 0;
+                    if (add)
+                    {
+                        if (has) FillColumn(w, a, type, value);
+                        else MoveAllInArchetype(w, a, GetAddEdge(w, a, type), value);
+                    }
+                    else if (has)
+                    {
+                        MoveAllInArchetype(w, a, GetRemoveEdge(w, a, type), null);
+                    }
+                }
+                for (int i = 0; i < count; i++)
+                {
+                    if (add) AddComponent(w, list[i], type, value);
+                    else RemoveComponent(w, list[i], type);
+                }
+            }
+            finally
+            {
+                Mem.Free(w->Allocator, kind, kindBytes);
+                Mem.Free(w->Allocator, list, listBytes);
             }
         }
 
@@ -1397,8 +1472,8 @@ namespace Frent.Native
             }
         }
 
-        /// <summary>Destroys every entity matching the query (respecting enabled-state filters).</summary>
-        public static void DestroyForQuery(WorldData* w, QueryData* q)
+        /// <summary>Destroys every entity matching the query (respecting enabled-state and change filters).</summary>
+        public static void DestroyForQuery(WorldData* w, QueryData* q, uint since)
         {
             UpdateMatches(w, q);
             byte* scratch = stackalloc byte[EnableOps.ScratchBytes];
@@ -1410,7 +1485,7 @@ namespace Frent.Native
                 if (a->EntityCount == 0) continue;
                 if (HasFilter(q, a))
                 {
-                    EnableOps.Resolve(q, a, filter);
+                    EnableOps.Resolve(q, a, filter, since);
                     if (!AllRowsPass(a, filter, mask))
                     {
                         ForEachPassing(w, a, filter, mask, default, null, 3);
@@ -1496,6 +1571,7 @@ namespace Frent.Native
                 if (!ignore && IsEnableable(t)) q->HasEnableableAny = 1;
             }
             if (excludePrefab) q->None[w->PrefabTypeIndex >> 6] |= 1UL << (w->PrefabTypeIndex & 63);
+            for (int i = 0; i < desc.ChangeFilterCount; i++) q->ChangeType[q->ChangeCount++] = desc.GetChangeFilter(i);
             q->HasAny = desc.AnyCount > 0 ? 1 : 0;
             q->FlatStructureVersion = -1;
             return q;
@@ -1510,10 +1586,29 @@ namespace Frent.Native
             q->FilterCount++;
         }
 
-        /// <summary>True when the query checks enable bits of some row of <paramref name="a"/> (some chunk may still pass whole).</summary>
+        /// <summary>
+        /// True when the query filters chunks or rows of <paramref name="a"/>: enable bits, or a change filter (some chunk may
+        /// still pass whole).
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool HasFilter(QueryData* q, ArchetypeData* a)
-            => (q->FilterCount | q->HasEnableableAny) != 0 && a->EnableableCount != 0;
+            => q->ChangeCount != 0 || ((q->FilterCount | q->HasEnableableAny) != 0 && a->EnableableCount != 0);
+
+        /// <summary>
+        /// Job-callable: true when the chunk passes the query's change filter against <paramref name="since"/>: one of the
+        /// change-filter columns the archetype has changed after it (wrap-around safe). True without a change filter.
+        /// </summary>
+        public static bool ChunkPassesChange(QueryData* q, ArchetypeData* a, ChunkHeader* c, uint since)
+        {
+            if (q->ChangeCount == 0) return true;
+            uint* versions = (uint*)((byte*)c + ChunkHeader.VersionsOffset);
+            for (int i = 0; i < q->ChangeCount; i++)
+            {
+                int col = ColumnOf(a, q->ChangeType[i]);
+                if (col >= 0 && (int)(versions[col] - since) > 0) return true;
+            }
+            return false;
+        }
 
         public static void FreeQuery(WorldData* w, QueryData* q)
         {
