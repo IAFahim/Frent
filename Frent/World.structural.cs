@@ -84,7 +84,7 @@ partial class World
         // displacedEntityLocation.Archetype = currentLookup.Archetype;
         displacedEntityLocation.Index = row;
 
-        currentLookup.Archetype = destination;
+        currentLookup.ArchetypeSlot = destination.RegistrySlot;
         currentLookup.Index = nextLocation.Index;
     }
 
@@ -142,15 +142,15 @@ partial class World
         }
         EntityIDOnly replacedEntity = currentLookup.Archetype!.DeleteEntity(this, currentLookup.Index);
 
-        Debug.Assert(replacedEntity.ID < EntityTable._buffer.Length);
-        Debug.Assert(entity.EntityID < EntityTable._buffer.Length);
+        Debug.Assert(replacedEntity.ID < EntityTable.Capacity);
+        Debug.Assert(entity.EntityID < EntityTable.Capacity);
 
         currentLookup = ref EntityTable.UnsafeIndexNoResize(entity.EntityID);
         ref var replaced = ref EntityTable.UnsafeIndexNoResize(replacedEntity.ID);
         replaced.Index = currentLookup.Index;
         // replaced.Archetype = currentLookup.Archetype;
 
-        currentLookup.Archetype = null!;
+        currentLookup.ArchetypeSlot = 0;
         currentLookup.Version++;
 
         if (currentLookup.Version != ushort.MaxValue)

@@ -81,7 +81,8 @@ internal unsafe struct ArchetypeHeader
 
     internal void ResizeEntities(int newCapacity)
     {
-        Entities = (EntityIDOnly*)NativeAlloc.Realloc(Entities,
+        // rows past Count are always written before they are read
+        Entities = (EntityIDOnly*)NativeAlloc.ReallocUninitialized(Entities,
             (nuint)Capacity * (nuint)sizeof(EntityIDOnly),
             (nuint)newCapacity * (nuint)sizeof(EntityIDOnly));
         Capacity = newCapacity;

@@ -5,8 +5,8 @@ namespace Frent;
 partial class World
 {
     /// <summary>
-    /// Takes a <see cref="NativeEntityLookup"/> snapshot of where every entity of this world lives, for random access
-    /// to unmanaged components from jobs. Main thread only. Dispose it before the world.
+    /// Returns a <see cref="NativeEntityLookup"/> over this world's live entity table, for random access to unmanaged
+    /// components from jobs. O(1), allocates nothing, and stays usable until the world is disposed.
     /// </summary>
     /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
     public NativeEntityLookup CreateNativeEntityLookup()

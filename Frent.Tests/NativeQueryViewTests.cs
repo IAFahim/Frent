@@ -1,4 +1,4 @@
-using Frent.Components;
+﻿using Frent.Components;
 using Frent.Core;
 using Frent.Systems;
 using Frent.Unmanaged;
@@ -423,14 +423,75 @@ internal unsafe class NativeQueryViewTests
     }
 
     [Test]
-    public void Lookup_InvalidatedByStructuralChange()
+    public void Lookup_ReadsLiveTableAcrossStructuralChanges()
     {
         using World world = new();
         Entity a = world.Create(new Health(1));
         using NativeEntityLookup lookup = world.CreateNativeEntityLookup();
+        NativeComponentLookup<Health> health = lookup.GetComponentLookup<Health>();
+        NativeComponentLookup<Position> position = lookup.GetComponentLookup<Position>();
         Assert.That(lookup.IsValid(), Is.True);
-        a.Add(new Position(0, 0));
+        Assert.That(position.HasComponent(a), Is.False);
+
+        // archetype move: the lookup follows the entity to its new row
+        a.Add(new Position(3, 4));
+        Assert.That(lookup.IsValid(), Is.True);
+        Assert.That(position[a].X, Is.EqualTo(3));
+        Assert.That(health[a].Value, Is.EqualTo(1));
+
+        // entities created after the lookup, enough to grow the entity table by several pages
+        var later = new List<Entity>();
+        for (int i = 0; i < 20_000; i++)
+            later.Add(world.Create(new Health(i)));
+        for (int i = 0; i < later.Count; i += 997)
+            Assert.That(health[later[i]].Value, Is.EqualTo(i));
+
+        // a deleted entity and a recycled id with a new version
+        a.Delete();
+        Assert.That(lookup.Exists(a), Is.False);
+        Entity recycled = world.Create(new Health(77));
+        Assert.That(recycled.EntityID, Is.EqualTo(a.EntityID));
+        Assert.That(health.HasComponent(a), Is.False);
+        Assert.That(health[recycled].Value, Is.EqualTo(77));
+    }
+
+    [Test]
+    public void Lookup_SeesDeferredCreationsAndResolution()
+    {
+        using World world = new();
+        Entity seed = world.Create(new Health(5));
+        using NativeEntityLookup lookup = world.CreateNativeEntityLookup();
+        NativeComponentLookup<Health> health = lookup.GetComponentLookup<Health>();
+        Entity deferred = default;
+        Entity deferredOther = default;
+        world.Query<Health>().Delegate((ref Health _) =>
+        {
+            // one row that spills into the deferred creation buffer, one in a brand new archetype
+            deferred = world.Create(new Health(9));
+            deferredOther = world.Create(new Health(10), new Position(1, 2));
+            Assert.That(health[deferred].Value, Is.EqualTo(9));
+            Assert.That(health[deferredOther].Value, Is.EqualTo(10));
+        });
+        Assert.That(health[deferred].Value, Is.EqualTo(9));
+        Assert.That(health[deferredOther].Value, Is.EqualTo(10));
+        Assert.That(lookup.GetComponentLookup<Position>()[deferredOther].Y, Is.EqualTo(2));
+        Assert.That(health[seed].Value, Is.EqualTo(5));
+    }
+
+    [Test]
+    public void Lookup_IsInvalidAfterWorldDispose()
+    {
+        World world = new();
+        Entity e = world.Create(new Health(1));
+        NativeEntityLookup lookup = world.CreateNativeEntityLookup();
+        NativeComponentLookup<Health> health = lookup.GetComponentLookup<Health>();
+        Assert.That(lookup.IsValid(), Is.True);
+        world.Dispose();
         Assert.That(lookup.IsValid(), Is.False);
+        Assert.That(lookup.Exists(e), Is.False);
+        Assert.That(health.GetPointer(e) == null, Is.True);
+        lookup.Dispose();
+        Assert.That(lookup.IsCreated, Is.False);
     }
 
     [Test]

@@ -157,7 +157,8 @@ internal sealed unsafe class ComponentBufferManager<TComponent> : ComponentBuffe
             void* current = buffer.Native == ComponentStorageRecord.EmptyColumn ? null : buffer.Native;
             if (current == null)
                 oldSize = 0;
-            void* next = NativeAlloc.Realloc(current, (nuint)oldSize * elementSize, (nuint)size * elementSize);
+            // rows past the live count are always written before they are read, so the new tail is not zeroed
+            void* next = NativeAlloc.ReallocUninitialized(current, (nuint)oldSize * elementSize, (nuint)size * elementSize);
             buffer.Native = next == null ? ComponentStorageRecord.EmptyColumn : next;
             return;
         }

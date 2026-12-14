@@ -16,6 +16,10 @@ unsafe partial class Archetype(ArchetypeID archetypeID, ComponentStorageRecord[]
     // The header address is stable for the archetype's lifetime; unmanaged code (Burst jobs) reads it directly.
     internal readonly ArchetypeHeader* Header = ArchetypeHeader.Allocate(archetypeID, components, isTempCreateArchetype, isTempCreateArchetype ? 0 : 1);
 
+    //4
+    // ArchetypeRegistry slot; what EntityLocation stores instead of a reference to this archetype. 0 until the world registers it.
+    internal int RegistrySlot;
+
     //8
     //information for tag existence & component index per id
     //updated by static methods

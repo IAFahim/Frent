@@ -1,4 +1,4 @@
-using Frent.Core;
+﻿using Frent.Core;
 using Frent.Systems;
 using Frent.Tests.Helpers;
 using System.Runtime.CompilerServices;
@@ -52,13 +52,39 @@ internal class WorldTests
     }
 
     [Test]
+    public void EntityLocation_IsTwelveBlittableBytes()
+    {
+        Assert.That(Unsafe.SizeOf<EntityLocation>(), Is.EqualTo(12));
+        Assert.That(RuntimeHelpers.IsReferenceOrContainsReferences<EntityLocation>(), Is.False);
+    }
+
+    [Test]
+    public void EntityTable_RefsSurviveGrowthAndGcHeapHoldsNoTable()
+    {
+        using World world = new();
+        Entity first = world.Create(1);
+        ref EntityLocation location = ref world.EntityTable[first.EntityID];
+        long gcBefore = GC.GetAllocatedBytesForCurrentThread();
+        world.EnsureCapacity(EntityType.EntityTypeOf([Component<int>.ID], []), 50_000);
+        for (int i = 0; i < 50_000; i++)
+            world.Create(i);
+        // the table grew by many pages, but the first page did not move
+        Assert.That(GC.GetAllocatedBytesForCurrentThread() - gcBefore, Is.LessThan(64 * 1024));
+        Assert.That(location.Version, Is.EqualTo(first.EntityVersion));
+        Assert.That(Unsafe.AreSame(ref location, ref world.EntityTable[first.EntityID]), Is.True);
+        first.Add(2L);
+        Assert.That(location.Archetype, Is.SameAs(world.EntityTable[first.EntityID].Archetype));
+        Assert.That(location.Archetype.ComponentTypeCount, Is.EqualTo(2));
+    }
+
+    [Test]
     public void EnsureCapacityGeneric_Allocates()
     {
         const int EntitiesToAllocate = 1000;
     
         using World world = new();
     
-        // Unmanaged component columns and entity rows live in native memory; the entity table is still on the GC heap.
+        // Unmanaged component columns, entity rows and the entity table all live in native memory.
         GC.Collect();
         GC.WaitForPendingFinalizers();
         Memory.Record();
@@ -66,8 +92,8 @@ internal class WorldTests
         long nativeBefore = Frent.Core.Memory.NativeAlloc.LiveBytes;
         world.EnsureCapacity(EntityType.EntityTypeOf([Component<int>.ID, Component<long>.ID], []), EntitiesToAllocate);
         world.Create<int, long>(default, default).Delete();
-        Memory.AllocatedAtLeast(EntitiesToAllocate * Unsafe.SizeOf<EntityLocation>());
-        Assert.That(Frent.Core.Memory.NativeAlloc.LiveBytes - nativeBefore, Is.GreaterThanOrEqualTo(EntitiesToAllocate * (sizeof(int) + sizeof(long))));
+        Assert.That(Frent.Core.Memory.NativeAlloc.LiveBytes - nativeBefore,
+            Is.GreaterThanOrEqualTo(EntitiesToAllocate * (sizeof(int) + sizeof(long) + Unsafe.SizeOf<EntityLocation>())));
 
         Memory.Record();
         for (int i = 0; i < EntitiesToAllocate - 1; i++) 

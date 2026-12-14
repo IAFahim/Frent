@@ -134,7 +134,7 @@ internal sealed unsafe partial class Archetype
         if (header->Capacity == index)
             Resize(header->Capacity * 2);
 
-        entityLocation.Archetype = this;
+        entityLocation.ArchetypeSlot = RegistrySlot;
         entityLocation.Index = index;
         entityLocation.Flags = flags;
         Unsafe.SkipInit(out entityLocation.Version);
@@ -168,7 +168,7 @@ internal sealed unsafe partial class Archetype
         {//hot path: we have space and can directly place into existing array
             writeStorage = Components;
             entityLocation.Index = futureSlot;
-            entityLocation.Archetype = this;
+            entityLocation.ArchetypeSlot = RegistrySlot;
             entityLocation.Flags = default;
             inserted = this;
             return ref Header->Entities[futureSlot];
@@ -187,7 +187,7 @@ internal sealed unsafe partial class Archetype
     {
         //we need to place into temp buffers
         entityLocation.Index = temporarySlot;
-        entityLocation.Archetype = deferredCreationArchetype;
+        entityLocation.ArchetypeSlot = deferredCreationArchetype.RegistrySlot;
         entityLocation.Flags = default;
 
         Debug.Assert(entityLocation.Index >= 0);
@@ -258,11 +258,11 @@ internal sealed unsafe partial class Archetype
 
         EntityIDOnly* entities = Header->Entities;
         int entitiesLength = Header->Capacity;
-        var table = world.EntityTable._buffer;
+        int slot = RegistrySlot;
         for (int i = previousComponentCount; i < entitiesLength && i < NextComponentIndex; i++)
         {
-            ref var entityLocationToResolve = ref table.UnsafeArrayIndex(entities[i].ID);
-            entityLocationToResolve.Archetype = this;
+            ref var entityLocationToResolve = ref world.EntityTable.UnsafeIndexNoResize(entities[i].ID);
+            entityLocationToResolve.ArchetypeSlot = slot;
             entityLocationToResolve.Index = i;
         }
 

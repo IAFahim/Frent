@@ -44,6 +44,23 @@ internal static unsafe class NativeAlloc
     /// </summary>
     internal static void* Realloc(void* ptr, nuint oldBytes, nuint newBytes)
     {
+        void* next = ReallocUninitialized(ptr, oldBytes, newBytes);
+        if (ptr is not null && newBytes > oldBytes)
+            Clear((byte*)next + oldBytes, newBytes - oldBytes);
+        return next;
+    }
+
+    /// <summary>
+    /// Like <see cref="Realloc"/>, but bytes past <paramref name="oldBytes"/> are left uninitialized (they are zero when
+    /// <paramref name="ptr"/> is null). Used for archetype columns and entity rows, whose rows past the live count are
+    /// always written before they are read.
+    /// </summary>
+    /// <remarks>
+    /// Not touching the new tail keeps it out of resident memory where the allocator maps large blocks on demand
+    /// (for example glibc's mmap path for large blocks), so a column that just doubled costs only the rows in use.
+    /// </remarks>
+    internal static void* ReallocUninitialized(void* ptr, nuint oldBytes, nuint newBytes)
+    {
         if (newBytes == 0)
         {
             Free(ptr, oldBytes);
@@ -58,8 +75,6 @@ internal static unsafe class NativeAlloc
 #else
         void* next = (void*)Marshal.ReAllocHGlobal((nint)ptr, checked((nint)newBytes));
 #endif
-        if (newBytes > oldBytes)
-            Clear((byte*)next + oldBytes, newBytes - oldBytes);
         return next;
     }
 

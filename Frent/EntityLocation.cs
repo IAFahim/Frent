@@ -1,4 +1,4 @@
-﻿using Frent.Collections;
+using Frent.Collections;
 using Frent.Core;
 using Frent.Core.Archetypes;
 using System.Runtime.CompilerServices;
@@ -6,19 +6,36 @@ using System.Runtime.InteropServices;
 
 namespace Frent;
 
-[StructLayout(LayoutKind.Sequential, Pack = 2)]
+/// <summary>
+/// Where an entity lives. 12 bytes, blittable: the world's table of these lives in native memory
+/// (<see cref="NativeEntityTable"/>), so unmanaged code can read it and the GC never scans it.
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
 internal struct EntityLocation
 {
-    //128 bits
+    //96 bits
     // When entity is dead:
-    //  Archetype is null.
+    //  ArchetypeSlot is 0 (Archetype is null).
     //  Version is the next version to use.
-    //  Index -1 if end of linked list, n where EntityTable[n] is the next free node.  
+    //  Index -1 if end of linked list, n where EntityTable[n] is the next free node.
     //  Flags undefined.
-    internal Archetype Archetype;
+
+    /// <summary><see cref="ArchetypeRegistry"/> slot of the archetype (or deferred creation buffer) holding the row; 0 when dead.</summary>
+    internal int ArchetypeSlot;
     internal int Index;
     internal EntityFlags Flags;
     internal ushort Version;
+
+    /// <summary>The archetype that holds this entity's row, or <see langword="null"/> when the entity is dead.</summary>
+    internal Archetype Archetype
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        readonly get => ArchetypeRegistry.Get(ArchetypeSlot);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        set => ArchetypeSlot = value is null ? 0 : value.RegistrySlot;
+    }
+
+    internal readonly bool IsAlive => ArchetypeSlot != 0;
 
     internal readonly ArchetypeID ArchetypeID => Archetype.ID;
 
