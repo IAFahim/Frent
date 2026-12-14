@@ -9,6 +9,20 @@ namespace Frent.Native
         public const int ChunkSize = 16 * 1024;
         public const int MaxComponentsPerArchetype = 128;
 
+        /// <summary>Low bits of an entity location: row in chunk. A chunk holds at most (16 KiB - 128) / 4 &lt; 4096 rows.</summary>
+        public const int RowBits = 12;
+        public const uint RowMask = (1u << RowBits) - 1;
+        /// <summary>High bits of an entity location: chunk id. At most 2^20 chunks (16 GiB of chunk memory) per world.</summary>
+        public const int ChunkIdBits = 32 - RowBits;
+        public const int MaxChunks = 1 << ChunkIdBits;
+        /// <summary>Change-version slots per chunk are rounded up to this many, so a tag add/remove keeps the chunk layout.</summary>
+        public const int VersionSlotGranularity = 16;
+        /// <summary>Type indices below this get O(1) dense add/remove edge slots; larger ones use a hash map.</summary>
+        public const int MaxDenseEdges = 256;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static uint Pack(int chunkId, int row) => ((uint)chunkId << RowBits) | (uint)row;
+
         // ------------------------------------------------------------------ world lifetime
 
         public static WorldData* CreateWorld(in NativeAllocator alloc, int initialEntityCapacity)
@@ -50,8 +64,8 @@ namespace Frent.Native
             for (int i = 0; i < w->ArchetypeCount; i++)
             {
                 ArchetypeData* arch = w->Archetypes[i];
-                FreeEdges(a, ref arch->AddEdges);
-                FreeEdges(a, ref arch->RemoveEdges);
+                FreeEdges(a, arch->AddEdgesDense, arch->DenseEdgeLength, ref arch->AddEdges);
+                FreeEdges(a, arch->RemoveEdgesDense, arch->DenseEdgeLength, ref arch->RemoveEdges);
                 Mem.Free(a, arch->Chunks, (long)arch->ChunkListCapacity * sizeof(void*));
                 Mem.Free(a, arch, arch->BlockBytes, 64);
             }
@@ -66,8 +80,10 @@ namespace Frent.Native
         /// <summary>
         /// Releases every slab whose carved chunks are all in the free pool. Chunk ids of released chunks are recycled.
         /// </summary>
-        private static void FreeEdges(in NativeAllocator a, ref IntMap map)
+        private static void FreeEdges(in NativeAllocator a, ArchetypeEdge** dense, int denseLength, ref IntMap map)
         {
+            for (int i = 0; i < denseLength; i++)
+                if (dense[i] != null) Mem.Free(a, dense[i], dense[i]->Bytes);
             for (int i = 0; i < map.Capacity; i++)
             {
                 if (map.Keys[i] == IntMap.EmptyKey) continue;
@@ -239,18 +255,24 @@ namespace Frent.Native
         {
             int maxType = count == 0 ? 0 : sorted[count - 1].TypeIndex;
             int lookupLen = Math.Max(TypeRegistry.Count, maxType) + 1;
+            int denseLen = Math.Min(lookupLen, MaxDenseEdges);
             int maskWords = (maxType >> 6) + 1;
             int dataCols = 0;
             for (int i = 0; i < count; i++) if (sorted[i].Size > 0) dataCols++;
 
-            // one block: header + 5 int arrays [count] + DataColumns + 2 int arrays [lookupLen] + mask
+            // one block: header + 2 dense edge arrays + 5 int arrays [count] + DataColumns + 2 int arrays [lookupLen] + mask
             long bytes = Mem.AlignUp(sizeof(ArchetypeData), 16)
+                + 2L * denseLen * sizeof(void*)
                 + 5L * count * sizeof(int) + (long)dataCols * sizeof(int)
                 + 2L * lookupLen * sizeof(int)
                 + 8 + (long)maskWords * sizeof(ulong);
             var a = (ArchetypeData*)Mem.AllocZeroed(w->Allocator, bytes, 64);
             a->BlockBytes = (int)bytes;
             byte* p = (byte*)a + Mem.AlignUp(sizeof(ArchetypeData), 16);
+            a->AddEdgesDense = (ArchetypeEdge**)p; p += denseLen * sizeof(void*);
+            a->RemoveEdgesDense = (ArchetypeEdge**)p; p += denseLen * sizeof(void*);
+            a->DenseEdgeLength = denseLen;
+            a->World = w;
             a->Types = (int*)p; p += count * sizeof(int);
             a->Sizes = (int*)p; p += count * sizeof(int);
             a->Aligns = (int*)p; p += count * sizeof(int);
@@ -269,7 +291,7 @@ namespace Frent.Native
             a->Hash = hash;
             a->NextSameHash = -1;
 
-            int rowSize = sizeof(Entity);
+            int rowSize = sizeof(int); // entity index
             int d = 0;
             for (int i = 0; i < count; i++)
             {
@@ -286,7 +308,7 @@ namespace Frent.Native
                 a->ColumnByType[i] = -1;
             }
 
-            a->EntityOffset = Mem.AlignUp(ChunkHeader.VersionsOffset + count * sizeof(uint), 16);
+            a->EntityOffset = ChunkHeader.VersionsOffset + VersionSlots(count) * sizeof(uint);
             int available = ChunkSize - a->EntityOffset;
             int cap = available / rowSize;
             while (cap > 0 && !Layout(a, cap, apply: false)) cap--;
@@ -319,9 +341,13 @@ namespace Frent.Native
             return a;
         }
 
+        /// <summary>Version slots reserved per chunk: at least one granule, so archetypes that differ by tags share a layout.</summary>
+        private static int VersionSlots(int typeCount)
+            => Mem.AlignUp(typeCount == 0 ? 1 : typeCount, VersionSlotGranularity);
+
         private static bool Layout(ArchetypeData* a, int cap, bool apply)
         {
-            int cur = a->EntityOffset + cap * sizeof(Entity);
+            int cur = a->EntityOffset + cap * sizeof(int);
             for (int i = 0; i < a->TypeCount; i++)
             {
                 int size = a->Sizes[i];
@@ -354,7 +380,13 @@ namespace Frent.Native
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static ArchetypeEdge* GetAddEdge(WorldData* w, ArchetypeData* src, ComponentType type)
         {
-            if (src->AddEdges.TryGet(type.TypeIndex, out long v))
+            int ti = type.TypeIndex;
+            if ((uint)ti < (uint)src->DenseEdgeLength)
+            {
+                ArchetypeEdge* e = src->AddEdgesDense[ti];
+                if (e != null) return e;
+            }
+            else if (src->AddEdges.TryGet(ti, out long v))
                 return (ArchetypeEdge*)v;
             return GetAddEdgeSlow(w, src, type);
         }
@@ -380,14 +412,19 @@ namespace Frent.Native
             if (!inserted) types[k++] = type;
             ArchetypeData* dst = GetOrCreateArchetypeSorted(w, types, k);
             LinkEdges(w, src, dst, type.TypeIndex);
-            src->AddEdges.TryGet(type.TypeIndex, out long v);
-            return (ArchetypeEdge*)v;
+            return FindEdge(src->AddEdgesDense, src->DenseEdgeLength, ref src->AddEdges, type.TypeIndex);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static ArchetypeEdge* GetRemoveEdge(WorldData* w, ArchetypeData* src, ComponentType type)
         {
-            if (src->RemoveEdges.TryGet(type.TypeIndex, out long v))
+            int ti = type.TypeIndex;
+            if ((uint)ti < (uint)src->DenseEdgeLength)
+            {
+                ArchetypeEdge* e = src->RemoveEdgesDense[ti];
+                if (e != null) return e;
+            }
+            else if (src->RemoveEdges.TryGet(ti, out long v))
                 return (ArchetypeEdge*)v;
             return GetRemoveEdgeSlow(w, src, type);
         }
@@ -405,17 +442,28 @@ namespace Frent.Native
             }
             ArchetypeData* dst = GetOrCreateArchetypeSorted(w, types, k);
             LinkEdges(w, dst, src, type.TypeIndex);
-            src->RemoveEdges.TryGet(type.TypeIndex, out long v);
-            return (ArchetypeEdge*)v;
+            return FindEdge(src->RemoveEdgesDense, src->DenseEdgeLength, ref src->RemoveEdges, type.TypeIndex);
         }
 
         /// <summary>Creates both edges between <paramref name="small"/> and <paramref name="big"/> = small + type.</summary>
         private static void LinkEdges(WorldData* w, ArchetypeData* small, ArchetypeData* big, int typeIndex)
         {
-            if (!small->AddEdges.TryGet(typeIndex, out _))
-                small->AddEdges.Set(w->Allocator, typeIndex, (long)BuildEdge(w, small, big));
-            if (!big->RemoveEdges.TryGet(typeIndex, out _))
-                big->RemoveEdges.Set(w->Allocator, typeIndex, (long)BuildEdge(w, big, small));
+            if (FindEdge(small->AddEdgesDense, small->DenseEdgeLength, ref small->AddEdges, typeIndex) == null)
+                StoreEdge(w, small->AddEdgesDense, small->DenseEdgeLength, ref small->AddEdges, typeIndex, BuildEdge(w, small, big));
+            if (FindEdge(big->RemoveEdgesDense, big->DenseEdgeLength, ref big->RemoveEdges, typeIndex) == null)
+                StoreEdge(w, big->RemoveEdgesDense, big->DenseEdgeLength, ref big->RemoveEdges, typeIndex, BuildEdge(w, big, small));
+        }
+
+        private static ArchetypeEdge* FindEdge(ArchetypeEdge** dense, int denseLength, ref IntMap map, int typeIndex)
+        {
+            if ((uint)typeIndex < (uint)denseLength) return dense[typeIndex];
+            return map.TryGet(typeIndex, out long v) ? (ArchetypeEdge*)v : null;
+        }
+
+        private static void StoreEdge(WorldData* w, ArchetypeEdge** dense, int denseLength, ref IntMap map, int typeIndex, ArchetypeEdge* edge)
+        {
+            if ((uint)typeIndex < (uint)denseLength) dense[typeIndex] = edge;
+            else map.Set(w->Allocator, typeIndex, (long)edge);
         }
 
         private static ArchetypeEdge* BuildEdge(WorldData* w, ArchetypeData* src, ArchetypeData* dst)
@@ -440,6 +488,25 @@ namespace Frent.Native
                 e->Copies[k].Size = dst->Sizes[col];
                 k++;
             }
+
+            // the data column dst has and src lacks (only on add edges of a data component)
+            e->NewOffset = -1;
+            for (int i = 0; i < dst->DataColumnCount; i++)
+            {
+                int col = dst->DataColumns[i];
+                if (OffsetOf(src, dst->Types[col]) < 0)
+                {
+                    e->NewOffset = dst->Offsets[col];
+                    e->NewSize = dst->Sizes[col];
+                }
+            }
+
+            // byte-identical chunk layout (src and dst differ only by tags): whole chunks can be relabelled
+            bool same = src->ChunkCapacity == dst->ChunkCapacity && src->EntityOffset == dst->EntityOffset
+                && src->DataColumnCount == dst->DataColumnCount && count == dst->DataColumnCount;
+            for (int i = 0; same && i < count; i++)
+                same = e->Copies[i].DstOffset == e->Copies[i].SrcOffset;
+            e->SameLayout = same ? 1 : 0;
             return e;
         }
 
@@ -498,6 +565,7 @@ namespace Frent.Native
                 }
                 else
                 {
+                    if (w->ChunkTableCount == MaxChunks) ThrowTooManyChunks();
                     if (w->ChunkTableCount == w->ChunkTableCapacity)
                     {
                         int newCap = w->ChunkTableCapacity * 2;
@@ -530,9 +598,19 @@ namespace Frent.Native
             return c;
         }
 
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        private static void ThrowTooManyChunks()
+            => throw new InvalidOperationException("Frent.Native: a world holds at most 1,048,576 chunks (16 GiB of chunk memory).");
+
         private static void ReleaseLastChunk(WorldData* w, ArchetypeData* a)
         {
             ChunkHeader* c = a->Chunks[--a->ChunkCount];
+            PoolChunk(w, c);
+        }
+
+        /// <summary>Returns a chunk to the free pool. The caller removes it from its archetype's chunk list.</summary>
+        private static void PoolChunk(WorldData* w, ChunkHeader* c)
+        {
             c->Archetype = null;
             c->Count = 0;
             w->ChunkTable[c->ChunkId].Archetype = null;
@@ -575,11 +653,9 @@ namespace Frent.Native
                     int off = a->Offsets[col];
                     Mem.CopySmall(dst + off + row * size, src + off + lastRow * size, size);
                 }
-                Entity moved = ((Entity*)(src + a->EntityOffset))[lastRow];
-                ((Entity*)(dst + a->EntityOffset))[row] = moved;
-                EntityRecord* r = w->Entities + moved.Index;
-                r->ChunkId = c->ChunkId;
-                r->IndexInChunk = row;
+                int moved = ((int*)(src + a->EntityOffset))[lastRow];
+                ((int*)(dst + a->EntityOffset))[row] = moved;
+                w->Entities[moved].Location = Pack(c->ChunkId, row);
                 MarkAllChanged(c, a->TypeCount, w->GlobalVersion);
             }
             last->Count = lastRow;
@@ -682,7 +758,6 @@ namespace Frent.Native
         private static void FreeEntityIndex(WorldData* w, EntityRecord* r, int index)
         {
             r->Version = NextFreeVersion(r->Version);
-            r->ChunkId = -1;
             int n = w->FreeCount;
             if (n == w->FreeStackCapacity) GrowFreeStack(w, n + 1);
             w->FreeStack[n] = index;
@@ -698,7 +773,7 @@ namespace Frent.Native
             ChunkHeader* c = AddRow(w, a, out row);
             var e = new Entity(idx, version);
             byte* cb = (byte*)c;
-            ((Entity*)(cb + a->EntityOffset))[row] = e;
+            ((int*)(cb + a->EntityOffset))[row] = idx;
             if (zero)
             {
                 for (int i = 0; i < a->DataColumnCount; i++)
@@ -710,8 +785,7 @@ namespace Frent.Native
             }
             MarkAllChanged(c, a->TypeCount, w->GlobalVersion);
             EntityRecord* r = w->Entities + idx;
-            r->ChunkId = c->ChunkId;
-            r->IndexInChunk = row;
+            r->Location = Pack(c->ChunkId, row);
             r->Version = version;
             w->EntityCount++;
             chunk = c;
@@ -745,8 +819,8 @@ namespace Frent.Native
                     Mem.Clear(cb + a->Offsets[col] + start * size, (long)take * size);
                 }
 
-                Entity* ents = (Entity*)(cb + a->EntityOffset) + start;
-                int chunkId = c->ChunkId;
+                int* ents = (int*)(cb + a->EntityOffset) + start;
+                uint loc = Pack(c->ChunkId, start);
                 EntityRecord* table = w->Entities;
                 int i0 = 0;
 
@@ -759,12 +833,11 @@ namespace Frent.Native
                     {
                         int idx = *--stack;
                         EntityRecord* r = table + idx;
-                        var e = new Entity(idx, -r->Version);
-                        r->Version = e.Version;
-                        r->ChunkId = chunkId;
-                        r->IndexInChunk = start + i0;
-                        ents[i0] = e;
-                        if (output != null) output[done + i0] = e;
+                        int version = -r->Version;
+                        r->Version = version;
+                        r->Location = loc + (uint)i0;
+                        ents[i0] = idx;
+                        if (output != null) output[done + i0] = new Entity(idx, version);
                     }
                     w->FreeCount -= fromStack;
                 }
@@ -776,12 +849,10 @@ namespace Frent.Native
                 for (int i = i0; i < take; i++, rp++)
                 {
                     int idx = hw + (i - i0);
-                    rp->ChunkId = chunkId;
-                    rp->IndexInChunk = start + i;
+                    rp->Location = loc + (uint)i;
                     rp->Version = 1;
-                    var e = new Entity(idx, 1);
-                    ents[i] = e;
-                    if (outp != null) outp[i] = e;
+                    ents[i] = idx;
+                    if (outp != null) outp[i] = new Entity(idx, 1);
                 }
                 w->EntityHighWater = hw + (take - i0);
 
@@ -796,8 +867,9 @@ namespace Frent.Native
         public static void DestroyEntity(WorldData* w, Entity e)
         {
             EntityRecord* r = GetRecordChecked(w, e);
-            ChunkSlot slot = w->ChunkTable[r->ChunkId];
-            RemoveRow(w, slot.Archetype, slot.Chunk, r->IndexInChunk);
+            uint loc = r->Location;
+            ChunkSlot slot = w->ChunkTable[loc >> RowBits];
+            RemoveRow(w, slot.Archetype, slot.Chunk, (int)(loc & RowMask));
             FreeEntityIndex(w, r, e.Index);
         }
 
@@ -812,13 +884,12 @@ namespace Frent.Native
             for (int ci = a->ChunkCount - 1; ci >= 0; ci--)
             {
                 ChunkHeader* c = a->Chunks[ci];
-                Entity* ents = (Entity*)((byte*)c + a->EntityOffset);
+                int* ents = (int*)((byte*)c + a->EntityOffset);
                 for (int i = c->Count - 1; i >= 0; i--)
                 {
-                    int idx = ents[i].Index;
+                    int idx = ents[i];
                     EntityRecord* r = table + idx;
                     r->Version = NextFreeVersion(r->Version);
-                    r->ChunkId = -1;
                     *stack++ = idx;
                 }
             }
@@ -834,7 +905,7 @@ namespace Frent.Native
         public static ChunkHeader* MoveEntity(WorldData* w, EntityRecord* r, Entity e, ChunkHeader* srcChunk, ArchetypeData* src, ArchetypeEdge* edge, out int dstRow)
         {
             ArchetypeData* dst = edge->Dst;
-            int srcRow = r->IndexInChunk;
+            int srcRow = r->Row;
             ChunkHeader* dstChunk = AddRow(w, dst, out dstRow);
             byte* d = (byte*)dstChunk;
             byte* s = (byte*)srcChunk;
@@ -844,11 +915,10 @@ namespace Frent.Native
                 int size = cc[i].Size;
                 Mem.CopySmall(d + cc[i].DstOffset + dstRow * size, s + cc[i].SrcOffset + srcRow * size, size);
             }
-            ((Entity*)(d + dst->EntityOffset))[dstRow] = e;
+            ((int*)(d + dst->EntityOffset))[dstRow] = e.Index;
             MarkAllChanged(dstChunk, dst->TypeCount, w->GlobalVersion);
             RemoveRow(w, src, srcChunk, srcRow);
-            r->ChunkId = dstChunk->ChunkId;
-            r->IndexInChunk = dstRow;
+            r->Location = Pack(dstChunk->ChunkId, dstRow);
             return dstChunk;
         }
 
@@ -863,7 +933,7 @@ namespace Frent.Native
                 // already present: behaves like SetComponent
                 if (type.Size > 0 && value != null)
                 {
-                    Mem.CopySmall((byte*)slot.Chunk + off + r->IndexInChunk * type.Size, value, type.Size);
+                    Mem.CopySmall((byte*)slot.Chunk + off + r->Row * type.Size, value, type.Size);
                     ((uint*)((byte*)slot.Chunk + ChunkHeader.VersionsOffset))[src->ColumnByType[type.TypeIndex]] = w->GlobalVersion;
                 }
                 return;
@@ -887,6 +957,221 @@ namespace Frent.Native
             if (OffsetOf(src, type.TypeIndex) < 0)
                 return;
             MoveEntity(w, r, e, slot.Chunk, src, GetRemoveEdge(w, src, type), out _);
+        }
+
+        // ------------------------------------------------------------------ whole-archetype structural changes
+
+        /// <summary>
+        /// Moves every entity of <paramref name="src"/> along <paramref name="edge"/>. When both chunk layouts are
+        /// byte-identical (they differ only by tags) the chunks are relabelled in place: no row is copied and entity
+        /// locations do not change. Otherwise rows move in contiguous runs, one memcpy per shared column per run.
+        /// <paramref name="value"/> initialises a column dst has and src lacks (null = zeroed).
+        /// </summary>
+        public static void MoveAllInArchetype(WorldData* w, ArchetypeData* src, ArchetypeEdge* edge, void* value)
+        {
+            if (src->EntityCount == 0) return;
+            if (edge->SameLayout != 0) RelabelAll(w, src, edge->Dst);
+            else CopyAll(w, src, edge, value);
+            w->StructureVersion++;
+        }
+
+        private static void EnsureChunkList(WorldData* w, ArchetypeData* a, int needed)
+        {
+            if (needed <= a->ChunkListCapacity) return;
+            int newCap = a->ChunkListCapacity * 2;
+            if (newCap < needed) newCap = needed;
+            a->Chunks = (ChunkHeader**)Mem.Realloc(w->Allocator, a->Chunks,
+                (long)a->ChunkListCapacity * sizeof(void*), (long)newCap * sizeof(void*), (long)a->ChunkCount * sizeof(void*));
+            a->ChunkListCapacity = newCap;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void AppendChunk(ArchetypeData* a, ChunkHeader* c)
+        {
+            c->IndexInArchetype = a->ChunkCount;
+            a->Chunks[a->ChunkCount++] = c;
+        }
+
+        /// <summary>Copies a row between two chunks of the same archetype and repoints the entity.</summary>
+        private static void CopyRowWithin(WorldData* w, ArchetypeData* a, ChunkHeader* from, int fromRow, ChunkHeader* to, int toRow)
+        {
+            byte* s = (byte*)from, d = (byte*)to;
+            for (int i = 0; i < a->DataColumnCount; i++)
+            {
+                int col = a->DataColumns[i];
+                int size = a->Sizes[col];
+                int off = a->Offsets[col];
+                Mem.CopySmall(d + off + toRow * size, s + off + fromRow * size, size);
+            }
+            int idx = ((int*)(s + a->EntityOffset))[fromRow];
+            ((int*)(d + a->EntityOffset))[toRow] = idx;
+            w->Entities[idx].Location = Pack(to->ChunkId, toRow);
+        }
+
+        /// <summary>Same-layout move: hands every chunk of src to dst, then merges the two partial chunks if both exist.</summary>
+        private static void RelabelAll(WorldData* w, ArchetypeData* src, ArchetypeData* dst)
+        {
+            uint gv = w->GlobalVersion;
+            int cap = dst->ChunkCapacity;
+            ChunkHeader* partial = null; // dst's old last chunk when it is not full
+            if (dst->ChunkCount > 0 && dst->Chunks[dst->ChunkCount - 1]->Count < cap)
+                partial = dst->Chunks[--dst->ChunkCount];
+
+            EnsureChunkList(w, dst, dst->ChunkCount + src->ChunkCount + 1);
+            ChunkSlot* table = w->ChunkTable;
+            for (int i = 0; i < src->ChunkCount; i++)
+            {
+                ChunkHeader* c = src->Chunks[i];
+                c->Archetype = dst;
+                table[c->ChunkId].Archetype = dst;
+                MarkAllChanged(c, dst->TypeCount, gv);
+                AppendChunk(dst, c);
+            }
+            dst->EntityCount += src->EntityCount;
+            src->ChunkCount = 0;
+            src->EntityCount = 0;
+            if (partial == null) return;
+
+            // Both dst's old partial chunk and src's last chunk may be partial: keep only one partial chunk, last.
+            ChunkHeader* last = dst->Chunks[--dst->ChunkCount];
+            if (last->Count == cap)
+            {
+                AppendChunk(dst, last);
+                AppendChunk(dst, partial);
+                return;
+            }
+            // move rows from the emptier chunk into the fuller one
+            ChunkHeader* from = partial->Count < last->Count ? partial : last;
+            ChunkHeader* to = from == partial ? last : partial;
+            while (to->Count < cap && from->Count > 0)
+            {
+                from->Count--;
+                CopyRowWithin(w, dst, from, from->Count, to, to->Count);
+                to->Count++;
+            }
+            MarkAllChanged(to, dst->TypeCount, gv);
+            if (from->Count == 0)
+            {
+                AppendChunk(dst, to);
+                PoolChunk(w, from);
+            }
+            else
+            {
+                AppendChunk(dst, to);   // full now
+                AppendChunk(dst, from);  // the only partial chunk, last
+            }
+        }
+
+        /// <summary>Different-layout move: source chunks are drained in order into dst's tail in contiguous runs.</summary>
+        private static void CopyAll(WorldData* w, ArchetypeData* src, ArchetypeEdge* edge, void* value)
+        {
+            ArchetypeData* dst = edge->Dst;
+            uint gv = w->GlobalVersion;
+            int cap = dst->ChunkCapacity;
+            ColumnCopy* cc = edge->Copies;
+            int copies = edge->Count;
+            int newOff = edge->NewOffset, newSize = edge->NewSize;
+            int srcCount = src->ChunkCount;
+            // src->Chunks is not touched by NewChunk(dst), and src chunks are pooled only after being drained
+            for (int ci = 0; ci < srcCount; ci++)
+            {
+                ChunkHeader* sc = src->Chunks[ci];
+                byte* s = (byte*)sc;
+                int n = sc->Count, done = 0;
+                while (done < n)
+                {
+                    ChunkHeader* dc;
+                    int dn = dst->ChunkCount;
+                    if (dn == 0 || (dc = dst->Chunks[dn - 1])->Count == cap)
+                        dc = NewChunk(w, dst);
+                    byte* d = (byte*)dc;
+                    int start = dc->Count;
+                    int k = cap - start;
+                    if (k > n - done) k = n - done;
+
+                    for (int i = 0; i < copies; i++)
+                    {
+                        int size = cc[i].Size;
+                        Mem.Copy(d + cc[i].DstOffset + start * size, s + cc[i].SrcOffset + done * size, (long)k * size);
+                    }
+                    if (newOff >= 0)
+                    {
+                        byte* p = d + newOff + start * newSize;
+                        if (value == null) Mem.Clear(p, (long)k * newSize);
+                        else for (int r = 0; r < k; r++) Mem.CopySmall(p + r * newSize, value, newSize);
+                    }
+                    int* se = (int*)(s + src->EntityOffset) + done;
+                    int* de = (int*)(d + dst->EntityOffset) + start;
+                    Mem.Copy(de, se, (long)k * sizeof(int));
+                    EntityRecord* table = w->Entities;
+                    uint loc = Pack(dc->ChunkId, start);
+                    for (int r = 0; r < k; r++) table[se[r]].Location = loc + (uint)r;
+
+                    dc->Count = start + k;
+                    dst->EntityCount += k;
+                    MarkAllChanged(dc, dst->TypeCount, gv);
+                    done += k;
+                }
+                sc->Count = 0;
+                PoolChunk(w, sc);
+            }
+            src->ChunkCount = 0;
+            src->EntityCount = 0;
+        }
+
+        /// <summary>Writes <paramref name="value"/> into the <paramref name="type"/> column of every entity of an archetype.</summary>
+        public static void FillColumn(WorldData* w, ArchetypeData* a, ComponentType type, void* value)
+        {
+            int col = ColumnOf(a, type.TypeIndex);
+            if (col < 0 || type.Size == 0 || value == null) return;
+            int off = a->Offsets[col], size = type.Size;
+            uint gv = w->GlobalVersion;
+            for (int ci = 0; ci < a->ChunkCount; ci++)
+            {
+                ChunkHeader* c = a->Chunks[ci];
+                byte* p = (byte*)c + off;
+                for (int r = 0; r < c->Count; r++) Mem.CopySmall(p + r * size, value, size);
+                ((uint*)((byte*)c + ChunkHeader.VersionsOffset))[col] = gv;
+            }
+        }
+
+        /// <summary>
+        /// Adds (<paramref name="add"/> = true) or removes <paramref name="type"/> on every entity matching the query.
+        /// Entities that already have it (add) keep their archetype; their value is overwritten when
+        /// <paramref name="value"/> is not null, like a per-entity add of a present component.
+        /// </summary>
+        public static void ChangeComponentForQuery(WorldData* w, QueryData* q, ComponentType type, void* value, bool add)
+        {
+            if (type.TypeIndex <= 0) throw new ArgumentException("Invalid component type (TypeIndex 0).");
+            UpdateMatches(w, q);
+            int n = q->MatchCount;
+            if (n == 0) return;
+            // snapshot: moving entities can create archetypes that the query matches
+            long bytes = (long)n * sizeof(void*);
+            var snapshot = (ArchetypeData**)Mem.Alloc(w->Allocator, bytes);
+            Mem.Copy(snapshot, q->Matches, bytes);
+            try
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    ArchetypeData* a = snapshot[i];
+                    if (a->EntityCount == 0) continue;
+                    bool has = OffsetOf(a, type.TypeIndex) >= 0;
+                    if (add)
+                    {
+                        if (has) FillColumn(w, a, type, value);
+                        else MoveAllInArchetype(w, a, GetAddEdge(w, a, type), value);
+                    }
+                    else if (has)
+                    {
+                        MoveAllInArchetype(w, a, GetRemoveEdge(w, a, type), null);
+                    }
+                }
+            }
+            finally
+            {
+                Mem.Free(w->Allocator, snapshot, bytes);
+            }
         }
 
         // ------------------------------------------------------------------ queries

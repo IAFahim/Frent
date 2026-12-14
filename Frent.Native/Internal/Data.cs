@@ -3,16 +3,28 @@ using System.Runtime.InteropServices;
 namespace Frent.Native
 {
     /// <summary>
-    /// One 12-byte slot of the world's entity table. Live: chunk id + row + version.
-    /// Free: ChunkId = -1, Version = minus the version the next occupant gets (always negative, so a single compare with a
-    /// handle's positive version checks liveness). Free slot indices live on the world's free stack.
+    /// One 8-byte slot of the world's entity table: a packed 4-byte location (chunk id in the high
+    /// <see cref="WorldOps.ChunkIdBits"/> bits, row in the low <see cref="WorldOps.RowBits"/> bits) and the slot's version.
+    /// Free: Version = minus the version the next occupant gets (always negative, so a single compare with a handle's
+    /// positive version checks liveness); Location is stale. Free slot indices live on the world's free stack.
     /// </summary>
     [StructLayout(LayoutKind.Sequential)]
     internal struct EntityRecord
     {
-        public int ChunkId;
-        public int IndexInChunk;
+        public uint Location;
         public int Version;
+
+        public readonly int ChunkId
+        {
+            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+            get => (int)(Location >> WorldOps.RowBits);
+        }
+
+        public readonly int Row
+        {
+            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+            get => (int)(Location & WorldOps.RowMask);
+        }
     }
 
     /// <summary>Entry of the world's chunk table, indexed by chunk id (16 bytes, so random access needs no chunk header load).</summary>
@@ -24,8 +36,9 @@ namespace Frent.Native
     }
 
     /// <summary>
-    /// The first 64 bytes of every 16 KiB chunk. Followed by uint change versions (one per archetype column),
-    /// then the Entity column, then one struct-of-arrays column per non-tag component.
+    /// The first 64 bytes of every 16 KiB chunk. Followed by uint change versions (one per archetype column, the region
+    /// rounded up to 16 slots so adding or removing a tag keeps the layout), then the entity index column (4 bytes per
+    /// row; the version lives in the world's entity table), then one struct-of-arrays column per non-tag component.
     /// </summary>
     [StructLayout(LayoutKind.Explicit, Size = 64)]
     internal unsafe struct ChunkHeader
@@ -52,7 +65,7 @@ namespace Frent.Native
         public int TypeCount;
         public int DataColumnCount;      // columns with size > 0
         public int ChunkCapacity;
-        public int EntityOffset;         // offset of the Entity column in a chunk
+        public int EntityOffset;         // offset of the entity index column (int per row) in a chunk
         public int TypeLookupLength;     // length of OffsetByType / ColumnByType
         public int MaskWords;
         public int Hash;
@@ -61,6 +74,8 @@ namespace Frent.Native
         public int ChunkCount;
         public int ChunkListCapacity;
         public int BlockBytes;           // size of this allocation
+        public int DenseEdgeLength;      // length of AddEdgesDense / RemoveEdgesDense
+        public WorldData* World;
 
         public int* Types;               // [TypeCount] sorted type indices
         public int* Sizes;               // [TypeCount]
@@ -72,8 +87,10 @@ namespace Frent.Native
         public ulong* Mask;              // [MaskWords]
 
         public ChunkHeader** Chunks;     // all chunks; every chunk but the last is full
-        public IntMap AddEdges;          // type index -> ArchetypeData*
-        public IntMap RemoveEdges;       // type index -> ArchetypeData*
+        public ArchetypeEdge** AddEdgesDense;    // [DenseEdgeLength] by type index, null = not built yet (O(1))
+        public ArchetypeEdge** RemoveEdgesDense; // [DenseEdgeLength]
+        public IntMap AddEdges;          // fallback for type index >= DenseEdgeLength: type index -> ArchetypeEdge*
+        public IntMap RemoveEdges;       // fallback: type index -> ArchetypeEdge*
     }
 
     /// <summary>A block of contiguous chunks. Chunks are carved from slabs and never freed individually.</summary>
@@ -96,6 +113,9 @@ namespace Frent.Native
         public int Count;
         public int Bytes;
         public ColumnCopy* Copies;
+        public int SameLayout;           // 1 when src and dst chunks are byte-identical (tag add/remove): bulk relabel
+        public int NewOffset;            // dst column offset of the data column src lacks (add edge), -1 = none
+        public int NewSize;
     }
 
     internal struct ColumnCopy

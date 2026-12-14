@@ -539,7 +539,7 @@ namespace Frent.Native
                     int col = WorldOps.ColumnOf(slot.Archetype, type.TypeIndex);
                     if (col < 0) WorldOps.ThrowMissing(e, type.TypeIndex);
                     if (type.Size > 0)
-                        Mem.CopySmall((byte*)slot.Chunk + slot.Archetype->Offsets[col] + r->IndexInChunk * type.Size, p + EcbCmd.HeaderSize, type.Size);
+                        Mem.CopySmall((byte*)slot.Chunk + slot.Archetype->Offsets[col] + r->Row * type.Size, p + EcbCmd.HeaderSize, type.Size);
                     ((uint*)((byte*)slot.Chunk + ChunkHeader.VersionsOffset))[col] = w->GlobalVersion;
                     break;
                 }
