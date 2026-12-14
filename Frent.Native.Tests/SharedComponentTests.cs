@@ -173,6 +173,33 @@ public unsafe class SharedComponentTests : WorldTest
         Assert.That(World.GetSharedValueIndex(new EmptyShared()), Is.EqualTo(0));
     }
 
+    [Test]
+    public void PaddingBytesDoNotSplitEqualValues()
+    {
+        // RenderKey has one padding byte after Flags. Compilers that keep a struct's fields in registers store them one by
+        // one and leave that byte as it was (seen with ahead-of-time 32-bit ARM builds), so equal values must not
+        // depend on it.
+        Assert.That(sizeof(RenderKey), Is.EqualTo(16));
+        var clean = new RenderKey { Mesh = 7, Material = 3, Layer = 2, Flags = 1 };
+        RenderKey dirty = clean;
+        ((byte*)&dirty)[15] = 0xAB;
+        var a = World.CreateEntity(new Position(0, 0, 0));
+        var b = World.CreateEntity(new Position(0, 0, 0));
+        World.AddSharedComponent(a, clean);
+        World.AddSharedComponent(b, dirty);
+        Assert.That(World.GetArchetype(a), Is.EqualTo(World.GetArchetype(b)));
+        Assert.That(World.GetSharedComponentIndex<RenderKey>(a), Is.EqualTo(World.GetSharedComponentIndex<RenderKey>(b)));
+        Assert.That(World.GetSharedValueIndex(dirty), Is.EqualTo(World.GetSharedValueIndex(clean)));
+        Assert.That(World.Query().With<Position>().WithSharedComponentFilter(dirty).Build().CalculateEntityCount(), Is.EqualTo(2));
+        var q = World.Query().With<Position>().With<RenderKey>().Build();
+        q.SetSharedComponentFilter(dirty);
+        Assert.That(q.CalculateEntityCount(), Is.EqualTo(2));
+
+        var zero = default(RenderKey);
+        ((byte*)&zero)[15] = 0x5A; // still the default value
+        Assert.That(World.GetSharedValueIndex(zero), Is.EqualTo(0));
+    }
+
     // ------------------------------------------------------------------ grouping
 
     [Test]

@@ -185,6 +185,7 @@ public unsafe class CommandBufferTests : WorldTest
     [Test]
     public void ParallelWriterManyThreadsNoLostCommands()
     {
+        Platform.RequireThreads();
         var target = World.CreateEntity(new Health(0));
         var ecb = World.CreateCommandBuffer();
         try

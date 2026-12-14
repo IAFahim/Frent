@@ -393,7 +393,29 @@ namespace Frent.Native
             s_ring[tail] = new JobHandle(r, generation);
             s_count++;
             NativeSpinLock.Exit(ref s_lock);
-            Wake();
+            if (ThreadSupport.Available) Wake();
+            else DrainInline();
+        }
+
+        private static bool s_drainingInline;
+
+        /// <summary>
+        /// Single-threaded runtimes (WebAssembly without threads): runs the ready jobs on this thread right away. A job
+        /// that finishes inside the loop makes its continuations ready, and they join the same loop instead of nesting.
+        /// </summary>
+        private static void DrainInline()
+        {
+            if (s_drainingInline) return;
+            s_drainingInline = true;
+            try
+            {
+                while (TryDequeue(out JobHandle h))
+                    JobRunner.Complete(h._job, h._generation, fromPool: true);
+            }
+            finally
+            {
+                s_drainingInline = false;
+            }
         }
 
         private static void Grow()

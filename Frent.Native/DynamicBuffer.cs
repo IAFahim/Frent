@@ -413,7 +413,7 @@ namespace Frent.Native
     /// Random access to one dynamic buffer type by entity, usable from jobs (pointer arithmetic only). Created on the main
     /// thread with <see cref="NativeWorld.GetBufferLookup{T}(bool)"/>. Valid until the next structural change.
     /// </summary>
-    public unsafe struct BufferLookup<T> where T : unmanaged
+    public unsafe struct BufferLookup<T> : ISafetyMarkable where T : unmanaged
     {
         private readonly WorldData* _world;
         private readonly int _typeIndex;
@@ -422,6 +422,16 @@ namespace Frent.Native
 #if FRENT_SAFETY
         internal LookupSafety _safety; // safety builds only: marked InJob in the copy a scheduled job runs with
 #endif
+
+        readonly object ISafetyMarkable.WithSafetyMarker(int typeIndex, int flags)
+        {
+            BufferLookup<T> copy = this;
+#if FRENT_SAFETY
+            copy._safety.TypeIndex = typeIndex;
+            copy._safety.Flags = flags;
+#endif
+            return copy;
+        }
 
         internal BufferLookup(WorldData* world, ComponentType type, bool readOnly)
         {

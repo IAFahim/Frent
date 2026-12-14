@@ -250,7 +250,11 @@ namespace Frent.Native
         public DependencyHandle Schedule(NativeWorld world, in ScheduleOptions options = default)
         {
             Start(world, options);
-            if (_systems.Count > 0) KickHelpers(reserve: 0);
+            if (_systems.Count > 0)
+            {
+                if (ThreadSupport.Available) KickHelpers(reserve: 0);
+                else RunSerial(); // no thread will pick the run up: do it now, Complete then only plays back
+            }
             return GetHandleForAll();
         }
 
@@ -308,7 +312,7 @@ namespace Frent.Native
             _world = world;
             _options = options;
             RefreshQueries(world._data);
-            _maxWorkers = options.MaxThreads > 0 ? options.MaxThreads : Environment.ProcessorCount;
+            _maxWorkers = !ThreadSupport.Available ? 1 : options.MaxThreads > 0 ? options.MaxThreads : Environment.ProcessorCount;
             int n = _systems.Count;
             lock (_lock)
             {

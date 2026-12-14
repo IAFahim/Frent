@@ -196,6 +196,8 @@ public unsafe class BulkTests : WorldTest
     [Test]
     public void EdgesBeyondTheDenseRangeUseTheFallbackMap()
     {
+        if (!System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported)
+            Assert.Ignore("Builds hundreds of component types at run time, which ahead-of-time runtimes cannot do.");
         // register enough types that some indices pass the dense edge range (256)
         Type[] baseTypes = { typeof(C0), typeof(C1), typeof(C2), typeof(C3), typeof(C4), typeof(C5), typeof(C6), typeof(C7) };
         var high = new List<ComponentType>();

@@ -303,6 +303,7 @@ public unsafe class ParallelTests : WorldTest
     [Test]
     public void PlanSplitsByWork()
     {
+        Platform.RequireThreads();
         var o = default(ScheduleOptions);
         Assert.That(o.Plan(1000, 10, out int b1), Is.EqualTo(1));
         Assert.That(b1, Is.EqualTo(10));

@@ -515,7 +515,7 @@ namespace Frent.Native.Transforms
         public readonly void Run(NativeWorld world, in ScheduleOptions options)
         {
             // wide splitting only pays off with more than one thread
-            int threads = options.MaxThreads > 0 ? options.MaxThreads : Environment.ProcessorCount;
+            int threads = !ThreadSupport.Available ? 1 : options.MaxThreads > 0 ? options.MaxThreads : Environment.ProcessorCount;
             LocalToWorldPass pass = BeginUpdate(world, splitWide: threads > 1);
             State* s = _state;
             try

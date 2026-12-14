@@ -281,6 +281,8 @@ namespace Frent.Native
         public int FreeHead;             // first free slot (chained through NextSameHash), -1 = none
         public int Live;                 // live values, index 0 included
         public IntMap Watch;             // value hash -> first SharedFilterBinding* of a filtered query variant on such a value
+        public byte* FieldMask;          // [ValueSize] 1 = field byte, 0 = padding; null when the type has no padding
+        public byte* Scratch;            // [ValueSize] a value with its padding cleared (FieldMask != null only); main thread
     }
 
     /// <summary>

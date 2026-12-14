@@ -374,6 +374,7 @@ public unsafe class PipelineTests : WorldTest
     [Test]
     public void SystemsOfOneSegmentRunInParallel()
     {
+        Platform.RequireThreads();
         using var p = new SystemPipeline();
         int* s = _trace; int* met = _trace + 1;
         p.Add(new MeetA { Started = s, Met = met }, default(SystemDesc).Write<Position>());
@@ -419,6 +420,7 @@ public unsafe class PipelineTests : WorldTest
     [Test]
     public void SystemDoesNotWaitForUnrelatedJobs()
     {
+        Platform.RequireThreads();
         var arch = World.GetOrCreateArchetype(ComponentType<Health>.Value);
         World.CreateEntities(arch, 10);
         var q = World.Query().With<Health>().Build();
