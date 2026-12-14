@@ -292,6 +292,28 @@ namespace Frent.Native
         internal const DynamicallyAccessedMemberTypes ReflectedFields = DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields;
 
         private static readonly Dictionary<Type, TypeOps> s_ops = new Dictionary<Type, TypeOps>();
+        private static readonly Dictionary<int, byte[]?> s_fieldMasks = new Dictionary<int, byte[]?>();
+
+        /// <summary>
+        /// Field bytes (1) and padding bytes (0) of the value stored for a registered type index (for shared and chunk
+        /// components, the data type); null when there is no padding or the layout cannot be read. Main thread / managed.
+        /// </summary>
+        public static byte[]? FieldByteMask(int index, int size)
+        {
+            lock (s_lock)
+                if (s_fieldMasks.TryGetValue(index, out byte[]? cached)) return cached;
+            Type? type = GetManagedType(index);
+            byte[]? mask = null;
+            if (type != null && size > 0)
+            {
+                Type dataType = type.IsGenericType && (type.GetGenericTypeDefinition() == typeof(SharedComponentKey<>) || type.GetGenericTypeDefinition() == typeof(ChunkComponentKey<>))
+                    ? type.GetGenericArguments()[0] : type;
+                mask = TypeIdentity.FieldByteMask(dataType, size);
+            }
+            lock (s_lock) s_fieldMasks[index] = mask;
+            return mask;
+        }
+
 
         private static void RememberOps<[DynamicallyAccessedMembers(TypeRegistry.ReflectedFields)] T>() where T : unmanaged
         {

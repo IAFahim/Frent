@@ -8,9 +8,9 @@
       dotnet publish Frent.AotTests -c Release -r linux-x64 -p:Suite=Managed    # Frent.Tests
       ./Frent.AotTests/bin/Native/Release/net10.0/linux-x64/publish/Frent.Native.Tests [name filter]
 
-    Other targets used to check platforms Unity ships to (see PLATFORMS.md):
+    Other targets used to check platforms Unity ships to (see README.md):
       -r linux-arm64 -p:CppCompilerAndLinker=clang -p:ObjCopyName=llvm-objcopy      NativeAOT for ARM64, run with qemu-aarch64
-      -r linux-arm -p:PublishAot=false -p:SelfContained=true                         32-bit ARM (JIT), run with qemu-arm
+      -r linux-arm -p:CppCompilerAndLinker=clang -p:ObjCopyName=llvm-objcopy        NativeAOT for 32-bit ARM, run with qemu-arm
       -p:Wasm=true   (browser-wasm; needs `dotnet workload install wasm-tools`)      single-threaded WebAssembly, run with node:
          node Frent.AotTests/bin/Native/Release/net10.0/browser-wasm/AppBundle/main.mjs [name filter]
 

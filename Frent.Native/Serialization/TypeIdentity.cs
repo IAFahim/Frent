@@ -248,6 +248,63 @@ namespace Frent.Native
             }
         }
 
+        /// <summary>
+        /// Which bytes of <paramref name="t"/> belong to a field (1) and which are padding (0); null when the type has no
+        /// padding or a field offset cannot be found. Padding bytes hold whatever the compiler left there (struct
+        /// promotion stores fields one by one), so values compared or hashed bytewise must have them cleared first.
+        /// </summary>
+        internal static byte[]? FieldByteMask(Type t, int size)
+        {
+            if (size <= 0) return null;
+            var paths = new List<FieldPath>();
+            try
+            {
+                if (HasFixedBuffer(t, 0)) return null; // reflection sees one element of a fixed buffer, not all of it
+                Collect(t, new List<FieldInfo>(), "", paths, 0, 0);
+                if (paths.Count == 0) return null;
+                TypeRegistry.TypeOps ops = TypeRegistry.Ops(t);
+                var mask = new byte[size];
+                foreach (FieldPath p in paths)
+                {
+                    int leaf = LeafSize(p.Fields[p.Fields.Length - 1].FieldType);
+                    int offset = ops.ProbeOffset(p.Fields);
+                    if (leaf <= 0 || offset < 0 || offset + leaf > size) return null;
+                    for (int i = 0; i < leaf; i++) mask[offset + i] = 1;
+                }
+                foreach (byte b in mask) if (b == 0) return mask;
+                return null; // no padding
+            }
+            catch (Exception)
+            {
+                return null; // fields not reflectable here: compare all bytes, as before
+            }
+        }
+
+        [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "Component types keep their fields through the ComponentType<T> annotation; when fields are missing the mask is skipped.")]
+        private static bool HasFixedBuffer(Type type, int depth)
+        {
+            if (depth > 16) return true;
+            foreach (FieldInfo f in type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+            {
+                if (f.IsDefined(typeof(System.Runtime.CompilerServices.FixedBufferAttribute), false)) return true;
+                Type ft = f.FieldType;
+                if (ft.IsValueType && !ft.IsPrimitive && !ft.IsEnum && !ft.IsPointer && HasFixedBuffer(ft, depth + 1)) return true;
+            }
+            return false;
+        }
+
+        private static int LeafSize(Type ft)
+        {
+            if (ft == typeof(Entity)) return sizeof(Entity);
+            if (ft.IsPointer || !ft.IsValueType || ft == typeof(IntPtr) || ft == typeof(UIntPtr)) return IntPtr.Size;
+            if (ft.IsEnum) ft = Enum.GetUnderlyingType(ft);
+            if (ft == typeof(bool) || ft == typeof(byte) || ft == typeof(sbyte)) return 1;
+            if (ft == typeof(char) || ft == typeof(short) || ft == typeof(ushort)) return 2;
+            if (ft == typeof(int) || ft == typeof(uint) || ft == typeof(float)) return 4;
+            if (ft == typeof(long) || ft == typeof(ulong) || ft == typeof(double)) return 8;
+            return -1;
+        }
+
         /// <summary>Byte offset of a leaf field: writes a pattern with no zero byte into it and finds the first changed byte.</summary>
         internal static int ProbeOffset<T>(FieldInfo[] path) where T : unmanaged
         {

@@ -107,6 +107,9 @@ namespace Frent.Native
             return a;
         }
 
+        // IL2CPP only turns static methods marked with an attribute named MonoPInvokeCallback into native function
+        // pointers; without it GetFunctionPointerForDelegate throws and NativeAllocator.Default cannot be created.
+        [MonoPInvokeCallback(typeof(AllocFn))]
         private static void* Alloc(nuint size, nuint alignment)
         {
             if (alignment < 16) alignment = 16;
@@ -121,6 +124,7 @@ namespace Frent.Native
             return (void*)addr;
         }
 
+        [MonoPInvokeCallback(typeof(FreeFn))]
         private static void FreeImpl(void* ptr, nuint size, nuint alignment)
         {
             if (ptr == null) return;

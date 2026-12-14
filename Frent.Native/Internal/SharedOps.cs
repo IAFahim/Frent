@@ -79,6 +79,13 @@ namespace Frent.Native
             s->Pins = (int*)Mem.AllocZeroed(a, (long)s->Capacity * sizeof(int));
             s->Gens = (int*)Mem.AllocZeroed(a, (long)s->Capacity * sizeof(int));
             s->FreeHead = -1;
+            byte[]? mask = TypeRegistry.FieldByteMask(type.TypeIndex, s->ValueSize);
+            if (mask != null)
+            {
+                s->FieldMask = (byte*)Mem.Alloc(a, mask.Length);
+                fixed (byte* m = mask) Mem.CopySmall(s->FieldMask, m, mask.Length);
+                s->Scratch = (byte*)Mem.Alloc(a, s->ValueSize);
+            }
             // index 0: the default (all-zero) value, never released
             int h = Hash(s->Values, s->ValueSize);
             s->Hashes[0] = h;
@@ -104,6 +111,11 @@ namespace Frent.Native
             Mem.Free(a, s->RefCounts, (long)s->Capacity * sizeof(int));
             Mem.Free(a, s->Pins, (long)s->Capacity * sizeof(int));
             Mem.Free(a, s->Gens, (long)s->Capacity * sizeof(int));
+            if (s->FieldMask != null)
+            {
+                Mem.Free(a, s->FieldMask, s->ValueSize);
+                Mem.Free(a, s->Scratch, s->ValueSize);
+            }
             s->ByHash.Dispose(a);
             s->Watch.Dispose(a); // the bindings belong to their query variants
             Mem.Free(a, s, sizeof(SharedTypeStore));
@@ -165,6 +177,7 @@ namespace Frent.Native
             SharedTypeStore* s = GetOrCreateStore(w, type);
             int n = s->ValueSize;
             if (n == 0) return 0;
+            value = Canonical(s, value);
             int h = Hash((byte*)value, n);
             int idx = Find(s, (byte*)value, h);
             if (idx >= 0) return idx;
@@ -215,11 +228,27 @@ namespace Frent.Native
             SharedTypeStore* s = TryGetStore(w, type.TypeIndex);
             if (s == null)
             {
-                for (int i = 0; i < n; i++) if (((byte*)value)[i] != 0) return -1;
+                byte[]? mask = n > 0 ? TypeRegistry.FieldByteMask(type.TypeIndex, n) : null;
+                for (int i = 0; i < n; i++) if (((byte*)value)[i] != 0 && (mask == null || mask[i] != 0)) return -1;
                 return 0;
             }
             if (n == 0) return 0;
+            value = Canonical(s, value);
             return Find(s, (byte*)value, Hash((byte*)value, n));
+        }
+
+        /// <summary>
+        /// <paramref name="value"/> with its padding bytes cleared (in the store's scratch buffer), so equal field values
+        /// hash and compare equal whatever the compiler left in the padding; the value itself when the type has none.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void* Canonical(SharedTypeStore* s, void* value)
+        {
+            if (s->FieldMask == null || value == s->Scratch) return value;
+            byte* src = (byte*)value, dst = s->Scratch, m = s->FieldMask;
+            int n = s->ValueSize;
+            for (int i = 0; i < n; i++) dst[i] = (byte)(src[i] & (byte)-m[i]);
+            return dst;
         }
 
         /// <summary>Number of values of the type in use (the default value at index 0 included).</summary>
@@ -767,6 +796,7 @@ namespace Frent.Native
             {
                 SharedTypeStore* s = GetOrCreateStore(w, t[i]);
                 sizes[i] = s->ValueSize;
+                v[i] = (byte*)Canonical(s, v[i]); // each type once, so each store's scratch holds one value
                 hashes[i] = Hash(v[i], sizes[i]);
                 key = (key ^ (uint)t[i]) * 0x01000193u;
                 key = (key ^ (uint)hashes[i]) * 0x9E3779B1u;
