@@ -169,6 +169,11 @@ namespace Frent.Native
         public int FlatCount;
         public int FlatCapacity;
         public long FlatStructureVersion;
+
+        // shared component value filters (SharedOps): a filtered query is a variant owned by its unfiltered base query
+        public QueryData* FilterBase;    // the unfiltered query of a variant, null for a base query
+        public IntMap FilterVariants;    // base only: hash of the filters -> first variant with that hash (QueryData*)
+        public QueryData* NextVariant;   // next variant under the same hash
     }
 
     internal unsafe struct WorldData
@@ -210,10 +215,10 @@ namespace Frent.Native
         public int QueryCapacity;
 
         public uint GlobalVersion;
-        public long StructureVersion;
+        public long StructureVersion;    // bumped when any archetype's chunk list changes or an archetype is created
 
-        // shared component values: type index -> SharedTypeStore*
-        public IntMap SharedStores;    // bumped when any archetype's chunk list changes or an archetype is created
+        // shared component values: type index -> SharedTypeStore* (see SharedOps)
+        public IntMap SharedStores;
 
         // direct-mapped cache for CreateEntity<T1..T4>: packed type indices -> archetype
         public const int CreateCacheSize = 64;
@@ -223,16 +228,18 @@ namespace Frent.Native
 
     /// <summary>
     /// Interned values of one shared component type in one world. Index 0 is always the all-zero (default) value.
-    /// Values are compared and hashed bytewise and stay until the world is disposed.
+    /// Values are compared and hashed bytewise and stay until the world is disposed. Written only by main-thread
+    /// structural changes; jobs read <see cref="Values"/> without locks.
     /// </summary>
     internal unsafe struct SharedTypeStore
     {
         public int TypeIndex;
         public int ValueSize;            // ComponentType.ElementSize (0 for an empty struct: only index 0 exists)
-        public int Stride;               // ValueSize rounded up to 16 (at least 16)
+        public int Stride;               // ValueSize rounded up to 8 (at least 8)
         public int Count;
         public int Capacity;
         public byte* Values;             // [Capacity * Stride], 16-byte aligned
+        public int* Hashes;              // [Capacity] hash of each value
         public int* NextSameHash;        // [Capacity] chain, -1 = end
         public IntMap ByHash;            // hash -> first value index with that hash
     }

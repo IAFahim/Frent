@@ -51,6 +51,7 @@ namespace Frent.Native
         {
             NativeAllocator a = w->Allocator;
 
+            SharedOps.DestroyWorld(w); // shared value stores and variant edges
             for (int i = 0; i < w->ArchetypeCount; i++)
                 BufferOps.FreeArchetype(w, w->Archetypes[i]);
             for (int i = 0; i < w->QueryCount; i++)
@@ -555,7 +556,7 @@ namespace Frent.Native
             else map.Set(w->Allocator, typeIndex, (long)edge);
         }
 
-        private static ArchetypeEdge* BuildEdge(WorldData* w, ArchetypeData* src, ArchetypeData* dst)
+        public static ArchetypeEdge* BuildEdge(WorldData* w, ArchetypeData* src, ArchetypeData* dst)
         {
             int count = 0;
             for (int i = 0; i < dst->DataColumnCount; i++)
@@ -1050,6 +1051,7 @@ namespace Frent.Native
         public static void AddComponent(WorldData* w, Entity e, ComponentType type, void* value)
         {
             if (type.IsChunkComponent) { ChunkComponentOps.AddComponent(w, e, type, value); return; } // one value per chunk
+            if (type.IsShared) { SharedOps.AddComponent(w, e, type, value); return; } // value picks the archetype
             EntityRecord* r = GetRecordChecked(w, e);
             ChunkSlot slot = w->ChunkTable[r->ChunkId];
             ArchetypeData* src = slot.Archetype;
@@ -1281,6 +1283,7 @@ namespace Frent.Native
         {
             if (type.TypeIndex <= 0) throw new ArgumentException("Invalid component type (TypeIndex 0).");
             if (type.IsBuffer && value != null) ThrowBufferValue();
+            if (add && type.IsShared) { SharedOps.ChangeForQuery(w, q, type, value, addMissing: true); return; } // interned value -> variant archetypes
             UpdateMatches(w, q);
             int n = q->MatchCount;
             if (n == 0) return;
@@ -1402,12 +1405,29 @@ namespace Frent.Native
         public static QueryData* GetOrCreateQuery(WorldData* w, QueryDesc desc)
         {
             desc.Normalize();
+            if (desc.SharedFilterCount != 0) return SharedOps.GetOrCreateFiltered(w, desc); // a variant of the unfiltered query
             for (int i = 0; i < w->QueryCount; i++)
             {
                 if (w->Queries[i]->Desc.EqualsNormalized(desc))
                     return w->Queries[i];
             }
 
+            QueryData* q = NewQuery(w, desc);
+            if (w->QueryCount == w->QueryCapacity)
+            {
+                int newCap = w->QueryCapacity * 2;
+                w->Queries = (QueryData**)Mem.Realloc(w->Allocator, w->Queries,
+                    (long)w->QueryCapacity * sizeof(void*), (long)newCap * sizeof(void*), (long)w->QueryCount * sizeof(void*));
+                w->QueryCapacity = newCap;
+            }
+            w->Queries[w->QueryCount++] = q;
+            UpdateMatches(w, q);
+            return q;
+        }
+
+        /// <summary>Allocates and initialises a query for a normalized description (not registered, no matches yet).</summary>
+        public static QueryData* NewQuery(WorldData* w, in QueryDesc desc)
+        {
             int maxType = desc.MaxTypeIndex();
             int words = (maxType >> 6) + 1;
             long bytes = Mem.AlignUp(sizeof(QueryData), 16) + 3L * words * sizeof(ulong);
@@ -1450,16 +1470,6 @@ namespace Frent.Native
             }
             q->HasAny = desc.AnyCount > 0 ? 1 : 0;
             q->FlatStructureVersion = -1;
-
-            if (w->QueryCount == w->QueryCapacity)
-            {
-                int newCap = w->QueryCapacity * 2;
-                w->Queries = (QueryData**)Mem.Realloc(w->Allocator, w->Queries,
-                    (long)w->QueryCapacity * sizeof(void*), (long)newCap * sizeof(void*), (long)w->QueryCount * sizeof(void*));
-                w->QueryCapacity = newCap;
-            }
-            w->Queries[w->QueryCount++] = q;
-            UpdateMatches(w, q);
             return q;
         }
 
@@ -1477,8 +1487,9 @@ namespace Frent.Native
         public static bool HasFilter(QueryData* q, ArchetypeData* a)
             => (q->FilterCount | q->HasEnableableAny) != 0 && a->EnableableCount != 0;
 
-        private static void FreeQuery(WorldData* w, QueryData* q)
+        public static void FreeQuery(WorldData* w, QueryData* q)
         {
+            SharedOps.FreeVariants(w, q); // filtered variants owned by this query
             Mem.Free(w->Allocator, q->Matches, (long)q->MatchCapacity * sizeof(void*));
             Mem.Free(w->Allocator, q->FlatChunks, (long)q->FlatCapacity * sizeof(void*));
             Mem.Free(w->Allocator, q, q->BlockBytes, 64);
@@ -1486,6 +1497,7 @@ namespace Frent.Native
 
         public static bool Matches(QueryData* q, ArchetypeData* a)
         {
+            if (q->Desc.SharedFilterCount != 0 && !SharedOps.PassesFilters(q, a)) return false; // shared component values
             bool any = false;
             for (int i = 0; i < q->MaskWords; i++)
             {

@@ -916,6 +916,7 @@ namespace Frent.Native
                 if (op == OpCreate) ThrowCorrupt();
                 if (!alive || destroyed) WorldOps.ThrowDead(e);
                 ComponentType type = TypeOf(p);
+                if (type.IsShared && op != OpRemove) { cur = SharedOps.PlayStep(w, cur, op == OpSet, type, op == OpAddZero ? null : p + TypedHeader, e, ref lastEdge, ref steps); continue; } // value -> variant archetype
                 bool has = WorldOps.OffsetOf(cur, type.TypeIndex) >= 0;
                 switch (op)
                 {

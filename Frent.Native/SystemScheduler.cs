@@ -337,6 +337,7 @@ namespace Frent.Native
         private static void RefreshQueries(WorldData* w)
         {
             for (int i = 0; i < w->QueryCount; i++) WorldOps.UpdateChunkCache(w, w->Queries[i]);
+            for (int i = 0; i < w->QueryCount; i++) SharedOps.UpdateVariantCaches(w, w->Queries[i]); // shared value filtered variants
         }
 
         private int Check(SystemId id)

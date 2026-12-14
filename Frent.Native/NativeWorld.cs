@@ -236,6 +236,7 @@ namespace Frent.Native
             ArchetypeData* a = slot->Archetype;
             ComponentType t = ComponentType<T>.Value;
             if (t.IsBuffer) ThrowBufferAccess();
+            if (t.IsShared) SharedOps.ThrowSharedAccess(); // GetSharedComponent<T>
             int ti = t.TypeIndex;
             if ((uint)ti >= (uint)a->TypeLookupLength) WorldOps.ThrowMissing(entity, ti);
             int off = a->OffsetByType[ti];
@@ -247,6 +248,7 @@ namespace Frent.Native
         public readonly bool TryGetComponent<T>(Entity entity, out T value) where T : unmanaged
         {
             if (ComponentType<T>.Value.IsBuffer) ThrowBufferAccess();
+            if (ComponentType<T>.Value.IsShared) SharedOps.ThrowSharedAccess(); // GetSharedComponent<T>
             T* p = (T*)GetComponentPtr(entity, ComponentType<T>.Value);
             if (p == null)
             {
@@ -265,6 +267,7 @@ namespace Frent.Native
             ChunkSlot slot = w->ChunkTable[r->ChunkId];
             ComponentType t = ComponentType<T>.Value;
             if (t.IsBuffer) ThrowBufferAccess();
+            if (t.IsShared) SharedOps.ThrowSharedAccess(); // SetSharedComponent<T>
             int col = WorldOps.ColumnOf(slot.Archetype, t.TypeIndex);
             if (col < 0) WorldOps.ThrowMissing(entity, t.TypeIndex);
             if (t.Size > 0)
@@ -374,6 +377,7 @@ namespace Frent.Native
             Entity e = WorldOps.CreateEntity(_data, a, zero: false, out ChunkHeader* c, out int row);
             byte* cb = (byte*)c;
             if (types[0].Size > 0) ((T1*)(cb + a->OffsetByType[types[0].TypeIndex]))[row] = c1;
+            if (ComponentType<T1>.Value.IsShared) SharedOps.SetCreated(_data, e, types, c1); // shared components: move to the value's archetype
             return e;
         }
 
@@ -389,6 +393,7 @@ namespace Frent.Native
             byte* cb = (byte*)c;
             if (types[0].Size > 0) ((T1*)(cb + a->OffsetByType[types[0].TypeIndex]))[row] = c1;
             if (types[1].Size > 0) ((T2*)(cb + a->OffsetByType[types[1].TypeIndex]))[row] = c2;
+            if (ComponentType<T1>.Value.IsShared | ComponentType<T2>.Value.IsShared) SharedOps.SetCreated(_data, e, types, c1, c2); // shared components: move to the value's archetype
             return e;
         }
 
@@ -407,6 +412,7 @@ namespace Frent.Native
             if (types[0].Size > 0) ((T1*)(cb + a->OffsetByType[types[0].TypeIndex]))[row] = c1;
             if (types[1].Size > 0) ((T2*)(cb + a->OffsetByType[types[1].TypeIndex]))[row] = c2;
             if (types[2].Size > 0) ((T3*)(cb + a->OffsetByType[types[2].TypeIndex]))[row] = c3;
+            if (ComponentType<T1>.Value.IsShared | ComponentType<T2>.Value.IsShared | ComponentType<T3>.Value.IsShared) SharedOps.SetCreated(_data, e, types, c1, c2, c3); // shared components: move to the value's archetype
             return e;
         }
 
@@ -427,6 +433,7 @@ namespace Frent.Native
             if (types[1].Size > 0) ((T2*)(cb + a->OffsetByType[types[1].TypeIndex]))[row] = c2;
             if (types[2].Size > 0) ((T3*)(cb + a->OffsetByType[types[2].TypeIndex]))[row] = c3;
             if (types[3].Size > 0) ((T4*)(cb + a->OffsetByType[types[3].TypeIndex]))[row] = c4;
+            if (ComponentType<T1>.Value.IsShared | ComponentType<T2>.Value.IsShared | ComponentType<T3>.Value.IsShared | ComponentType<T4>.Value.IsShared) SharedOps.SetCreated(_data, e, types, c1, c2, c3, c4); // shared components: move to the value's archetype
             return e;
         }
 
