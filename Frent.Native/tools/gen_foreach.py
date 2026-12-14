@@ -81,6 +81,69 @@ for withEntity in (False, True):
         w("            }")
         w("        }")
         w("")
+        # Masked row loop: walks the enabled-row mask a 64-bit word at a time. A word whose set bits are one contiguous
+        # run (all 64 included) joins the pending run, so long runs stay one unrolled Run call across word boundaries;
+        # any other word visits its set bits with tzcnt / blsr (one predictable exit per word instead of a run loop
+        # whose trip count changes every few rows).
+        rowname = "RowWithEntity" if withEntity else "Row"
+        mname = "RunMaskedWithEntity" if withEntity else "RunMasked"
+        cargs = ", ".join(f"p{i}, s{i}" for i in range(1, n+1))
+        eargs = "pe, table, " if withEntity else ""
+        w("        [MethodImpl(MethodImplOptions.AggressiveInlining)]")
+        w(f"        public static void {rowname}<TJob, {tps}>(ref TJob job, {ent}{cols}, int i, WorldData* world)")
+        w(f"            where TJob : struct, {iface} {cons}")
+        w("        {")
+        w(f"            if ({plain})")
+        refs = ", ".join(f"ref ((T{i}*)p{i})[i]" for i in range(1, n+1))
+        if withEntity:
+            w(f"                job.Execute(new Entity(pe[i], table[pe[i]].Version), {refs});")
+        else:
+            w(f"                job.Execute({refs});")
+        w("            else")
+        w("            {")
+        for i in range(1, n+1):
+            w(f"                T{i} tmp{i} = default;")
+        refs = ", ".join(f"ref ForEachArg.Get<T{i}>(p{i}, i, s{i}, &tmp{i}, world)" for i in range(1, n+1))
+        if withEntity:
+            w(f"                job.Execute(new Entity(pe[i], table[pe[i]].Version), {refs});")
+        else:
+            w(f"                job.Execute({refs});")
+        w("            }")
+        w("        }")
+        w("")
+        w("        [MethodImpl(MethodImplOptions.AggressiveInlining), SkipLocalsInit]")
+        w(f"        public static void {mname}<TJob, {tps}>(ref TJob job, {ent}{cols}, ulong* mask, int first, int last, WorldData* world)")
+        w(f"            where TJob : struct, {iface} {cons}")
+        w("        {")
+        w("            int rs = 0, re = -1;")
+        w("            int wEnd = (last + 63) >> 6;")
+        w("            for (int wi = first >> 6; wi < wEnd; wi++)")
+        w("            {")
+        w("                int b = wi << 6;")
+        w("                ulong m = mask[wi];")
+        w("                if (first > b) m &= ~0UL << (first - b);")
+        w("                if (last - b < 64) m &= (1UL << (last - b)) - 1;")
+        w("                if (m == 0) continue;")
+        w("                int s = Bits.TrailingZeroCount(m);")
+        w("                ulong x = m >> s;")
+        w("                if ((x & (x + 1)) == 0)")
+        w("                {")
+        w("                    int a0 = b + s, a1 = a0 + Bits.PopCount(m);")
+        w("                    if (a0 == re) { re = a1; continue; }")
+        w(f"                    if (re > rs) {name}<TJob, {tps}>(ref job, {eargs}{cargs}, rs, re, world);")
+        w("                    rs = a0; re = a1;")
+        w("                    continue;")
+        w("                }")
+        w(f"                if (re > rs) {{ {name}<TJob, {tps}>(ref job, {eargs}{cargs}, rs, re, world); re = -1; }}")
+        w("                do")
+        w("                {")
+        w(f"                    {rowname}<TJob, {tps}>(ref job, {eargs}{cargs}, b + Bits.TrailingZeroCount(m), world);")
+        w("                    m &= m - 1;")
+        w("                } while (m != 0);")
+        w("            }")
+        w(f"            if (re > rs) {name}<TJob, {tps}>(ref job, {eargs}{cargs}, rs, re, world);")
+        w("        }")
+        w("")
 w("    }")
 w("")
 
@@ -168,13 +231,11 @@ for withEntity in (False, True):
         run = ("ForEachRows.RunWithEntity" if withEntity else "ForEachRows.Run") + f"<TJob, {tps}>"
         # The unmasked path runs the whole chunk as one run, the masked one each run of enabled rows; one call site, so the
         # job body is inlined once (four times unrolled) per ForEach.
-        w("                    int pos = 0, runStart = 0, runEnd = count;")
-        w("                    bool more = !masked || EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);")
-        w("                    while (more)")
-        w("                    {")
-        w(f"                        {run}(ref job, {ent}{cols}, runStart, runEnd, world);")
-        w("                        more = masked && EnableOps.NextRun(mask, ref pos, count, out runStart, out runEnd);")
-        w("                    }")
+        mrun = ("ForEachRows.RunMaskedWithEntity" if withEntity else "ForEachRows.RunMasked") + f"<TJob, {tps}>"
+        w("                    if (!masked)")
+        w(f"                        {run}(ref job, {ent}{cols}, 0, count, world);")
+        w("                    else")
+        w(f"                        {mrun}(ref job, {ent}{cols}, mask, 0, count, world);")
         w("                    uint* versions = (uint*)(chunk + ChunkHeader.VersionsOffset);")
         for i in range(1, n+1):
             w(f"                    versions[col{i}] = version;")
