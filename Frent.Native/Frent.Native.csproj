@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>netstandard2.1;net8.0;net10.0</TargetFrameworks>
+    <RootNamespace>Frent.Native</RootNamespace>
+    <AssemblyName>Frent.Native</AssemblyName>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsPackable>true</IsPackable>
+    <Version>0.1.0-alpha</Version>
+    <PackageDescription>Fully unmanaged, Burst-compatible archetype ECS core for Frent.</PackageDescription>
+  </PropertyGroup>
+
+  <!-- Job-callable safety checks: on in Debug, off in Release (no branches in release hot paths). -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
+    <DefineConstants>$(DefineConstants);FRENT_NATIVE_CHECKS</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Remove="DESIGN.md;README.md" />
+    <InternalsVisibleTo Include="Frent.Native.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,175 @@
+using System.Runtime.InteropServices;
+
+namespace Frent.Native
+{
+    /// <summary>
+    /// One 12-byte slot of the world's entity table. Live: chunk id + row + version.
+    /// Free: ChunkId = -1, Version = minus the version the next occupant gets (always negative, so a single compare with a
+    /// handle's positive version checks liveness). Free slot indices live on the world's free stack.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct EntityRecord
+    {
+        public int ChunkId;
+        public int IndexInChunk;
+        public int Version;
+    }
+
+    /// <summary>Entry of the world's chunk table, indexed by chunk id (16 bytes, so random access needs no chunk header load).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe struct ChunkSlot
+    {
+        public ChunkHeader* Chunk;
+        public ArchetypeData* Archetype; // null while the chunk sits in the free pool
+    }
+
+    /// <summary>
+    /// The first 64 bytes of every 16 KiB chunk. Followed by uint change versions (one per archetype column),
+    /// then the Entity column, then one struct-of-arrays column per non-tag component.
+    /// </summary>
+    [StructLayout(LayoutKind.Explicit, Size = 64)]
+    internal unsafe struct ChunkHeader
+    {
+        [FieldOffset(0)] public ArchetypeData* Archetype;
+        [FieldOffset(8)] public ChunkHeader* NextFree;
+        [FieldOffset(16)] public int Count;
+        [FieldOffset(20)] public int Capacity;
+        [FieldOffset(24)] public int ChunkId;
+        [FieldOffset(28)] public int IndexInArchetype;
+        [FieldOffset(32)] public int SlabIndex;
+
+        public const int Size = 64;
+        public const int VersionsOffset = 64;
+    }
+
+    /// <summary>
+    /// Archetype metadata, allocated as one native block together with its fixed-size arrays.
+    /// Columns are ordered by ascending type index.
+    /// </summary>
+    internal unsafe struct ArchetypeData
+    {
+        public int Index;
+        public int TypeCount;
+        public int DataColumnCount;      // columns with size > 0
+        public int ChunkCapacity;
+        public int EntityOffset;         // offset of the Entity column in a chunk
+        public int TypeLookupLength;     // length of OffsetByType / ColumnByType
+        public int MaskWords;
+        public int Hash;
+        public int NextSameHash;         // archetype index chained under the same hash, -1 = end
+        public int EntityCount;
+        public int ChunkCount;
+        public int ChunkListCapacity;
+        public int BlockBytes;           // size of this allocation
+
+        public int* Types;               // [TypeCount] sorted type indices
+        public int* Sizes;               // [TypeCount]
+        public int* Aligns;              // [TypeCount]
+        public int* Offsets;             // [TypeCount] column offset in chunk (tags: EntityOffset)
+        public int* DataColumns;         // [DataColumnCount] column indices with size > 0
+        public int* OffsetByType;        // [TypeLookupLength] -1 = absent
+        public int* ColumnByType;        // [TypeLookupLength] -1 = absent
+        public ulong* Mask;              // [MaskWords]
+
+        public ChunkHeader** Chunks;     // all chunks; every chunk but the last is full
+        public IntMap AddEdges;          // type index -> ArchetypeData*
+        public IntMap RemoveEdges;       // type index -> ArchetypeData*
+    }
+
+    /// <summary>A block of contiguous chunks. Chunks are carved from slabs and never freed individually.</summary>
+    internal unsafe struct ChunkSlab
+    {
+        public byte* Ptr;            // null once released by TrimFreeChunks
+        public int ChunkCapacity;
+        public int Carved;
+        public long Bytes;
+        public int Align;
+    }
+
+    /// <summary>
+    /// A cached structural-change edge src -> dst with the column copy plan for the data columns both archetypes share.
+    /// Followed in memory by <see cref="Count"/> <see cref="ColumnCopy"/> entries.
+    /// </summary>
+    internal unsafe struct ArchetypeEdge
+    {
+        public ArchetypeData* Dst;
+        public int Count;
+        public int Bytes;
+        public ColumnCopy* Copies;
+    }
+
+    internal struct ColumnCopy
+    {
+        public int DstOffset;
+        public int SrcOffset;
+        public int Size;
+    }
+
+    internal unsafe struct QueryData
+    {
+        public QueryDesc Desc;           // normalized (sorted, unique)
+        public int MaskWords;
+        public int HasAny;
+        public ulong* All;
+        public ulong* None;
+        public ulong* Any;
+        public int BlockBytes;
+
+        public ArchetypeData** Matches;
+        public int MatchCount;
+        public int MatchCapacity;
+        public int ArchetypesSeen;
+
+        public ChunkHeader** FlatChunks;
+        public int FlatCount;
+        public int FlatCapacity;
+        public long FlatStructureVersion;
+    }
+
+    internal unsafe struct WorldData
+    {
+        public NativeAllocator Allocator;
+
+        // entity table
+        public EntityRecord* Entities;
+        public int EntityCapacity;
+        public int EntityHighWater;
+        public int* FreeStack;           // indices of free slots; popped from the end
+        public int FreeCount;
+        public int FreeStackCapacity;
+        public int EntityCount;
+
+        // chunk table + free pool
+        public ChunkSlot* ChunkTable;
+        public int ChunkTableCount;
+        public int ChunkTableCapacity;
+        public ChunkHeader* FreeChunks;
+        public int FreeChunkCount;
+        public ChunkSlab* Slabs;
+        public int SlabCount;
+        public int SlabCapacity;
+        public int CarvedChunkCount;
+        public int* FreeChunkIds;
+        public int FreeChunkIdCount;
+        public int FreeChunkIdCapacity;
+
+        // archetypes
+        public ArchetypeData** Archetypes;
+        public int ArchetypeCount;
+        public int ArchetypeCapacity;
+        public IntMap ArchetypeByHash;   // hash -> first archetype index
+
+        // queries
+        public QueryData** Queries;
+        public int QueryCount;
+        public int QueryCapacity;
+
+        public uint GlobalVersion;
+        public long StructureVersion;    // bumped when any archetype's chunk list changes or an archetype is created
+
+        // direct-mapped cache for CreateEntity<T1..T4>: packed type indices -> archetype
+        public const int CreateCacheSize = 64;
+        public fixed ulong CreateCacheKey[CreateCacheSize];
+        public fixed long CreateCacheArch[CreateCacheSize];
+    }
+}

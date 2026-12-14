@@ -1,0 +1,312 @@
+using System;
+using System.Runtime.CompilerServices;
+
+namespace Frent.Native
+{
+    /// <summary>
+    /// Handle over a fully unmanaged ECS world (a <c>WorldData*</c> in native memory). Copying the handle copies the pointer;
+    /// <see cref="Dispose"/> frees all native memory of the world. Structural changes (create, destroy, add, remove) are
+    /// main-thread only. <see cref="Exists"/> and the <see cref="ComponentType"/>-based accessors are job-callable;
+    /// the generic accessors read <see cref="ComponentType{T}"/> (a managed static) and are therefore main-thread / .NET only.
+    /// </summary>
+    public unsafe partial struct NativeWorld : IDisposable
+    {
+        internal WorldData* _data;
+
+        internal NativeWorld(WorldData* data) => _data = data;
+
+        /// <summary>Creates a world with the default allocator.</summary>
+        public static NativeWorld Create(int initialEntityCapacity = 1024)
+            => new NativeWorld(WorldOps.CreateWorld(NativeAllocator.Default, initialEntityCapacity));
+
+        /// <summary>Creates a world whose native memory comes from <paramref name="allocator"/>.</summary>
+        public static NativeWorld Create(int initialEntityCapacity, NativeAllocator allocator)
+            => new NativeWorld(WorldOps.CreateWorld(allocator, initialEntityCapacity));
+
+        /// <summary>True until <see cref="Dispose"/> is called on this handle.</summary>
+        public readonly bool IsCreated => _data != null;
+
+        /// <summary>Number of live entities.</summary>
+        public readonly int EntityCount => _data->EntityCount;
+
+        /// <summary>Number of archetypes created so far (including the empty archetype).</summary>
+        public readonly int ArchetypeCount => _data->ArchetypeCount;
+
+        /// <summary>Number of 16 KiB chunks currently owned by the world (in use + pooled).</summary>
+        public readonly int TotalChunkCount => _data->ChunkTableCount - _data->FreeChunkIdCount;
+
+        /// <summary>Number of empty chunks waiting in the world's free pool.</summary>
+        public readonly int FreeChunkCount => _data->FreeChunkCount;
+
+        /// <summary>The global change version. Starts at 1; bumped by <see cref="IncrementVersion"/>.</summary>
+        public readonly uint GlobalVersion => _data->GlobalVersion;
+
+        /// <summary>Bumps <see cref="GlobalVersion"/> (call once per frame/system); used by change filters.</summary>
+        public readonly void IncrementVersion()
+        {
+            uint v = _data->GlobalVersion + 1;
+            _data->GlobalVersion = v == 0 ? 1 : v;
+        }
+
+        /// <summary>The allocator this world uses.</summary>
+        public readonly NativeAllocator Allocator => _data->Allocator;
+
+        /// <summary>Frees every native allocation of the world. Other copies of this handle become dangling.</summary>
+        public void Dispose()
+        {
+            if (_data == null) return;
+            WorldOps.DestroyWorld(_data);
+            _data = null;
+        }
+
+        /// <summary>Releases the pooled empty chunks back to the allocator.</summary>
+        public readonly void TrimFreeChunks() => WorldOps.TrimFreeChunks(_data);
+
+        // ------------------------------------------------------------------ archetypes
+
+        /// <summary>Finds or creates the archetype for a set of component types (any order; duplicates throw).</summary>
+        public readonly Archetype GetOrCreateArchetype(params ComponentType[] types)
+        {
+            fixed (ComponentType* p = types)
+                return new Archetype(WorldOps.GetOrCreateArchetype(_data, p, types.Length));
+        }
+
+        /// <summary>Finds or creates the archetype for a set of component types (any order; duplicates throw).</summary>
+        public readonly Archetype GetOrCreateArchetype(ComponentType* types, int count)
+            => new Archetype(WorldOps.GetOrCreateArchetype(_data, types, count));
+
+        /// <summary>The archetype with no components.</summary>
+        public readonly Archetype EmptyArchetype => new Archetype(_data->Archetypes[0]);
+
+        /// <summary>Archetype by creation index (0 = empty archetype).</summary>
+        public readonly Archetype GetArchetype(int index)
+        {
+            if ((uint)index >= (uint)_data->ArchetypeCount) throw new ArgumentOutOfRangeException(nameof(index));
+            return new Archetype(_data->Archetypes[index]);
+        }
+
+        /// <summary>The archetype an entity currently belongs to.</summary>
+        public readonly Archetype GetArchetype(Entity entity)
+        {
+            EntityRecord* r = WorldOps.GetRecordChecked(_data, entity);
+            return new Archetype(_data->ChunkTable[r->ChunkId].Archetype);
+        }
+
+        // ------------------------------------------------------------------ entities
+
+        /// <summary>Creates an entity in <paramref name="archetype"/> with zeroed components.</summary>
+        public readonly Entity CreateEntity(Archetype archetype)
+            => WorldOps.CreateEntity(_data, archetype._data, zero: true, out _, out _);
+
+        /// <summary>Creates an entity with no components.</summary>
+        public readonly Entity CreateEntity()
+            => WorldOps.CreateEntity(_data, _data->Archetypes[0], zero: false, out _, out _);
+
+        /// <summary>Bulk-creates <paramref name="count"/> zeroed entities, writing the handles to <paramref name="output"/> (may be null).</summary>
+        public readonly void CreateEntities(Archetype archetype, Entity* output, int count)
+            => WorldOps.CreateEntities(_data, archetype._data, output, count);
+
+        /// <summary>Bulk-creates <paramref name="count"/> zeroed entities and discards the handles.</summary>
+        public readonly void CreateEntities(Archetype archetype, int count)
+            => WorldOps.CreateEntities(_data, archetype._data, null, count);
+
+        /// <summary>Bulk-creates entities, one per element of <paramref name="output"/> (main-thread convenience).</summary>
+        public readonly void CreateEntities(Archetype archetype, Span<Entity> output)
+        {
+            fixed (Entity* p = output)
+                WorldOps.CreateEntities(_data, archetype._data, p, output.Length);
+        }
+
+        /// <summary>Destroys an entity. Throws when it does not exist.</summary>
+        public readonly void DestroyEntity(Entity entity) => WorldOps.DestroyEntity(_data, entity);
+
+        /// <summary>Destroys every entity matching <paramref name="query"/> without moving any component data.</summary>
+        public readonly void DestroyEntities(NativeQuery query) => query.DestroyAll();
+
+        /// <summary>True when <paramref name="entity"/> is alive. Job-callable.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public readonly bool Exists(Entity entity) => WorldOps.TryGetRecord(_data, entity) != null;
+
+        // ------------------------------------------------------------------ untyped components (job-callable reads)
+
+        /// <summary>True when the entity is alive and has <paramref name="type"/>. Job-callable.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public readonly bool HasComponent(Entity entity, ComponentType type)
+        {
+            EntityRecord* r = WorldOps.TryGetRecord(_data, entity);
+            return r != null && WorldOps.OffsetOf(_data->ChunkTable[r->ChunkId].Archetype, type.TypeIndex) >= 0;
+        }
+
+        /// <summary>Pointer to the entity's component, or null when the entity is dead or lacks it. Job-callable.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public readonly void* GetComponentPtr(Entity entity, ComponentType type)
+        {
+            EntityRecord* r = WorldOps.TryGetRecord(_data, entity);
+            if (r == null) return null;
+            ChunkSlot slot = _data->ChunkTable[r->ChunkId];
+            int off = WorldOps.OffsetOf(slot.Archetype, type.TypeIndex);
+            return off < 0 ? null : (byte*)slot.Chunk + off + r->IndexInChunk * type.Size;
+        }
+
+        /// <summary>Adds a component from raw bytes (copied; null = zeroed). Sets the value when already present.</summary>
+        public readonly void AddComponent(Entity entity, ComponentType type, void* value)
+            => WorldOps.AddComponent(_data, entity, type, value);
+
+        /// <summary>Removes a component. No-op when absent.</summary>
+        public readonly void RemoveComponent(Entity entity, ComponentType type)
+            => WorldOps.RemoveComponent(_data, entity, type);
+
+        // ------------------------------------------------------------------ typed components (main thread)
+
+        /// <summary>Adds <typeparamref name="T"/> (moves the entity to another archetype). Sets the value when already present.</summary>
+        public readonly void AddComponent<T>(Entity entity, in T value) where T : unmanaged
+        {
+            T copy = value;
+            WorldOps.AddComponent(_data, entity, ComponentType<T>.Value, &copy);
+        }
+
+        /// <summary>Adds a zeroed <typeparamref name="T"/> (or a tag).</summary>
+        public readonly void AddComponent<T>(Entity entity) where T : unmanaged
+            => WorldOps.AddComponent(_data, entity, ComponentType<T>.Value, null);
+
+        /// <summary>Removes <typeparamref name="T"/>. No-op when absent.</summary>
+        public readonly void RemoveComponent<T>(Entity entity) where T : unmanaged
+            => WorldOps.RemoveComponent(_data, entity, ComponentType<T>.Value);
+
+        /// <summary>True when the entity is alive and has <typeparamref name="T"/>.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public readonly bool HasComponent<T>(Entity entity) where T : unmanaged
+            => HasComponent(entity, ComponentType<T>.Value);
+
+        /// <summary>
+        /// Reference to the entity's <typeparamref name="T"/>. Throws when the entity is dead or lacks the component.
+        /// Does not bump the change version (use <see cref="SetComponent{T}"/> or ChunkView.MarkChanged for that).
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public readonly ref T GetComponent<T>(Entity entity) where T : unmanaged
+        {
+            WorldData* w = _data;
+            if ((uint)entity.Index >= (uint)w->EntityHighWater) WorldOps.ThrowDead(entity);
+            EntityRecord* r = w->Entities + entity.Index;
+            if (r->Version != entity.Version | entity.Version <= 0) WorldOps.ThrowDead(entity);
+            ChunkSlot* slot = w->ChunkTable + r->ChunkId;
+            ArchetypeData* a = slot->Archetype;
+            int ti = ComponentType<T>.Value.TypeIndex;
+            if ((uint)ti >= (uint)a->TypeLookupLength) WorldOps.ThrowMissing(entity, ti);
+            int off = a->OffsetByType[ti];
+            if (off < 0) WorldOps.ThrowMissing(entity, ti);
+            return ref *(T*)((byte*)slot->Chunk + off + (nint)r->IndexInChunk * sizeof(T));
+        }
+
+        /// <summary>Gets the component when present.</summary>
+        public readonly bool TryGetComponent<T>(Entity entity, out T value) where T : unmanaged
+        {
+            T* p = (T*)GetComponentPtr(entity, ComponentType<T>.Value);
+            if (p == null)
+            {
+                value = default;
+                return false;
+            }
+            value = *p;
+            return true;
+        }
+
+        /// <summary>Writes the component and bumps its chunk column's change version. Throws when absent.</summary>
+        public readonly void SetComponent<T>(Entity entity, in T value) where T : unmanaged
+        {
+            WorldData* w = _data;
+            EntityRecord* r = WorldOps.GetRecordChecked(w, entity);
+            ChunkSlot slot = w->ChunkTable[r->ChunkId];
+            ComponentType t = ComponentType<T>.Value;
+            int col = WorldOps.ColumnOf(slot.Archetype, t.TypeIndex);
+            if (col < 0) WorldOps.ThrowMissing(entity, t.TypeIndex);
+            if (t.Size > 0)
+                *(T*)((byte*)slot.Chunk + slot.Archetype->Offsets[col] + (nint)r->IndexInChunk * sizeof(T)) = value;
+            ((uint*)((byte*)slot.Chunk + ChunkHeader.VersionsOffset))[col] = w->GlobalVersion;
+        }
+
+        // ------------------------------------------------------------------ CreateEntity<T1..T4>
+
+        /// <summary>Creates an entity with one component.</summary>
+        public readonly Entity CreateEntity<T1>(in T1 c1) where T1 : unmanaged
+        {
+            ComponentType* types = stackalloc ComponentType[1];
+            types[0] = ComponentType<T1>.Value;
+            ArchetypeData* a = WorldOps.GetCreateArchetype(_data, types, 1);
+            Entity e = WorldOps.CreateEntity(_data, a, zero: false, out ChunkHeader* c, out int row);
+            byte* cb = (byte*)c;
+            if (types[0].Size > 0) ((T1*)(cb + a->OffsetByType[types[0].TypeIndex]))[row] = c1;
+            return e;
+        }
+
+        /// <summary>Creates an entity with two components.</summary>
+        public readonly Entity CreateEntity<T1, T2>(in T1 c1, in T2 c2) where T1 : unmanaged where T2 : unmanaged
+        {
+            ComponentType* types = stackalloc ComponentType[2];
+            types[0] = ComponentType<T1>.Value;
+            types[1] = ComponentType<T2>.Value;
+            ArchetypeData* a = WorldOps.GetCreateArchetype(_data, types, 2);
+            Entity e = WorldOps.CreateEntity(_data, a, zero: false, out ChunkHeader* c, out int row);
+            byte* cb = (byte*)c;
+            if (types[0].Size > 0) ((T1*)(cb + a->OffsetByType[types[0].TypeIndex]))[row] = c1;
+            if (types[1].Size > 0) ((T2*)(cb + a->OffsetByType[types[1].TypeIndex]))[row] = c2;
+            return e;
+        }
+
+        /// <summary>Creates an entity with three components.</summary>
+        public readonly Entity CreateEntity<T1, T2, T3>(in T1 c1, in T2 c2, in T3 c3)
+            where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged
+        {
+            ComponentType* types = stackalloc ComponentType[3];
+            types[0] = ComponentType<T1>.Value;
+            types[1] = ComponentType<T2>.Value;
+            types[2] = ComponentType<T3>.Value;
+            ArchetypeData* a = WorldOps.GetCreateArchetype(_data, types, 3);
+            Entity e = WorldOps.CreateEntity(_data, a, zero: false, out ChunkHeader* c, out int row);
+            byte* cb = (byte*)c;
+            if (types[0].Size > 0) ((T1*)(cb + a->OffsetByType[types[0].TypeIndex]))[row] = c1;
+            if (types[1].Size > 0) ((T2*)(cb + a->OffsetByType[types[1].TypeIndex]))[row] = c2;
+            if (types[2].Size > 0) ((T3*)(cb + a->OffsetByType[types[2].TypeIndex]))[row] = c3;
+            return e;
+        }
+
+        /// <summary>Creates an entity with four components.</summary>
+        public readonly Entity CreateEntity<T1, T2, T3, T4>(in T1 c1, in T2 c2, in T3 c3, in T4 c4)
+            where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged
+        {
+            ComponentType* types = stackalloc ComponentType[4];
+            types[0] = ComponentType<T1>.Value;
+            types[1] = ComponentType<T2>.Value;
+            types[2] = ComponentType<T3>.Value;
+            types[3] = ComponentType<T4>.Value;
+            ArchetypeData* a = WorldOps.GetCreateArchetype(_data, types, 4);
+            Entity e = WorldOps.CreateEntity(_data, a, zero: false, out ChunkHeader* c, out int row);
+            byte* cb = (byte*)c;
+            if (types[0].Size > 0) ((T1*)(cb + a->OffsetByType[types[0].TypeIndex]))[row] = c1;
+            if (types[1].Size > 0) ((T2*)(cb + a->OffsetByType[types[1].TypeIndex]))[row] = c2;
+            if (types[2].Size > 0) ((T3*)(cb + a->OffsetByType[types[2].TypeIndex]))[row] = c3;
+            if (types[3].Size > 0) ((T4*)(cb + a->OffsetByType[types[3].TypeIndex]))[row] = c4;
+            return e;
+        }
+
+        // ------------------------------------------------------------------ queries / jobs
+
+        /// <summary>Creates (or returns the cached identical) query.</summary>
+        public readonly NativeQuery CreateQuery(QueryDesc desc)
+            => new NativeQuery(_data, WorldOps.GetOrCreateQuery(_data, desc));
+
+        /// <summary>Starts a fluent query builder.</summary>
+        public readonly QueryBuilder Query() => new QueryBuilder(this);
+
+        /// <summary>Random-access component lookup for jobs. Captures the type and the current <see cref="GlobalVersion"/>.</summary>
+        public readonly ComponentLookup<T> GetComponentLookup<T>(bool readOnly = false) where T : unmanaged
+            => new ComponentLookup<T>(_data, ComponentType<T>.Value, readOnly);
+
+        /// <summary>Random-access lookup with an explicit (job-safe) component type.</summary>
+        public readonly ComponentLookup<T> GetComponentLookup<T>(ComponentType type, bool readOnly = false) where T : unmanaged
+            => new ComponentLookup<T>(_data, type, readOnly);
+
+        /// <summary>Creates a command buffer that uses this world's allocator. Play it back with <see cref="EntityCommandBuffer.Playback"/>.</summary>
+        public readonly EntityCommandBuffer CreateCommandBuffer() => new EntityCommandBuffer(_data->Allocator);
+    }
+}

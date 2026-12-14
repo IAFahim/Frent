@@ -1,0 +1,200 @@
+# Frent.Native — fully unmanaged ECS core
+
+Frent.Native is a from-scratch, fully unmanaged entity component system that lives beside the managed Frent library.
+It is designed so that every data structure is blittable and every hot-path method can be compiled by Unity's Burst compiler,
+while still running as plain fast C# on .NET 8/9/10.
+
+The design takes ideas that are common to archetype ECS designs (archetypes split into fixed-size chunks, struct-of-arrays
+columns per chunk, per-chunk change versions, a command buffer for structural changes from jobs). It contains no code copied
+from Unity's Entities package, which is under the Unity Companion License.
+
+## Hard rules (Burst compatibility)
+
+1. No managed types anywhere in the runtime data: no classes, no arrays, no strings, no delegates, no `object`, no boxing.
+   All state lives in native memory reached through pointers held in structs.
+2. Every method that a job may call (`Chunk`, `ChunkView`, `ComponentLookup<T>`, `EntityCommandBuffer.ParallelWriter`,
+   query iteration, `NativeWorld.Get/Has/Exists`) uses only pointers, primitive math and other such methods.
+   No `Span<T>` in those signatures (Span is allowed on the main-thread convenience API only).
+   No `System.Runtime.CompilerServices.Unsafe` in job-callable code; use raw pointer arithmetic.
+   Exceptions thrown from job-callable code use constant string messages only, and sit behind `FRENT_NATIVE_CHECKS`
+   or a `[Conditional]` check helper so release builds have no branches.
+3. Generic type parameters on job-callable APIs are constrained to `unmanaged` (components) or `struct` (jobs).
+4. Static state that jobs need (component type sizes) is copied into the world's native type table at registration;
+   jobs never read managed statics. `ComponentType<T>` (a static generic cache) is main-thread only; jobs carry
+   `ComponentType` values captured on the main thread.
+5. Target frameworks: `netstandard2.1;net8.0;net10.0`. No package dependencies. `AllowUnsafeBlocks`. C# language features
+   must stay compatible with how a netstandard2.1 DLL is consumed by Unity (the DLL is precompiled, so LangVersion latest is fine
+   inside the library), but public API must not require C# features newer than C# 9 to call from Unity scripts
+   (no `ref struct` generics, no static abstract interface members in the public surface).
+
+## Public API (namespace `Frent.Native`)
+
+```csharp
+public readonly struct Entity : IEquatable<Entity>       // 8 bytes
+{
+    public readonly int Index;      // slot in the world's entity table
+    public readonly int Version;    // bumped on destroy; 0 is never a live version
+    public static Entity Null { get; }
+}
+
+public readonly struct ComponentType : IEquatable<ComponentType>   // value captured on main thread, usable in jobs
+{
+    public readonly int TypeIndex;  // global, dense, starts at 1 (0 = invalid)
+    public readonly int Size;       // 0 for tag (empty) components
+    public readonly int Alignment;
+}
+
+public static class ComponentType<T> where T : unmanaged   // main thread only
+{
+    public static ComponentType Value { get; }               // registers on first use (thread-safe lock)
+}
+
+public unsafe struct NativeWorld : IDisposable             // handle over a native WorldData*
+{
+    public static NativeWorld Create(int initialEntityCapacity = 1024);
+    public bool IsCreated { get; }
+    public int EntityCount { get; }
+    public void Dispose();
+
+    // archetypes
+    public Archetype GetOrCreateArchetype(params ComponentType[] types);            // main thread convenience
+    public Archetype GetOrCreateArchetype(ComponentType* types, int count);
+
+    // entities
+    public Entity CreateEntity(Archetype archetype);
+    public void CreateEntities(Archetype archetype, Entity* output, int count);      // bulk, no per-entity overhead
+    public void CreateEntities(Archetype archetype, int count);                        // bulk, discard handles
+    public Entity CreateEntity<T1>(in T1 c1) where T1 : unmanaged;                       // ... up to <T1..T4>
+    public void DestroyEntity(Entity entity);
+    public void DestroyEntities(NativeQuery query);                                   // bulk by query
+    public bool Exists(Entity entity);
+
+    // components (main thread; structural ones move the entity between archetypes)
+    public void AddComponent<T>(Entity entity, in T value) where T : unmanaged;
+    public void RemoveComponent<T>(Entity entity) where T : unmanaged;
+    public bool HasComponent<T>(Entity entity) where T : unmanaged;
+    public ref T GetComponent<T>(Entity entity) where T : unmanaged;                    // throws (checks on) if missing
+    public void SetComponent<T>(Entity entity, in T value) where T : unmanaged;
+
+    // queries
+    public NativeQuery CreateQuery(QueryDesc desc);
+    public QueryBuilder Query();                       // .With<T>().Without<T>().Build()
+
+    // jobs
+    public ComponentLookup<T> GetComponentLookup<T>(bool readOnly = false) where T : unmanaged;
+    public EntityCommandBuffer CreateCommandBuffer();  // Playback(ref world) on main thread
+    public uint GlobalVersion { get; }                 // bumped each frame by IncrementVersion(); used for change filters
+    public void IncrementVersion();
+}
+
+public readonly unsafe struct Archetype { /* handle to ArchetypeData*; ComponentCount, ChunkCount, EntityCount */ }
+
+public unsafe struct QueryDesc { /* All, None, Any component type lists, fixed-capacity, blittable */ }
+
+public unsafe struct NativeQuery                         // blittable; valid until the world is disposed
+{
+    public int CalculateEntityCount();
+    public int CalculateChunkCount();
+    public ChunkIterator GetChunkIterator();             // enumerates matching non-empty chunks; new archetypes matching later are picked up
+    public void ForEach<TJob, T1>(ref TJob job) where TJob : struct, IForEach<T1> where T1 : unmanaged;   // up to T1..T4
+    public void ForEachWithEntity<TJob, T1>(ref TJob job) where TJob : struct, IForEachWithEntity<T1> where T1 : unmanaged; // up to T1..T4 (own name: C# cannot overload on constraints)
+    public int UpdateChunkCache();                        // main thread: refresh the flat chunk list
+    public ChunkView GetChunk(int chunkIndexInQuery);     // job-callable: chunk by index (for IJobParallelFor over chunks)
+    public void RunChunks<TJob>(ref TJob job) where TJob : struct, IChunkJob;
+    public void ScheduleParallel<TJob>(TJob job) where TJob : struct, IChunkJob;   // .NET thread pool, splits by chunk; blocks until done
+}
+
+public unsafe struct ChunkView                           // what a job sees for one chunk
+{
+    public int Count;
+    public Entity* Entities;
+    public T* GetComponents<T>(ComponentType type) where T : unmanaged;   // null if absent
+    public bool Has(ComponentType type);
+    public bool DidChange(ComponentType type, uint sinceVersion);        // per-chunk, per-column change version
+    public void MarkChanged(ComponentType type, uint version);
+}
+
+public interface IChunkJob { void Execute(in ChunkView chunk, int chunkIndexInQuery); }
+public interface IForEach<T1> where T1 : unmanaged { void Execute(ref T1 c1); }               // ... up to 4
+public interface IForEachWithEntity<T1> where T1 : unmanaged { void Execute(Entity e, ref T1 c1); }   // ... up to 4
+
+public unsafe struct ComponentLookup<T> where T : unmanaged   // random access from jobs
+{
+    public bool HasComponent(Entity e);
+    public bool TryGetComponent(Entity e, out T value);
+    public ref T this[Entity e] { get; }      // GetRef; checks behind FRENT_NATIVE_CHECKS
+    public void SetComponent(Entity e, in T value);   // writes and bumps the chunk column's change version
+}
+
+public unsafe struct EntityCommandBuffer : IDisposable    // record structural changes in jobs, play back on main thread
+{
+    public Entity CreateEntity(Archetype archetype);      // returns a deferred (negative index) entity, remapped on playback
+    public void DestroyEntity(Entity e);
+    public void AddComponent<T>(Entity e, in T value) where T : unmanaged;
+    public void RemoveComponent<T>(Entity e) where T : unmanaged;
+    public void SetComponent<T>(Entity e, in T value) where T : unmanaged;
+    public ParallelWriter AsParallelWriter();              // 64 lanes picked by sort key, atomic append; sort key = chunk index for determinism
+    public void Playback(ref NativeWorld world);           // empties the buffer (memory kept for reuse)
+    public void Dispose();
+    // ParallelWriter: CreateEntity(int sortKey, Archetype), DestroyEntity(int sortKey, Entity),
+    //   AddComponent<T>(int sortKey, Entity, ComponentType, in T) (Burst-safe), SetComponent<T>(...), RemoveComponent(int sortKey, Entity, ComponentType)
+}
+```
+
+## Storage model
+
+* Chunks are 16 KiB native blocks (constant `Chunk.Size`). An archetype computes its per-chunk capacity from the sum of
+  its component sizes plus 8 bytes per entity; columns are laid out struct-of-arrays inside the chunk, each column start
+  aligned to 16 bytes (64 when the column is large enough).
+* Per chunk header: count, capacity, archetype pointer, per-column change versions, index in archetype's chunk list.
+* Entity table: one 12-byte record per entity slot `{ Chunk* chunk; ushort indexInChunk... }` or
+  `{ int archetypeChunkIndex; int indexInChunk; int version }` — implementer's choice, documented; free list for reuse.
+* Removal is swap-back within the chunk; empty chunks go to a per-world free chunk pool.
+* Archetype lookup by a sorted type-index set hash; add/remove edges cached per archetype in native hash maps.
+* Tag components (size 0) take no column space but participate in archetype identity.
+
+## Memory target
+
+Per entity: payload + 8 bytes (entity id in chunk) + 12 bytes (entity table) ≈ payload + 20 bytes,
+versus managed Frent at roughly payload + 24–40 bytes plus GC headroom.
+
+## As built (implementation notes and deviations)
+
+This section records the choices made while implementing the contract above. See README.md for usage.
+
+* **Entity table**: 12-byte records `{ int ChunkId; int IndexInChunk; int Version }`. A free slot stores the *negated*
+  next version (live versions are 1..int.MaxValue), so a single compare checks liveness and version. Free slot indices
+  live on a separate free stack (4 bytes per freed slot, allocated only once entities are destroyed) instead of an
+  intrusive list, so bulk creation from freed slots has no dependent loads.
+* **Chunk table**: `ChunkSlot { Chunk*, Archetype* }` (16 bytes per chunk) indexed by chunk id, so a random
+  `Get`/lookup never touches the chunk header.
+* **Swap-back is archetype-wide**: a removed row is filled with the archetype's last row (possibly from another chunk),
+  so every chunk except the last is full and iteration never sees holes. The chunk that receives a moved row gets all its
+  column versions set to the current global version.
+* **Chunk memory**: chunks are carved from per-world slabs that grow from 64 KiB to 2 MiB; 2 MiB slabs (and any table of
+  2 MiB or more) are 2 MiB aligned, and the default allocator advises them as transparent huge pages on Linux. Empty chunks
+  go to a per-world free pool; `TrimFreeChunks()` releases slabs whose chunks are all free. Chunk ids are recycled.
+* **Allocator**: `NativeAllocator` is a pair of `delegate* unmanaged[Cdecl]` function pointers stored in the world and
+  in every command buffer; `NativeWorld.Create(capacity, allocator)` takes a custom one (Unity glue can pass Burst function
+  pointers over `UnsafeUtility.Malloc/Free`). `NativeAllocator.DefaultLiveBytes` tracks the default allocator.
+* **Archetype edges** cache a column copy plan (`dst offset, src offset, size` per shared column) next to the target.
+* **Columns**: entity column then components in ascending type index; each column aligned to 16 bytes, 64 bytes when the
+  column is at least 1 KiB, or the component's alignment when larger. Per-column change versions sit right after the
+  64-byte chunk header.
+* **Change versions**: structural changes, `SetComponent`, `ForEach`/`ForEachWithEntity` (for the columns they pass by ref),
+  `ComponentLookup.SetComponent` and `ChunkView.MarkChanged` bump versions. `GetComponent` (ref), the lookup indexer and
+  `ChunkView.GetComponents` do not; call `MarkChanged` after writing through raw pointers.
+* **Job-callable vs main-thread**: everything that takes a `ComponentType` is pointer-only. Generic overloads that do not
+  (e.g. `NativeWorld.GetComponent<T>(e)`, `ECB.AddComponent<T>(e, value)`) read `ComponentType<T>` and are main-thread /
+  .NET only. Extra untyped members: `HasComponent(Entity, ComponentType)`, `GetComponentPtr`, `AddComponent(Entity,
+  ComponentType, void*)`, `RemoveComponent(Entity, ComponentType)`.
+* **Semantics**: `AddComponent` of a present type sets the value; `RemoveComponent` of an absent type is a no-op;
+  `DestroyEntity` of a dead entity throws (an ECB destroy of a dead entity is a no-op). Queries with identical normalized
+  descriptions are shared. `QueryDesc` holds up to 16 types per list; at most 128 components per archetype and 65535
+  registered types.
+* **Command buffer**: commands recorded directly on the buffer play first in recording order; parallel commands follow,
+  stably sorted by sort key (runs of equal keys are sorted, not individual commands). Deferred entities are
+  `Entity(-(id+1), 1)`. Playback empties the buffer but keeps its blocks; `ClearAndRelease()`/`Dispose()` free them.
+* **ScheduleParallel**: one pooled runner per job type, `ThreadPool.UnsafeQueueUserWorkItem(IThreadPoolWorkItem)` on .NET
+  Core 3+ (allocation-free); on netstandard2.1 it uses `WaitCallback`, which allocates one small object per helper.
+  The caller works too and then waits for every helper to finish. Exceptions are rethrown as `AggregateException`.
