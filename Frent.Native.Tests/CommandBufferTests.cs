@@ -2,6 +2,43 @@ namespace Frent.Native.Tests;
 
 public unsafe class CommandBufferTests : WorldTest
 {
+
+    [Test, NonParallelizable]
+    public void DirectPlaybackUsesNoParallelSlotTable()
+    {
+        var e = World.CreateEntity(new Health(0));
+        var baseline = NativeAllocator.DefaultLiveBytes;
+        var ecb = World.CreateCommandBuffer();
+        try
+        {
+            ecb.SetComponent(e, new Health(7));
+            Assert.That(NativeAllocator.DefaultLiveBytes - baseline, Is.LessThan(5 * 1024));
+            Assert.That(ecb.RecordedBytes, Is.EqualTo(17));
+            ecb.Playback(ref World);
+            Assert.That(World.GetComponent<Health>(e).Value, Is.EqualTo(7));
+            Assert.That(ecb.IsEmpty);
+
+            ecb.SetComponent(e, new Health(9));
+            var parallel = ecb.AsParallelWriter();
+            parallel.ForThread(0).SetComponent(100, e, new Health(100));
+            parallel.ForThread(EntityCommandBuffer.ThreadSlotCount - 1).SetComponent(101, e, new Health(101));
+            Assert.That(ecb.CountCommands(), Is.EqualTo(3));
+            ecb.Playback(ref World);
+            Assert.That(World.GetComponent<Health>(e).Value, Is.EqualTo(101));
+
+            ecb.SetComponent(e, new Health(8));
+            ecb.ClearAndRelease();
+            Assert.That(ecb.IsEmpty);
+            ecb.Playback(ref World);
+            Assert.That(World.GetComponent<Health>(e).Value, Is.EqualTo(101));
+            ecb.SetComponent(e, new Health(10));
+            ecb.Playback(ref World);
+            Assert.That(World.GetComponent<Health>(e).Value, Is.EqualTo(10));
+        }
+        finally { ecb.Dispose(); }
+        Assert.That(NativeAllocator.DefaultLiveBytes, Is.EqualTo(baseline));
+    }
+
     [Test]
     public void DirectCommandsPlayBackInOrder()
     {
