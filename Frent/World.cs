@@ -125,6 +125,7 @@ public partial class World : IDisposable
     // 0: some kind of transition in End/Enter
     // n: n systems/updates active
     private int _allowStructuralChanges = -1;
+    private Dictionary<Archetype, int>? _deferredCapacity;
 
     internal CommandBuffer WorldUpdateCommandBuffer;
 
@@ -678,6 +679,7 @@ public partial class World : IDisposable
                 Interlocked.Decrement(ref _allowStructuralChanges);
             }
 
+            ApplyDeferredCapacity();
             int count = 0;
             while (WorldUpdateCommandBuffer.Playback())
                 if (++count > DeferredEntityOperationRecursionLimit)
@@ -1068,7 +1070,31 @@ public partial class World : IDisposable
         if (count < 1)
             return;
         Archetype archetype = Archetype.CreateOrGetExistingArchetype(entityType, this).Archetype;
+        if (!AllowStructualChanges)
+        {
+            var reservations = _deferredCapacity ??= new();
+            if (!reservations.TryGetValue(archetype, out var pending) || count > pending)
+                reservations[archetype] = count;
+            return;
+        }
         EnsureCapacityCore(archetype, count);
+    }
+
+    private void ApplyDeferredCapacity()
+    {
+        var reservations = _deferredCapacity;
+        if (reservations is not { Count: > 0 })
+            return;
+
+        try
+        {
+            foreach (var (archetype, count) in reservations)
+                EnsureCapacityCore(archetype, count);
+        }
+        finally
+        {
+            reservations.Clear();
+        }
     }
 
     internal void EnsureCapacityCore(Archetype archetype, int count)
