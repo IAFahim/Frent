@@ -7,6 +7,31 @@ namespace Frent.Tests.SparseComponents;
 
 internal sealed class SparseCreationTickTests
 {
+    private readonly record struct DenseBirth(int Value);
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void DeferredBirthIdsKeepSparseBirthOrder(bool enableBeforeBirths)
+    {
+        using var world = new World(updateDeferredCreationEntities: enableBeforeBirths);
+        var order = new List<int>();
+        world.Create(new SparseComponent(null, 0));
+        world.Create(new DelegateBehavior(() =>
+        {
+            world.Create(new SparseComponent(() => order.Add(1), 0), new DenseBirth(1));
+            for (int i = 0; i < 128; i++)
+                world.Create(new DenseBirth(i));
+            var second = world.CreateFromObjects([new SparseComponent(() => order.Add(2), 0)]);
+            second.Clone();
+            Assert.That(world.DeferredCreationEntities.Count, Is.EqualTo(3));
+            world.UpdateDeferredCreationEntities = true;
+        }));
+
+        world.Update();
+
+        Assert.That(order, Is.EqualTo(new[] { 1, 2, 2 }));
+    }
+
     [TestCase(false, false)]
     [TestCase(false, true)]
     [TestCase(true, false)]
