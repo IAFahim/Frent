@@ -847,6 +847,35 @@ public unsafe class ChangeFilterTests : WorldTest
         for (int i = 1; i < lastBefore.Count; i++) Assert.That(lastBefore[i], Is.GreaterThan(lastBefore[i - 1]));
     }
 
+    struct CaptureVersion : ISystem
+    {
+        public uint* Version;
+        public void Update(ref SystemContext ctx) => *Version = ctx.LastSystemVersion;
+    }
+
+    [Test]
+    public void GrowingSchedulerPreservesLastVersions([Values(1, 4)] int threads)
+    {
+        uint original = uint.MaxValue;
+        using var scheduler = new SystemScheduler();
+        var opts = ScheduleOptions.Threads(threads);
+        var first = scheduler.Add(new CaptureVersion { Version = &original }, default);
+        scheduler.Run(World, opts);
+        Assert.That(original, Is.Zero);
+        uint originalFinished = World.GlobalVersion - 1;
+        uint* seen = stackalloc uint[64];
+        var desc = default(SystemDesc).After(first);
+        for (int i = 0; i < 64; i++)
+        {
+            seen[i] = uint.MaxValue;
+            scheduler.Add(new CaptureVersion { Version = seen + i }, desc);
+        }
+
+        scheduler.Run(World, opts);
+        Assert.That(original, Is.EqualTo(originalFinished));
+        for (int i = 0; i < 64; i++) Assert.That(seen[i], Is.Zero);
+    }
+
     [Test]
     public void IndependentReaderAndWriterOnDifferentTypes([Values(1, 4)] int threads)
     {
