@@ -677,9 +677,9 @@ public partial class World : IDisposable
                 DeferredCreationArchetypes.ClearWithoutClearingGCReferences();
                 DeferredCreationEntities.Clear();
                 Interlocked.Decrement(ref _allowStructuralChanges);
+                ApplyDeferredCapacity();
             }
 
-            ApplyDeferredCapacity();
             int count = 0;
             while (WorldUpdateCommandBuffer.Playback())
                 if (++count > DeferredEntityOperationRecursionLimit)
@@ -1088,6 +1088,9 @@ public partial class World : IDisposable
 
         try
         {
+            if (_isDisposed)
+                return;
+
             foreach (var (archetype, count) in reservations)
                 EnsureCapacityCore(archetype, count);
         }
