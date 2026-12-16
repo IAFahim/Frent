@@ -80,6 +80,39 @@ internal sealed partial class ArchetypeMoveRecipeTests
     }
 
     [Test]
+    public void FirstMoveCachesOnlyThePlanAndKeepsItOnPromotion()
+    {
+        long bytes = 0;
+        for (int i = 0; i < 64; i++)
+        {
+            using var world = new World();
+            var mover = world.Create(1, (short)2, 3L);
+            var other = world.Create(4, (short)5, 6L);
+            var target = world.Create(7, (short)8, 9L, false);
+            var from = world.EntityTable[mover.EntityID].Archetype;
+            var to = world.EntityTable[target.EntityID].Archetype;
+
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            mover.Add(true);
+            long used = GC.GetAllocatedBytesForCurrentThread() - before;
+            if (i >= 32)
+                bytes += used;
+            var first = from.GetMovePlan(to);
+
+            mover.Remove<bool>();
+            mover.Add(4.5);
+            mover.Remove<double>();
+            Assert.That(from.GetMovePlan(to), Is.SameAs(first));
+            mover.Add(true);
+            Assert.That(mover.Get<bool>(), Is.True);
+            Assert.That(mover.Get<long>(), Is.EqualTo(3L));
+            Assert.That(other.Get<short>(), Is.EqualTo((short)5));
+            Assert.That(target.Get<bool>(), Is.False);
+        }
+        Assert.That(bytes, Is.LessThanOrEqualTo(128 * 32));
+    }
+
+    [Test]
     public void FirstMoveAndDeleteKeepMixedPayloadsAndDestructionOrder()
     {
         using var world = new World();
