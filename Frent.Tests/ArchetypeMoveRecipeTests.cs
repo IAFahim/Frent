@@ -1,0 +1,83 @@
+using Frent.Components;
+using Frent.Core;
+using Frent.Core.Archetypes;
+
+namespace Frent.Tests;
+
+[NonParallelizable]
+internal sealed partial class ArchetypeMoveRecipeTests
+{
+    private static readonly List<int> Destroyed = new();
+    internal partial record struct DropNative<T>(int Mark) : IDestroyable
+    {
+        public void Destroy() => Destroyed.Add(Mark);
+    }
+    internal sealed partial class DropManaged(int mark) : IDestroyable
+    {
+        internal int Mark => mark;
+        public void Destroy() => Destroyed.Add(mark);
+    }
+
+    [Test]
+    public void ColdNativePlanAllocatesOnlyItsResultAndExactOperations()
+    {
+        using var world = new World();
+        var source = world.Create(1, (short)2, 3L);
+        var destination = world.Create(4, (short)5, 6L, true);
+        var from = world.EntityTable[source.EntityID].Archetype;
+        var to = world.EntityTable[destination.EntityID].Archetype;
+        for (int i = 0; i < 64; i++) GC.KeepAlive(ArchetypeMovePlan.Create(from, to));
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 64; i++) GC.KeepAlive(ArchetypeMovePlan.Create(from, to));
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.That(bytes, Is.LessThanOrEqualTo(128 * 64));
+
+        source.Add(true);
+        Assert.That(source.Get<int>(), Is.EqualTo(1));
+        Assert.That(source.Get<bool>(), Is.True);
+    }
+
+    [Test]
+    public void FirstMoveAndDeleteKeepMixedPayloadsAndDestructionOrder()
+    {
+        using var world = new World();
+        Component.RegisterComponent<DropNative<byte>>();
+        Component.RegisterComponent<DropNative<short>>();
+        Component.RegisterComponent<DropNative<int>>();
+        Component.RegisterComponent<DropNative<long>>();
+        Component.RegisterComponent<DropNative<uint>>();
+        Component.RegisterComponent<DropNative<ulong>>();
+        Component.RegisterComponent<DropNative<bool>>();
+        Component.RegisterComponent<DropNative<ushort>>();
+        Component.RegisterComponent<DropNative<char>>();
+        Component.RegisterComponent<DropManaged>();
+        Component.RegisterComponent<long>();
+        Component.RegisterComponent<string>();
+        var marks = new object[] {
+            new DropNative<byte>(1), new DropNative<short>(2), new DropNative<int>(3),
+            new DropNative<long>(4), new DropNative<uint>(5), new DropNative<ulong>(6),
+            new DropNative<bool>(7), new DropNative<ushort>(8), new DropNative<char>(9),
+            new DropManaged(10), 917L, "first"
+        };
+        var first = world.CreateFromObjects(marks);
+        var other = world.CreateFromObjects(marks[..^2].Concat(new object[] {111L, "second"}).ToArray());
+        var order = marks.Take(10).Select((v,i)=>(v.GetType(),i+1)).ToDictionary(p=>p.Item1,p=>p.Item2);
+        Destroyed.Clear();
+        first.Add(true);
+        Assert.That(Destroyed, Is.Empty);
+        Assert.That(first.Get<long>(), Is.EqualTo(917));
+        Assert.That(other.Get<long>(), Is.EqualTo(111));
+        Assert.That(first.Get<string>(), Is.EqualTo("first"));
+        Assert.That(other.Get<string>(), Is.EqualTo("second"));
+        first.Remove<DropNative<int>>();
+        Assert.That(Destroyed, Is.EqualTo(new[] {3}));
+        var types = world.EntityTable[first.EntityID].Archetype.ArchetypeTypeArray;
+        var expected = types.Skip(8).Concat(types.Take(8).Reverse()).Where(c=>order.ContainsKey(c.Type)).Select(c=>order[c.Type]);
+        Destroyed.Clear();
+        first.Delete();
+        Assert.That(Destroyed, Is.EqualTo(expected));
+        Assert.That(other.Get<DropNative<int>>().Mark, Is.EqualTo(3));
+        Assert.That(other.Get<DropManaged>().Mark, Is.EqualTo(10));
+    }
+}

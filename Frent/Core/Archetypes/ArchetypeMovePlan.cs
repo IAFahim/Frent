@@ -59,14 +59,19 @@ internal sealed unsafe class ArchetypeMovePlan
         byte[]? toMap = to?.ComponentTagTable;
         var fromTypes = from.ArchetypeTypeArray;
 
-        var nativeMoves = new List<int>();
-        var managedMoves = new List<int>();
-        var nativeDrops = new List<int>();
-        var slowDrops = new List<int>();
+        int columns = fromComponents.Length - 1;
+        Span<int> scratch = stackalloc int[8 * columns];
+        Span<int> nativeMoves = scratch.Slice(0, 3 * columns);
+        Span<int> managedMoves = scratch.Slice(3 * columns, 2 * columns);
+        Span<int> nativeDrops = scratch.Slice(5 * columns, 2 * columns);
+        Span<int> slowDrops = scratch.Slice(7 * columns, columns);
+        int nativeMoveCount = 0, managedMoveCount = 0, nativeDropCount = 0, slowDropCount = 0;
         bool dropsHaveDestroyers = false;
+        int highDeleteColumns = Math.Max(columns - 8, 0);
 
-        foreach (int src in ColumnOrder(fromComponents.Length, to is null))
+        for (int i = 0; i < columns; i++)
         {
+            int src = to is not null ? i + 1 : i < highDeleteColumns ? i + 9 : columns - i;
             int dst = toMap is null ? 0 : toMap[fromTypes[src - 1].RawIndex] & GlobalWorldTables.IndexBits;
             ComponentBufferManager manager = fromComponents[src].BufferManager;
             int size = manager.NativeElementSize;
@@ -76,55 +81,38 @@ internal sealed unsafe class ArchetypeMovePlan
                 Debug.Assert(to!.Components[dst].BufferManager == manager);
                 if (size != 0)
                 {
-                    nativeMoves.Add(src);
-                    nativeMoves.Add(dst);
-                    nativeMoves.Add(size);
+                    nativeMoves[nativeMoveCount++] = src;
+                    nativeMoves[nativeMoveCount++] = dst;
+                    nativeMoves[nativeMoveCount++] = size;
                 }
                 else
                 {
-                    managedMoves.Add(src);
-                    managedMoves.Add(dst);
+                    managedMoves[managedMoveCount++] = src;
+                    managedMoves[managedMoveCount++] = dst;
                 }
             }
             else if (size != 0 && !manager.HasDestroyer)
             {
-                nativeDrops.Add(src);
-                nativeDrops.Add(size);
+                nativeDrops[nativeDropCount++] = src;
+                nativeDrops[nativeDropCount++] = size;
             }
             else
             {
-                slowDrops.Add(src);
+                slowDrops[slowDropCount++] = src;
                 dropsHaveDestroyers |= manager.HasDestroyer;
             }
         }
 
-        int nativeMoveEnd = nativeMoves.Count;
-        int managedMoveEnd = nativeMoveEnd + managedMoves.Count;
-        int nativeDropEnd = managedMoveEnd + nativeDrops.Count;
-        nativeMoves.AddRange(managedMoves);
-        nativeMoves.AddRange(nativeDrops);
-        nativeMoves.AddRange(slowDrops);
-        return new ArchetypeMovePlan(to, nativeMoves.ToArray(), nativeMoveEnd, managedMoveEnd, nativeDropEnd, dropsHaveDestroyers);
-    }
-
-    /// <summary>
-    /// The order columns are visited in, which is the order destroy callbacks run in.
-    /// Moves visit columns in ascending order (as the old per column move loop did).
-    /// Deletes keep the order of the old unrolled <c>Archetype.DeleteEntity</c>: columns 9 and up ascending, then 8 down to 1.
-    /// </summary>
-    private static IEnumerable<int> ColumnOrder(int length, bool delete)
-    {
-        if (!delete)
-        {
-            for (int i = 1; i < length; i++)
-                yield return i;
-            yield break;
-        }
-
-        for (int i = 9; i < length; i++)
-            yield return i;
-        for (int i = Math.Min(length - 1, 8); i >= 1; i--)
-            yield return i;
+        int nativeMoveEnd = nativeMoveCount;
+        int managedMoveEnd = nativeMoveEnd + managedMoveCount;
+        int nativeDropEnd = managedMoveEnd + nativeDropCount;
+        int length = nativeDropEnd + slowDropCount;
+        int[] ops = length == 0 ? Array.Empty<int>() : new int[length];
+        nativeMoves.Slice(0, nativeMoveCount).CopyTo(ops);
+        managedMoves.Slice(0, managedMoveCount).CopyTo(ops.AsSpan(nativeMoveEnd));
+        nativeDrops.Slice(0, nativeDropCount).CopyTo(ops.AsSpan(managedMoveEnd));
+        slowDrops.Slice(0, slowDropCount).CopyTo(ops.AsSpan(nativeDropEnd));
+        return new ArchetypeMovePlan(to, ops, nativeMoveEnd, managedMoveEnd, nativeDropEnd, dropsHaveDestroyers);
     }
 
     /// <summary>
