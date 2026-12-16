@@ -72,6 +72,12 @@ internal static unsafe class ArchetypeRegistry
             Entries[archetype.RegistrySlot].ComponentTagTable = archetype.ComponentTagTable;
     }
 
+    internal static void SyncDeferredColumns(Archetype archetype)
+    {
+        lock (_lock)
+            Entries[archetype.RegistrySlot].Components = archetype.Components;
+    }
+
     internal static int Register(Archetype archetype)
     {
         lock (_lock)

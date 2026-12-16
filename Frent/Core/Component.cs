@@ -38,13 +38,12 @@ public static class Component<T>
         }
     }
 
-    internal static void InitalizeComponentRunnerImpl(ComponentStorageRecord[] runners, ComponentStorageRecord[] tmpStorages, byte[] map)
+    internal static void InitalizeComponentRunnerImpl(ComponentStorageRecord[] runners, byte[] map)
     {
         if (!IsSparseComponent)
         {
             int i = map.UnsafeArrayIndex(ID.RawIndex) & GlobalWorldTables.IndexBits;
             runners[i] = BufferManagerInstance.Create(1);
-            tmpStorages[i] = BufferManagerInstance.Create(0);
         }
     }
 

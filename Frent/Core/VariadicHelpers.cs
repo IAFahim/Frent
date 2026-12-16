@@ -10,18 +10,16 @@ internal static class VariadicHelpers
     #region Archetype.static
     internal static void CreateArchetypeBuffers(ImmutableArray<ComponentID> archetypeComponentIds, ArchetypeID archetypeID, 
         out ComponentStorageRecord[] runners,
-        out ComponentStorageRecord[] tempStorages,
         out byte[] map)
     {
         runners = new ComponentStorageRecord[archetypeComponentIds.Length + 1];
-        tempStorages = new ComponentStorageRecord[runners.Length];
         map = GlobalWorldTables.ComponentTagLocationTable[archetypeID.RawIndex];
     }
 
-    internal static World.WorldArchetypeTableItem CreateArchetype(ArchetypeID archetypeID, World world, ComponentStorageRecord[] runners, ComponentStorageRecord[] tmpStorages)
+    internal static World.WorldArchetypeTableItem CreateArchetype(ArchetypeID archetypeID, World world, ComponentStorageRecord[] runners)
     {
         Archetype archetype = new Archetype(archetypeID, runners, false);
-        Archetype tempCreateArchetype = new Archetype(archetypeID, tmpStorages, true);
+        Archetype tempCreateArchetype = new Archetype(archetypeID, runners, true);
 
         world.ArchetypeAdded(archetype, tempCreateArchetype);
         return new World.WorldArchetypeTableItem(archetype, tempCreateArchetype);

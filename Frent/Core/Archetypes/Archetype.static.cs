@@ -40,12 +40,11 @@ internal static class Archetype<T>
         {
             VariadicHelpers.CreateArchetypeBuffers(ArchetypeComponentIDs, ID, 
                 out var runners,
-                out var tmpStorages,
                 out var map);
 
-            Component<T>.InitalizeComponentRunnerImpl(runners, tmpStorages, map);
+            Component<T>.InitalizeComponentRunnerImpl(runners, map);
 
-            return VariadicHelpers.CreateArchetype(ID, world, runners, tmpStorages);
+            return VariadicHelpers.CreateArchetype(ID, world, runners);
         }
 
     }
@@ -144,16 +143,14 @@ partial class Archetype
 
         var types = id.Types;
         ComponentStorageRecord[] componentRunners = types.IsEmpty ? MissingComponentSlot : new ComponentStorageRecord[types.Length + 1];
-        ComponentStorageRecord[] tmpRunners = types.IsEmpty ? MissingComponentSlot : new ComponentStorageRecord[types.Length + 1];
         for (int i = 1; i < componentRunners.Length; i++)
         {
             var fact = Component.GetComponentFactoryFromType(types[i - 1].Type);
             componentRunners[i] = fact.Create(1);
-            tmpRunners[i] = fact.Create(0);
         }
 
         Archetype normal = new Archetype(id, componentRunners, false);
-        Archetype tmpCreateArchetype = new Archetype(id, tmpRunners, true);
+        Archetype tmpCreateArchetype = new Archetype(id, componentRunners, true);
 
         archetype = new World.WorldArchetypeTableItem(normal, tmpCreateArchetype);
         world.ArchetypeAdded(normal, tmpCreateArchetype);

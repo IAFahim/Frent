@@ -13,7 +13,7 @@ namespace Frent.Core.Archetypes;
 [DebuggerDisplay(AttributeHelpers.DebuggerDisplay)]
 internal sealed unsafe partial class Archetype
 {
-    internal int ComponentTypeCount => Components.Length - 1;//0 is null for hardware trap
+    internal int ComponentTypeCount => Header->ColumnCount;
     internal ArchetypeID ID => _archetypeID;
     internal ImmutableArray<ComponentID> ArchetypeTypeArray => _archetypeID.Types;
     internal ImmutableArray<TagID> ArchetypeTagArray => _archetypeID.Tags;
@@ -154,7 +154,7 @@ internal sealed unsafe partial class Archetype
     /// Note! Entity location version is not set! 
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal ref EntityIDOnly CreateDeferredEntityLocation(World world, Archetype deferredCreationArchetype, scoped ref EntityLocation entityLocation,
+    internal ref EntityIDOnly CreateDeferredEntityLocation(World world, Archetype deferredCreationArchetype, int entityId, scoped ref EntityLocation entityLocation,
         out ComponentStorageRecord[] writeStorage,
         out Archetype inserted)
     {
@@ -165,7 +165,7 @@ internal sealed unsafe partial class Archetype
         if (this == world.DefaultArchetype)
         {
             inserted = deferredCreationArchetype;
-            return ref CreateDeferredEntityLocationTempBuffers(deferredCreationArchetype, pending, ref entityLocation, out writeStorage);
+            return ref CreateDeferredEntityLocationTempBuffers(world, entityId, deferredCreationArchetype, pending, ref entityLocation, out writeStorage);
         }
 
         int futureSlot = NextComponentIndex + pending;
@@ -185,24 +185,20 @@ internal sealed unsafe partial class Archetype
             deferredCreationArchetype.DeferredSpillStart = spillStart = futureSlot;
 
         inserted = deferredCreationArchetype;
-        return ref CreateDeferredEntityLocationTempBuffers(deferredCreationArchetype, futureSlot - spillStart, ref entityLocation, out writeStorage);
+        return ref CreateDeferredEntityLocationTempBuffers(world, entityId, deferredCreationArchetype, futureSlot - spillStart, ref entityLocation, out writeStorage);
     }
 
     // Only to be called by CreateDeferredEntityLocation
     // Allow the jit to inline that method more easily
-    private ref EntityIDOnly CreateDeferredEntityLocationTempBuffers(Archetype deferredCreationArchetype, int temporarySlot, scoped ref EntityLocation entityLocation, out ComponentStorageRecord[] writeStorage)
+    private ref EntityIDOnly CreateDeferredEntityLocationTempBuffers(World world, int entityId, Archetype deferredCreationArchetype, int temporarySlot, scoped ref EntityLocation entityLocation, out ComponentStorageRecord[] writeStorage)
     {
-        //we need to place into temp buffers
+        Debug.Assert(temporarySlot >= 0);
+        if (temporarySlot >= deferredCreationArchetype.Header->Capacity)
+            deferredCreationArchetype.ResizeCreateComponentBuffers(this, world, entityId);
+
         entityLocation.Index = temporarySlot;
         entityLocation.ArchetypeSlot = deferredCreationArchetype.RegistrySlot;
         entityLocation.Flags = default;
-
-        Debug.Assert(entityLocation.Index >= 0);
-        if (entityLocation.Index >= deferredCreationArchetype.Header->Capacity)
-        {
-            deferredCreationArchetype.ResizeCreateComponentBuffers();
-        }
-
         writeStorage = deferredCreationArchetype.Components;
 
         return ref deferredCreationArchetype.Header->Entities[entityLocation.Index];
@@ -294,14 +290,43 @@ internal sealed unsafe partial class Archetype
         Header->SyncColumns(runners);
     }
 
-    private void ResizeCreateComponentBuffers()
+    private void ResizeCreateComponentBuffers(Archetype source, World world, int entityId)
     {
 #if DEBUG
         Debug.Assert(_isTempCreationArchetype);
 #endif
         int newLen = checked(Math.Max(1, Header->Capacity) * 2);
-        //we only need to resize the EntityIDOnly array when future total entity count is greater than capacity
-        Resize(newLen);
+        if (Header->Capacity != 0 || Header->ColumnCount == 0)
+        {
+            Resize(newLen);
+            return;
+        }
+
+        var live = source.Components;
+        var runners = MissingComponentSlot;
+        int next = 1;
+        try
+        {
+            runners = new ComponentStorageRecord[live.Length];
+            for (; next < live.Length; next++)
+                runners[next] = live[next].BufferManager.Create(newLen);
+            Header->ResizeEntities(newLen);
+        }
+        catch
+        {
+            for (int i = 1; i < next; i++)
+                if (runners[i].Native != null)
+                    runners[i].Release(this, newLen, true);
+            DeferredSpillStart = 0;
+            if (--DeferredEntityCount == 0)
+                world.DeferredCreationArchetypes.Pop();
+            world.ReturnUnpublishedEntity(entityId);
+            throw;
+        }
+
+        Components = runners;
+        Header->SyncColumns(runners);
+        ArchetypeRegistry.SyncDeferredColumns(this);
     }
 
     public void EnsureCapacity(int count)
