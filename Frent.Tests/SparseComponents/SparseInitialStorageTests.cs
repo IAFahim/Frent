@@ -62,8 +62,12 @@ internal sealed partial class SparseInitialStorageTests
         ids[3] = 28;
         Assert.That(otherCells[3].Value, Is.Zero);
         Assert.That(otherIds[3], Is.Zero);
-        world.Create(new Cold(91));
-        Assert.That(cells[0].Value, Is.EqualTo(91));
+        var created = world.Create(new Cold(91));
+        Assert.That(WorldMarshal.GetSparseSet<Cold>(world, out var filledCells, out var filledIds, out var filledSparse), Is.EqualTo(1));
+        var id = EntityMarshal.EntityID(created);
+        Assert.That(filledCells[0].Value, Is.EqualTo(91));
+        Assert.That(filledIds[0], Is.EqualTo(id));
+        Assert.That(filledSparse[id], Is.Zero);
     }
 
     [Test]
@@ -77,6 +81,9 @@ internal sealed partial class SparseInitialStorageTests
         world.EnsureCapacity(dense.Type, requested);
         Assert.That(archetype.Capacity, Is.GreaterThanOrEqualTo(requested));
         Assert.That(WorldMarshal.GetSparseRows<Cold>(world).Count, Is.Zero);
+        var set = world.WorldSparseSetTable[Component<Cold>.SparseSetComponentIndex];
+        Assert.That(set.Components, Is.Empty);
+        Assert.That(set.IDSpan().Length, Is.Zero);
         var sparse = world.Create(new Cold(60));
         Assert.That(WorldMarshal.GetSparseSet<Cold>(world, out var cells, out var ids, out _), Is.EqualTo(1));
         Assert.That(cells.Length, Is.EqualTo(4));
