@@ -21,6 +21,7 @@ namespace Frent.Native
         public int* LevelStart;  // [LevelCount + 1]
         public int* Identity;    // [Count] 0..Count-1 (handles over all or single systems)
         public int* Done;        // [Count] generation that last completed each system
+        public int* Ready;
         public int* Remaining;   // [Count] predecessors left in the current run
     }
 
@@ -99,6 +100,7 @@ namespace Frent.Native
                 g->Identity = p; p += n;
                 g->Done = p; p += n;
                 g->Remaining = p; p += n;
+                g->Ready = p; p += n;
                 g->LevelStart = p; // n + 1 at most
 
                 int e = 0;
