@@ -788,28 +788,37 @@ namespace Frent.Native
                 Entity[]? collected = options.CollectEntities ? new Entity[entityTotal] : null;
                 interned = new List<int>();
                 long collectedCount = 0;
-                long tmpBytes = (long)(maxCount == 0 ? 1 : maxCount) * sizeof(Entity);
-                var tmp = (Entity*)Mem.Alloc(alloc, tmpBytes);
+                bool writeCollectedDirect = collected != null && maxCount >= 4096;
+                long tmpBytes = (long)Math.Max(maxCount, 1) * sizeof(Entity);
+                var tmp = writeCollectedDirect ? null : (Entity*)Mem.Alloc(alloc, tmpBytes);
                 try
                 {
                     foreach (FileArch fa in archs)
                     {
                         if (fa.Local->SharedCount != 0) ResolveSharedValues(w, fa, basePtr, types, blobRoots, options, interned);
-                        Apply(w, fa, basePtr, types, blobRoots, tmp, options);
-                        var ents = (Entity*)(basePtr + fa.EntityPos);
-                        for (int i = 0; needRemap && i < fa.Count; i++)
+                        fixed (Entity* collectedStart = writeCollectedDirect ? collected : null)
                         {
-                            LoadRemapEntry* m = remap.Find(ents[i].Index);
-                            m->NewIndex = tmp[i].Index;
-                            m->NewVersion = tmp[i].Version;
+                            var created = collectedStart != null ? collectedStart + collectedCount : tmp;
+                            Apply(w, fa, basePtr, types, blobRoots, created, options);
+                            var ents = (Entity*)(basePtr + fa.EntityPos);
+                            for (int i = 0; needRemap && i < fa.Count; i++)
+                            {
+                                LoadRemapEntry* m = remap.Find(ents[i].Index);
+                                m->NewIndex = created[i].Index;
+                                m->NewVersion = created[i].Version;
+                            }
+                            if (collected != null)
+                            {
+                                if (collectedStart == null)
+                                    for (int i = 0; i < fa.Count; i++) collected[collectedCount + i] = tmp[i];
+                                collectedCount += fa.Count;
+                            }
                         }
-                        if (collected != null)
-                            for (int i = 0; i < fa.Count; i++) collected[collectedCount++] = tmp[i];
                     }
                 }
                 finally
                 {
-                    Mem.Free(alloc, tmp, tmpBytes);
+                    if (tmp != null) Mem.Free(alloc, tmp, tmpBytes);
                 }
 
                 if (needRemap)
