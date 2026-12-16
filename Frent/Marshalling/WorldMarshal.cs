@@ -125,6 +125,7 @@ public static class WorldMarshal
         ComponentSparseSet<T> set = UnsafeExtensions.UnsafeCast<ComponentSparseSet<T>>(world.WorldSparseSetTable[index]);
         if (set.IsSplit)
             throw new InvalidOperationException("Sparse rows are split during an update.");
+        set.EnsureInitialStorage();
         components = set.Dense;
         ids = set.IDSpan();
         sparse = set.SparseSpan();

@@ -9,7 +9,7 @@ using System.Runtime.InteropServices;
 
 namespace Frent.Collections;
 
-internal sealed class ComponentSparseSet<T>() : ComponentSparseSetBase(new T[InitialCapacity], typeof(T))
+internal sealed class ComponentSparseSet<T>() : ComponentSparseSetBase(Array.Empty<T>(), typeof(T))
 {
     internal ref T[] Dense => ref Unsafe.As<Array, T[]>(ref _dense);
 
@@ -86,6 +86,32 @@ internal sealed class ComponentSparseSet<T>() : ComponentSparseSetBase(new T[Ini
         throw new IndexOutOfRangeException();
     }
 
+    internal void EnsureInitialStorage()
+    {
+        if (Dense.Length != 0)
+            return;
+        var dense = new T[InitialCapacity];
+        _ids = new int[InitialCapacity];
+        Dense = dense;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void RecordId(int index, int id)
+    {
+        var ids = _ids;
+        if ((uint)index < (uint)ids.Length)
+            ids[index] = id;
+        else
+            GrowIdsAndRecord(index, id);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void GrowIdsAndRecord(int index, int id)
+    {
+        EnsureInitialStorage();
+        MemoryHelpers.GetValueOrResize(ref _ids, index) = id;
+    }
+
     private ref T AddRow(int index)
     {
         if (index < Dense.Length)
@@ -111,7 +137,7 @@ internal sealed class ComponentSparseSet<T>() : ComponentSparseSetBase(new T[Ini
             if (denseIndex == -1)
             {// creating new
                 denseIndex = _nextIndex++;
-                MemoryHelpers.GetValueOrResize(ref _ids, denseIndex) = id;
+                RecordId(denseIndex, id);
             }
 
             return ref AddRow(denseIndex);
@@ -128,7 +154,7 @@ internal sealed class ComponentSparseSet<T>() : ComponentSparseSetBase(new T[Ini
 
         denseIndex = _nextIndex++;
 
-        MemoryHelpers.GetValueOrResize(ref _ids, denseIndex) = id;
+        RecordId(denseIndex, id);
         return ref AddRow(denseIndex);
     }
 
@@ -258,7 +284,7 @@ internal abstract class ComponentSparseSetBase
 
     protected Array _dense;
     protected int[] _sparse = [];
-    protected int[] _ids = new int[InitialCapacity];
+    protected int[] _ids = [];
     protected int _nextIndex;
     internal readonly Type Type;
 
