@@ -42,6 +42,7 @@ internal unsafe struct ArchetypeHeader
     public int OwnerIndex;
     /// <summary>World id of the owning world.</summary>
     public ushort WorldID;
+    internal byte NeedsDeletePlan;
 
     internal static ArchetypeHeader* Allocate(ArchetypeID id, ComponentStorageRecord[] components, bool deferredCreation, int capacity)
     {
@@ -59,7 +60,11 @@ internal unsafe struct ArchetypeHeader
         for (int i = 1; i < slots; i++)
         {
             header->ColumnComponentIds[i] = (ushort)types[i - 1].RawIndex;
-            header->ColumnSizes[i] = components[i].BufferManager.NativeElementSize;
+            ComponentBufferManager manager = components[i].BufferManager;
+            int size = manager.NativeElementSize;
+            header->ColumnSizes[i] = size;
+            if (header->NeedsDeletePlan == 0 && (size == 0 || manager.HasDestroyer))
+                header->NeedsDeletePlan = 1;
         }
 
         header->Capacity = capacity;

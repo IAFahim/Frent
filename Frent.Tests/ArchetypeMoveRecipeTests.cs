@@ -19,6 +19,47 @@ internal sealed partial class ArchetypeMoveRecipeTests
     }
 
     [Test]
+    public void ColdPureNativeDeleteUsesExistingColumnMetadata()
+    {
+        long bytes = 0;
+        for (int i = 0; i < 64; i++)
+        {
+            using var world = new World();
+            var first = world.Create((byte)0, 10, 20L, default(System.Numerics.Matrix4x4));
+            var survivor = world.Create((byte)1, 11, 21L, System.Numerics.Matrix4x4.Identity);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            first.Delete();
+            long used = GC.GetAllocatedBytesForCurrentThread() - before;
+            if (i >= 32)
+                bytes += used;
+            Assert.That(first.IsAlive, Is.False);
+            Assert.That(survivor.Get<byte>(), Is.EqualTo(1));
+            Assert.That(survivor.Get<int>(), Is.EqualTo(11));
+            Assert.That(survivor.Get<long>(), Is.EqualTo(21));
+            Assert.That(survivor.Get<System.Numerics.Matrix4x4>(), Is.EqualTo(System.Numerics.Matrix4x4.Identity));
+            Assert.That(world.EntityCount, Is.EqualTo(1));
+        }
+        Assert.That(bytes, Is.Zero);
+    }
+
+    [Test]
+    public void NativeDestroyersStillRunOnSingleAndBulkDeletes()
+    {
+        using var world = new World();
+        Component.RegisterComponent<DropNative<byte>>();
+        Destroyed.Clear();
+        var first = world.Create(new DropNative<byte>(1), 11);
+        var second = world.Create(new DropNative<byte>(2), 22);
+        var third = world.Create(new DropNative<byte>(3), 33);
+        first.Delete();
+        Assert.That(third.Get<int>(), Is.EqualTo(33));
+        Assert.That(Destroyed, Is.EqualTo(new[] { 1 }));
+        world.Query<DropNative<byte>>().DeleteAll();
+        Assert.That(second.IsAlive || third.IsAlive, Is.False);
+        Assert.That(Destroyed, Is.EqualTo(new[] { 1, 3, 2 }));
+    }
+
+    [Test]
     public void ColdNativePlanAllocatesOnlyItsResultAndExactOperations()
     {
         using var world = new World();
