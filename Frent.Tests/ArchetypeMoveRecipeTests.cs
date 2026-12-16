@@ -154,4 +154,77 @@ internal sealed partial class ArchetypeMoveRecipeTests
         Assert.That(other.Get<DropNative<int>>().Mark, Is.EqualTo(3));
         Assert.That(other.Get<DropManaged>().Mark, Is.EqualTo(10));
     }
+
+    private readonly record struct Slot<T>(int Value);
+
+    [Test]
+    public void SingleNativeSlotUsesOnlyThePlanForAnyGap()
+    {
+        using var world = new World();
+        var first = world.Create(new Slot<int>(31), (byte)7, 9L);
+        var survivor = world.Create(new Slot<int>(41), (byte)8, 10L);
+        var front = world.Create(true, new Slot<int>(51), (byte)9, 11L);
+        var middle = world.Create(new Slot<int>(61), 6m, (byte)10, 12L);
+        var end = world.Create(new Slot<int>(71), (byte)11, 13L, 7d);
+        var source = world.EntityTable[first.EntityID].Archetype;
+        foreach (var target in new[] { front, middle, end })
+        {
+            var destination = world.EntityTable[target.EntityID].Archetype;
+            long bytes = 0;
+            for (int i = 0; i < 64; i++)
+            {
+                long start = GC.GetAllocatedBytesForCurrentThread();
+                GC.KeepAlive(ArchetypeMovePlan.Create(source, destination));
+                GC.KeepAlive(ArchetypeMovePlan.Create(destination, source));
+                if (i >= 32)
+                    bytes += GC.GetAllocatedBytesForCurrentThread() - start;
+            }
+            Assert.That(bytes, Is.LessThanOrEqualTo(128 * 32));
+        }
+        first.Add(false);
+        front.Remove<bool>();
+        Assert.That(first.Get<bool>(), Is.False);
+        Assert.That(first.Get<long>(), Is.EqualTo(9L));
+        Assert.That(front.Get<byte>(), Is.EqualTo(9));
+        Assert.That(survivor.Get<Slot<int>>().Value, Is.EqualTo(41));
+        first.Remove<bool>();
+        first.Add(8m);
+        middle.Remove<decimal>();
+        Assert.That(first.Get<decimal>(), Is.EqualTo(8m));
+        Assert.That(first.Get<Slot<int>>().Value, Is.EqualTo(31));
+        Assert.That(middle.Get<long>(), Is.EqualTo(12L));
+        first.Remove<decimal>();
+        first.Add(2d);
+        Assert.That(end.Get<double>(), Is.EqualTo(7d));
+        Assert.That(first.Get<double>(), Is.EqualTo(2d));
+        first.Remove<double>();
+        Assert.That(first.Get<byte>(), Is.EqualTo(7));
+    }
+
+    [Test]
+    public void NativeBulkCopiesBothSidesOfAGapAndFallsBackOnReordering()
+    {
+        using var world = new World();
+        var marker = world.Create(new Slot<long>(100), 33m, (short)3, 456UL);
+        var rows = Enumerable.Range(0, 70).Select(i => world.Create(new Slot<long>(i), (short)(i + 2), 1000UL + (ulong)i)).ToArray();
+        world.Query<Slot<long>>().AddComponent(99m);
+        Assert.That(marker.Get<decimal>(), Is.EqualTo(33m));
+        foreach (var row in rows)
+            Assert.That(row.Get<decimal>(), Is.EqualTo(99m));
+        world.Query<Slot<long>>().RemoveComponent<decimal>();
+        Assert.That(marker.Get<ulong>(), Is.EqualTo(456UL));
+        foreach (var row in rows)
+        {
+            var index = row.Get<Slot<long>>().Value;
+            Assert.That(row.Get<short>(), Is.EqualTo((short)(index + 2)));
+            Assert.That(row.Get<ulong>(), Is.EqualTo(1000UL + (ulong)index));
+        }
+        var reversed = world.Create(new Slot<long>(120), false, 800UL, (short)34);
+        marker.Add(true);
+        Assert.That(marker.Get<ulong>(), Is.EqualTo(456UL));
+        Assert.That(marker.Get<short>(), Is.EqualTo(3));
+        reversed.Remove<bool>();
+        Assert.That(reversed.Get<ulong>(), Is.EqualTo(800UL));
+        Assert.That(reversed.Get<short>(), Is.EqualTo(34));
+    }
 }

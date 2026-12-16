@@ -35,9 +35,35 @@ internal sealed unsafe class ArchetypeMovePlan
     private readonly int _managedMoveEnd;
     private readonly int _nativeDropEnd;
     private readonly bool _hasSlowOps;
+    private readonly byte _gap;
+    private readonly sbyte _shift;
 
     /// <summary><see langword="true"/> when a column only in the source (every column, for a delete plan) has a destroy callback.</summary>
     internal readonly bool DropsHaveDestroyers;
+
+    private ArchetypeMovePlan(Archetype destination, int gap, int shift)
+    {
+        Destination = destination;
+        _ops = Array.Empty<int>();
+        _gap = (byte)gap;
+        _shift = (sbyte)shift;
+    }
+
+    private static int SingleGap(ArchetypeHeader* shorter, ArchetypeHeader* longer)
+    {
+        ushort* a = shorter->ColumnComponentIds;
+        ushort* b = longer->ColumnComponentIds;
+        int count = shorter->ColumnCount;
+        int gap = 1;
+        while (gap <= count && a[gap] == b[gap])
+            gap++;
+        if (shorter->ColumnCount == longer->ColumnCount)
+            return gap > count ? gap : 0;
+        for (int i = gap; i <= count; i++)
+            if (a[i] != b[i + 1])
+                return 0;
+        return gap;
+    }
 
     private ArchetypeMovePlan(Archetype? destination, int[] ops, int nativeMoveEnd, int managedMoveEnd, int nativeDropEnd, bool dropsHaveDestroyers)
     {
@@ -55,6 +81,20 @@ internal sealed unsafe class ArchetypeMovePlan
     /// </summary>
     internal static ArchetypeMovePlan Create(Archetype from, Archetype? to)
     {
+        if (to is not null && from.Header->NeedsDeletePlan == 0 && to.Header->NeedsDeletePlan == 0)
+        {
+            int shift = to.Header->ColumnCount - from.Header->ColumnCount;
+            int gap = shift switch
+            {
+                0 => SingleGap(from.Header, to.Header),
+                1 => SingleGap(from.Header, to.Header),
+                -1 => SingleGap(to.Header, from.Header),
+                _ => 0
+            };
+            if (gap != 0)
+                return new ArchetypeMovePlan(to, gap, shift);
+        }
+
         ComponentStorageRecord[] fromComponents = from.Components;
         byte[]? toMap = to?.ComponentTagTable;
         var fromTypes = from.ArchetypeTypeArray;
@@ -124,9 +164,63 @@ internal sealed unsafe class ArchetypeMovePlan
     internal void Execute(Archetype from, int row, int last, int newRow)
     {
         Debug.Assert(Destination is not null);
+        int gap = _gap;
+        if (gap == 0)
+        {
+            ExecuteMapped(from, row, last, newRow);
+            return;
+        }
+
         void** fromColumns = from.Header->Columns;
         void** toColumns = Destination!.Header->Columns;
+        int* sizes = from.Header->ColumnSizes;
+        int stop = from.Header->ColumnCount + 1;
+        int end = gap, dst = 1, src = 1;
+        if (row == last)
+        {
+            while (true)
+            {
+                for (; src < end; src++, dst++)
+                {
+                    nuint size = (nuint)sizes[src];
+                    byte* a = (byte*)fromColumns[src] + (nuint)row * size;
+                    byte* b = (byte*)toColumns[dst] + (nuint)newRow * size;
+                    if (size == 1)
+                        *b = *a;
+                    else if (size == 2)
+                        Unsafe.WriteUnaligned(b, Unsafe.ReadUnaligned<ushort>(a));
+                    else
+                        CopyElement(b, a, size);
+                }
+                if (src >= stop)
+                    return;
+                if (_shift < 0)
+                    src++;
+                else
+                    dst++;
+                end = stop;
+            }
+        }
 
+        for (; src < stop; src++)
+        {
+            nuint size = (nuint)sizes[src];
+            byte* column = (byte*)fromColumns[src];
+            byte* source = column + (nuint)row * size;
+            if (src != gap || _shift >= 0)
+            {
+                dst = src < gap ? src : src + _shift;
+                CopyElement((byte*)toColumns[dst] + (nuint)newRow * size, source, size);
+            }
+            CopyElement(source, column + (nuint)last * size, size);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void ExecuteMapped(Archetype from, int row, int last, int newRow)
+    {
+        void** fromColumns = from.Header->Columns;
+        void** toColumns = Destination!.Header->Columns;
         ref int ops = ref MemoryMarshal.GetArrayDataReference(_ops);
         int end = _nativeMoveEnd;
 
@@ -198,6 +292,19 @@ internal sealed unsafe class ArchetypeMovePlan
             return;
         void** fromColumns = from.Header->Columns;
         void** toColumns = Destination!.Header->Columns;
+        if (_gap != 0)
+        {
+            int* sizes = from.Header->ColumnSizes;
+            for (int i = 1; i <= from.Header->ColumnCount; i++)
+            {
+                if (i == _gap && _shift < 0)
+                    continue;
+                int dst = i < _gap ? i : i + _shift;
+                long bytes = (long)count * sizes[i];
+                Buffer.MemoryCopy(fromColumns[i], (byte*)toColumns[dst] + (nuint)destinationStart * (nuint)sizes[i], bytes, bytes);
+            }
+            return;
+        }
         int[] ops = _ops;
 
         for (int i = 0; i < _nativeMoveEnd; i += 3)
