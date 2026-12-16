@@ -99,11 +99,16 @@ internal sealed unsafe partial class Archetype
     [MethodImpl(MethodImplOptions.NoInlining)]
     private ArchetypeMovePlan GetMovePlanSlow(Archetype destination)
     {
-        _movePlans ??= new Dictionary<Archetype, ArchetypeMovePlan>();
-        if (!_movePlans.TryGetValue(destination, out ArchetypeMovePlan? plan))
+        if (_movePlans is not { } plans)
+        {
+            if (_lastMovePlan is not { } first)
+                return _lastMovePlan = ArchetypeMovePlan.Create(this, destination);
+            _movePlans = plans = new() { { first.Destination!, first } };
+        }
+        if (!plans.TryGetValue(destination, out ArchetypeMovePlan? plan))
         {
             plan = ArchetypeMovePlan.Create(this, destination);
-            _movePlans.Add(destination, plan);
+            plans.Add(destination, plan);
         }
         return _lastMovePlan = plan;
     }
