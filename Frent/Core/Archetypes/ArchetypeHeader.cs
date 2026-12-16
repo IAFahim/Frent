@@ -44,14 +44,17 @@ internal unsafe struct ArchetypeHeader
     public ushort WorldID;
     internal byte NeedsDeletePlan;
 
+    private static nuint AllocationSize(int slots) =>
+        (nuint)(sizeof(ArchetypeHeader) + slots * (sizeof(void*) + sizeof(int) + sizeof(ushort)));
+
     internal static ArchetypeHeader* Allocate(ArchetypeID id, ComponentStorageRecord[] components, bool deferredCreation, int capacity)
     {
-        var header = (ArchetypeHeader*)NativeAlloc.AllocZeroed((nuint)sizeof(ArchetypeHeader));
         int slots = components.Length;
+        var header = (ArchetypeHeader*)NativeAlloc.AllocZeroed(AllocationSize(slots));
         header->ColumnCount = slots - 1;
-        header->Columns = (void**)NativeAlloc.AllocZeroed((nuint)(slots * sizeof(void*)));
-        header->ColumnComponentIds = (ushort*)NativeAlloc.AllocZeroed((nuint)(slots * sizeof(ushort)));
-        header->ColumnSizes = (int*)NativeAlloc.AllocZeroed((nuint)(slots * sizeof(int)));
+        header->Columns = (void**)(header + 1);
+        header->ColumnSizes = (int*)(header->Columns + slots);
+        header->ColumnComponentIds = (ushort*)(header->ColumnSizes + slots);
         header->ArchetypeRawId = (ushort)id.RawIndex;
         header->IsDeferredCreation = deferredCreation ? (byte)1 : (byte)0;
         header->IsDisabled = GlobalWorldTables.HasTag(id, Tag<Disable>.ID) ? (byte)1 : (byte)0;
@@ -111,9 +114,6 @@ internal unsafe struct ArchetypeHeader
             return;
         int slots = header->ColumnCount + 1;
         NativeAlloc.Free(header->Entities, (nuint)header->Capacity * (nuint)sizeof(EntityIDOnly));
-        NativeAlloc.Free(header->Columns, (nuint)(slots * sizeof(void*)));
-        NativeAlloc.Free(header->ColumnComponentIds, (nuint)(slots * sizeof(ushort)));
-        NativeAlloc.Free(header->ColumnSizes, (nuint)(slots * sizeof(int)));
-        NativeAlloc.Free(header, (nuint)sizeof(ArchetypeHeader));
+        NativeAlloc.Free(header, AllocationSize(slots));
     }
 }
