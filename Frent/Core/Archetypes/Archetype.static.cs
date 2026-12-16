@@ -1,6 +1,7 @@
 ﻿using Frent.Collections;
 using Frent.Updating;
 using Frent.Variadic.Generator;
+using System.Buffers;
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 
@@ -172,31 +173,29 @@ partial class Archetype
 
     internal static Archetype GetAdjacentArchetypeCold(World world, ArchetypeEdgeKey edge)
     {
-        //this world doesn't have the archetype, or it doesnt even exist
-
-        Archetype from = edge.ArchetypeFrom.Archetype(world)!;
-        ImmutableArray<ComponentID> fromComponents = edge.ArchetypeFrom.Types;
-        ImmutableArray<TagID> fromTags = edge.ArchetypeFrom.Tags;
-
-        switch (edge.EdgeType)
+        var components = edge.ArchetypeFrom.Types;
+        var tags = edge.ArchetypeFrom.Tags;
+        if (edge.EdgeType is ArchetypeEdgeType.AddComponent or ArchetypeEdgeType.RemoveComponent)
         {
-            case ArchetypeEdgeType.AddComponent:
-                fromComponents = MemoryHelpers.Concat(fromComponents, edge.ComponentID);
-                break;
-            case ArchetypeEdgeType.RemoveComponent:
-                fromComponents = MemoryHelpers.Remove(fromComponents, edge.ComponentID);
-                break;
-            case ArchetypeEdgeType.AddTag:
-                fromTags = MemoryHelpers.Concat(fromTags, edge.TagID);
-                break;
-            case ArchetypeEdgeType.RemoveTag:
-                fromTags = MemoryHelpers.Remove(fromTags, edge.TagID);
-                break;
+            Span<ComponentID> scratch = stackalloc ComponentID[components.Length + 1];
+            var changed = MemoryHelpers.ChangeId(components, edge.ComponentID, edge.EdgeType == ArchetypeEdgeType.AddComponent, scratch);
+            return CreateOrGetExistingArchetype(changed, tags.AsSpan(), world, tagTypesArray: tags);
         }
 
-        var archetype = CreateOrGetExistingArchetype(fromComponents.AsSpan(), fromTags.AsSpan(), world, fromComponents, fromTags);
-
-        return archetype;
+        TagID[]? rented = null;
+        Span<TagID> buffer = tags.Length < 128
+            ? stackalloc TagID[tags.Length + 1]
+            : (rented = ArrayPool<TagID>.Shared.Rent(tags.Length + 1));
+        try
+        {
+            var changed = MemoryHelpers.ChangeId(tags, edge.TagID, edge.EdgeType == ArchetypeEdgeType.AddTag, buffer);
+            return CreateOrGetExistingArchetype(components.AsSpan(), changed, world, typeArray: components);
+        }
+        finally
+        {
+            if (rented is not null)
+                ArrayPool<TagID>.Shared.Return(rented);
+        }
     }
 
     static Archetype()
@@ -236,8 +235,8 @@ partial class Archetype
                     throw new InvalidOperationException($"Exceeded maximum unique archetype count of 65535");
                 finalID = new ArchetypeID((ushort)nextIDInt);
 
-                var arr = typesArray ?? MemoryHelpers.ReadOnlySpanToImmutableArray(types);
-                var tagArr = tagTypesArray ?? MemoryHelpers.ReadOnlySpanToImmutableArray(tagTypes);
+                var arr = typesArray ?? ImmutableArray.Create(types);
+                var tagArr = tagTypesArray ?? ImmutableArray.Create(tagTypes);
 
                 slot = new ArchetypeData(finalID, arr, tagArr);
                 ArchetypeTable.Push(slot);
