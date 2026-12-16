@@ -386,8 +386,8 @@ partial class World
 
     private void DeleteRowsForBulk(Archetype archetype, int count)
     {
-        ArchetypeMovePlan plan = archetype.DeletePlan;
-        bool destroyers = plan.DropsHaveDestroyers;
+        ArchetypeMovePlan? plan = archetype.DeletePlan;
+        bool destroyers = plan?.DropsHaveDestroyers == true;
         bool hasEventRecords = EventLookup.Count != 0;
         for (int row = 0; row < count; row++)
         {
@@ -413,7 +413,7 @@ partial class World
 
             if (destroyers)
             {
-                plan.CallDropDestroyers(archetype, row);
+                plan!.CallDropDestroyers(archetype, row);
                 location = ref EntityTable.UnsafeIndexNoResize(id.ID);
             }
 

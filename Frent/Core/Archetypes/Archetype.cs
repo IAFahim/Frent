@@ -80,7 +80,7 @@ internal sealed unsafe partial class Archetype
     [MethodImpl(MethodImplOptions.NoInlining)]
     private ArchetypeMovePlan CreateDeletePlan() => _deletePlan = ArchetypeMovePlan.Create(this, null);
 
-    internal ArchetypeMovePlan DeletePlan => _deletePlan ?? CreateDeletePlan();
+    internal ArchetypeMovePlan? DeletePlan => Header->NeedsDeletePlan == 0 ? null : _deletePlan ?? CreateDeletePlan();
 
     // Move plans from this archetype to each destination it has moved rows to. The last used plan is checked first,
     // which hits for every repeated add/remove/tag of the same component from the same archetype.
@@ -330,12 +330,22 @@ internal sealed unsafe partial class Archetype
         Debug.Assert(NextComponentIndex >= 0);
         DeleteComponentData args = new(index, NextComponentIndex);
 
-        // native columns without destroyers are swapped back with raw copies, everything else goes through ComponentBufferManager.Delete
-        (_deletePlan ?? CreateDeletePlan()).ExecuteDelete(this, args.ToIndex, args.FromIndex);
+        ArchetypeHeader* header = Header;
+        if (header->NeedsDeletePlan != 0)
+            (_deletePlan ?? CreateDeletePlan()).ExecuteDelete(this, args.ToIndex, args.FromIndex);
+        else if (args.ToIndex != args.FromIndex)
+        {
+            for (int i = header->ColumnCount; i > 0; i--)
+            {
+                nuint size = (nuint)header->ColumnSizes[i];
+                byte* column = (byte*)header->Columns[i];
+                ArchetypeMovePlan.CopyElement(column + (nuint)args.ToIndex * size, column + (nuint)args.FromIndex * size, size);
+            }
+        }
 
         CopyBitset(this, this, args.FromIndex, args.ToIndex);
         MoveLinks(world, this, null, args.ToIndex, args.FromIndex, 0);
-        return Header->Entities[args.ToIndex] = Header->Entities[args.FromIndex];
+        return header->Entities[args.ToIndex] = header->Entities[args.FromIndex];
     }
 
 
