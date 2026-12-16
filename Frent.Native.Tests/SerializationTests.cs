@@ -594,6 +594,54 @@ public unsafe class SerializationTests : WorldTest
         }
     }
 
+    private sealed class ShortArrayStream(byte[] bytes) : MemoryStream(bytes)
+    {
+        public override int Read(byte[] buffer, int offset, int count) =>
+            base.Read(buffer, offset, System.Math.Min(7, count));
+        public override int Read(System.Span<byte> buffer) =>
+            throw new System.InvalidOperationException("The derived stream only implements array reads.");
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void StreamReadTruncationPreservesWorldAndDoesNotRetainStaging(bool arrayOnly)
+    {
+        for (int i = 0; i < 128; i++) World.CreateEntity(new SerId(i));
+        var saved = WorldSerializer.WriteToArray(World);
+        using MemoryStream truncated = arrayOnly ? new ShortArrayStream(saved[..^1]) : new MemoryStream(saved[..^1]);
+        using var target = NativeWorld.Create();
+        target.CreateEntity(new SerId(-1));
+        long before = NativeAllocator.DefaultLiveBytes;
+        Assert.That(WorldSerializer.TryRead(target, truncated, out _, out var error), Is.False);
+        Assert.That(error.Error, Is.EqualTo(WorldReadError.Truncated));
+        Assert.That(truncated.Position, Is.EqualTo(truncated.Length));
+        Assert.That(target.EntityCount, Is.EqualTo(1));
+        Assert.That(NativeAllocator.DefaultLiveBytes, Is.EqualTo(before));
+        using MemoryStream complete = arrayOnly ? new ShortArrayStream(saved) : new MemoryStream(saved);
+        Assert.That(WorldSerializer.Read(target, complete).EntityCount, Is.EqualTo(128));
+        Assert.That(target.EntityCount, Is.EqualTo(129));
+        Assert.That(complete.Position, Is.EqualTo(complete.Length));
+    }
+
+    [Test]
+    public unsafe void UnmanagedStreamConsumesOneWorldFromCurrentPosition()
+    {
+        World.CreateEntity(new SerId(27));
+        using var writer = NativeByteWriter.Create(32);
+        writer.Write(12345);
+        WorldSerializer.Write(World, writer);
+        long end = writer.Length;
+        writer.Write(67890);
+        using var stream = new UnmanagedMemoryStream(writer.GetUnsafePtr(), writer.Length);
+        stream.Position = sizeof(int);
+        using var target = NativeWorld.Create();
+        var read = WorldSerializer.Read(target, stream, new WorldReadOptions { CollectEntities = true });
+        Assert.That(read.EntityCount, Is.EqualTo(1));
+        Assert.That(target.GetComponent<SerId>(read.Entities![0]).Value, Is.EqualTo(27));
+        Assert.That(stream.Position, Is.EqualTo(end));
+        Assert.That(stream.ReadByte(), Is.EqualTo(67890 & 255));
+    }
+
     // ------------------------------------------------------------------ corrupt input
 
     private byte[] SmallWorldBytes(bool checksum)
