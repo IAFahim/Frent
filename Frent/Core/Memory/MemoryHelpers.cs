@@ -99,28 +99,25 @@ internal static class MemoryHelpers
         return builder.MoveToImmutable();
     }
 
-    public static ImmutableArray<T> Concat<T>(ImmutableArray<T> types, T type)
-        where T : ITypeID
+    public static ReadOnlySpan<T> ChangeId<T>(ImmutableArray<T> types, T type, bool add, Span<T> scratch)
+        where T : unmanaged, ITypeID, IEquatable<T>
     {
-        if (types.IndexOf(type) != -1)
-            FrentExceptions.Throw_InvalidOperationException($"This entity already has a component of type {type.Type.Name}");
+        var source = types.AsSpan();
+        int index = source.IndexOf(type);
+        if (add)
+        {
+            if (index != -1)
+                FrentExceptions.Throw_InvalidOperationException($"This entity already has a component of type {type.Type.Name}");
+            source.CopyTo(scratch);
+            scratch[source.Length] = type;
+            return scratch.Slice(0, source.Length + 1);
+        }
 
-        var builder = ImmutableArray.CreateBuilder<T>(types.Length + 1);
-        builder.AddRange(types);
-        builder.Add(type);
-
-        var result = builder.MoveToImmutable();
-        return result;
-    }
-
-    public static ImmutableArray<T> Remove<T>(ImmutableArray<T> types, T type)
-        where T : ITypeID
-    {
-        int index = types.IndexOf(type);
         if (index == -1)
             FrentExceptions.Throw_ComponentNotFoundException(type.Type);
-        var result = types.RemoveAt(index);
-        return result;
+        source.Slice(0, index).CopyTo(scratch);
+        source.Slice(index + 1).CopyTo(scratch.Slice(index));
+        return scratch.Slice(0, source.Length - 1);
     }
 
     public static ImmutableArray<T> Remove<T>(ImmutableArray<T> types, ReadOnlySpan<T> span)
