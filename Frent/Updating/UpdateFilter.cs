@@ -31,9 +31,7 @@ internal partial class UpdateFilter : IComponentUpdateFilter
     private SparseUpdateMethod[] _sparseMethods = new SparseUpdateMethod[4];
     private int _sparseMethodsCount;
 
-    private readonly Dictionary<ComponentID, MatchedMethodData> _matchedArchetypicalComponentMethods = [];
     private ulong _componentBloomFilter;
-
     private UpdateFilterMode _mode;
 
     private UpdateFilterParallelManager? _parallel;
@@ -139,94 +137,32 @@ internal partial class UpdateFilter : IComponentUpdateFilter
         }
     }
 
+    private bool Matches(in UpdateMethodData method) => _mode switch
+    {
+        UpdateFilterMode.Attribute => method.Attributes.Length != 0 && method.AttributeIsDefined(_attributeType),
+        UpdateFilterMode.Exclusive => method.Attributes.Length == 0,
+        UpdateFilterMode.AllMethods => true,
+        _ => throw new InvalidOperationException()
+    };
+
     private void RegisterNewComponents()
     {
         for (ref int i = ref _lastRegisteredComponentID; i < Component.ComponentTable.Count; i++)
         {
-            ComponentID thisID = new((ushort)i);
-            Type type = thisID.Type;
-
-            ulong matchedMethods = default;
-            int matchedMethodsCount = 0;
-            UpdateMethodData[] methods = thisID.Methods;
-            IDTypeFilter[] typeFilters = thisID.MethodFilters;
-
-            for (int j = 0; j < methods.Length; j++)
+            ref var component = ref Component.ComponentTable[i];
+            foreach (ref readonly var method in component.UpdateMethods.AsSpan())
             {
-                if (_mode switch
-                {
-                    UpdateFilterMode.Attribute => methods[j].AttributeIsDefined(_attributeType),
-                    UpdateFilterMode.Exclusive => methods[j] is { Attributes.Length: 0},
-                    UpdateFilterMode.AllMethods => true,
-                    _ => throw new InvalidOperationException(),
-                })
-                {
-                    matchedMethodsCount++;
-                    matchedMethods |= 1UL << j;
-                }
-            }
-
-            if (matchedMethodsCount > 0)
-            {// something matched
-                if (thisID.IsSparseComponent)
-                {
-                    for (int j = 0; j < methods.Length; j++)
-                    {
-                        if(((1UL << j) & matchedMethods) != 0)
-                            MemoryHelpers.GetValueOrResize(ref _sparseMethods, _sparseMethodsCount++) = 
-                                new SparseUpdateMethod(methods[j].Runner, _world.WorldSparseSetTable[thisID.SparseIndex]);
-                    }
+                if (!Matches(in method))
                     continue;
-                }
 
-                // for archetypical ones, we need to wait for an archetype to show up to actually do something
-                // store which update methods match for this component
-
-                _componentBloomFilter |= 1UL << (i & 63);// set bloom filter bit
-                MatchedMethodData frugalRunnerArray = default;
-                IRunner[]? runners = null;
-                IDTypeFilter[]? filters = null;
-                int[]? indicies = null;
-
-                if (matchedMethodsCount > 1)
+                if (component.SparseComponentIndex == 0)
                 {
-                    runners = new IRunner[matchedMethodsCount];
-                    filters = new IDTypeFilter[matchedMethodsCount];
-                    indicies = new int[matchedMethodsCount];
-                    frugalRunnerArray = new MatchedMethodData(runners, filters, indicies);
+                    _componentBloomFilter |= 1UL << (i & 63);
+                    break;
                 }
 
-                int k = 0;
-                for (int j = 0; matchedMethods != default; j++, matchedMethods >>= 1)
-                {
-                    if ((matchedMethods & 1) == 0)
-                    {
-                        continue;
-                    }
-
-                    var runnerToSave = methods[j].Runner;
-                    var filterToSave = j < typeFilters.Length ? typeFilters[j] : IDTypeFilter.None;
-
-                    // index j has runner
-                    if (matchedMethodsCount == 1)
-                    {
-                        frugalRunnerArray = new MatchedMethodData(runnerToSave, filterToSave, j);
-                        break;
-                    }
-                    else
-                    {
-                        runners![k] = runnerToSave;
-                        filters![k] = filterToSave;
-                        indicies![k++] = j;
-                    }
-                }
-
-#if DEBUG
-                // implicit null check
-                _ = frugalRunnerArray.Length;
-#endif
-
-                _matchedArchetypicalComponentMethods.Add(thisID, frugalRunnerArray);
+                MemoryHelpers.GetValueOrResize(ref _sparseMethods, _sparseMethodsCount++) =
+                    new SparseUpdateMethod(method.Runner, _world.WorldSparseSetTable[component.SparseComponentIndex]);
             }
         }
     }
@@ -241,64 +177,42 @@ internal partial class UpdateFilter : IComponentUpdateFilter
     private MissingComponentException? CreateExceptionSparse(int entityId, int recordId)
     {
         SparseUpdateMethod sparseMethod = _sparseMethods[recordId];
-        return FrentExceptions.CreateExceptionSparse(_world, sparseMethod.SparseSet, entityId, u => _mode switch
-        {
-            UpdateFilterMode.Attribute => u.AttributeIsDefined(_attributeType),
-            UpdateFilterMode.Exclusive => u is { Attributes.Length: 0 },
-            UpdateFilterMode.AllMethods => true,
-            _ => throw new InvalidOperationException()
-        });
+        return FrentExceptions.CreateExceptionSparse(_world, sparseMethod.SparseSet, entityId, u => Matches(in u));
     }
+
     internal void ArchetypeAdded(Archetype archetype, bool enabled = true)
     {
         if (_lastRegisteredComponentID < Component.ComponentTable.Count)
             RegisterNewComponents();
-        if (!enabled)
+        if (!enabled || _componentBloomFilter == 0)
             return;
 
         ImmutableArray<ComponentID> components = archetype.ID.Types;
         int start = _methodsCount;
-        int length = 0;
-
         for (int i = 0; i < components.Length; i++)
         {
-            ulong mask = 1UL << (components[i].RawIndex & 63);
-            if ((mask & _componentBloomFilter) == 0 || !_matchedArchetypicalComponentMethods.TryGetValue(components[i], out var runners))
+            if ((_componentBloomFilter & (1UL << (components[i].RawIndex & 63))) == 0)
                 continue;
 
-            runners.GetOneOrOther(
-                out IRunner[]? arr, out IRunner? single,
-                out IDTypeFilter[]? arrF, out IDTypeFilter? singleF,
-                out int[]? arrI, out int? singleI
-                );
+            ref var component = ref components[i].Metadata;
+            if (component.SparseComponentIndex != 0)
+                continue;
 
-
-
-            if (single is not null)
+            var methods = component.UpdateMethods;
+            var filters = component.UpdateMethodFilters;
+            for (int j = 0; j < methods.Length; j++)
             {
-                if (singleF!.FilterArchetype(archetype))
-                    PushArchetypeUpdateMethod(new ArchetypeUpdateMethod(single, i + 1 /*offset by one to account for tombstone at [0]*/, singleI!.Value));
-            }
-            else
-            {
-                for (int j = 0; j < arr!.Length; j++)
-                {
-                    if (arrF![j].FilterArchetype(archetype))
-                        PushArchetypeUpdateMethod(new ArchetypeUpdateMethod(arr[j], i + 1, arrI![j]));
-                }
+                ref readonly var method = ref methods[j];
+                if (!Matches(in method) || (j < filters.Length && !filters[j].FilterArchetype(archetype)))
+                    continue;
+
+                MemoryHelpers.GetValueOrResize(ref _methods, _methodsCount++) =
+                    new ArchetypeUpdateMethod(method.Runner, i + 1, j);
             }
         }
 
-        if (length != 0)
-        {
-            _matchedArchetypes[archetype.ID.RawIndex] = new(archetype, start, length);
-        }
-
-        void PushArchetypeUpdateMethod(ArchetypeUpdateMethod archtypeUpdateMethod)
-        {
-            MemoryHelpers.GetValueOrResize(ref _methods, _methodsCount++) = archtypeUpdateMethod;
-            length++;
-        }
+        if (_methodsCount != start)
+            _matchedArchetypes[archetype.ID.RawIndex] = new(archetype, start, _methodsCount - start);
     }
 
     public void UpdateSubset(ReadOnlySpan<ArchetypeDeferredUpdateRecord> archetypes, ReadOnlySpan<int> ids)
@@ -366,66 +280,6 @@ internal partial class UpdateFilter : IComponentUpdateFilter
             archetype = Archetype;
             start = Start;
             length = Length;
-        }
-    }
-
-    internal readonly struct MatchedMethodData
-    {
-        public MatchedMethodData(IRunner only, IDTypeFilter typeFilterRecord, int metadataIndex)
-        {
-            _root = only;
-            _filterRoot = typeFilterRecord;
-            _metadataIndexRoot = metadataIndex;
-        }
-
-        public MatchedMethodData(IRunner[] runners, IDTypeFilter[] typeFilterRecord, int[] metadataIndices)
-        {
-            _root = runners;
-            _filterRoot = typeFilterRecord;
-            _metadataIndexRoot = metadataIndices;
-        }
-
-        private readonly object _root;
-        private readonly object _filterRoot;
-        private readonly object _metadataIndexRoot;
-
-        public readonly int Length
-        {
-            get
-            {
-                Debug.Assert(_root is not null);
-
-                if (_root.GetType() == typeof(IRunner[]))
-                {// n > 1
-                    return UnsafeExtensions.UnsafeCast<IRunner[]>(_root).Length;
-                }
-
-                return 1;
-            }
-        }
-
-        public void GetOneOrOther(
-            out IRunner[]? runners, out IRunner? runner,
-            out IDTypeFilter[]? typeFilterRecords, out IDTypeFilter? typeFilterRecord,
-            out int[]? metadataIndicies, out int? metadataIndex
-            )
-        {
-            if (_root.GetType() == typeof(IRunner[]))
-            {// n > 1
-                runners = UnsafeExtensions.UnsafeCast<IRunner[]>(_root);
-                runner = default;
-                typeFilterRecords = UnsafeExtensions.UnsafeCast<IDTypeFilter[]>(_filterRoot);
-                typeFilterRecord = default;
-                metadataIndicies = UnsafeExtensions.UnsafeCast<int[]>(_metadataIndexRoot);
-                metadataIndex = default;
-                return;
-            }
-            runners = default;
-            runner = UnsafeExtensions.UnsafeCast<IRunner>(_root);
-            typeFilterRecords = default;
-            typeFilterRecord = UnsafeExtensions.UnsafeCast<IDTypeFilter>(_filterRoot);
-            metadataIndicies = default;
-            metadataIndex = (int)_metadataIndexRoot;
         }
     }
 }
