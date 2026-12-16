@@ -8,7 +8,7 @@ namespace Frent.Core.Archetypes;
 unsafe partial class Archetype(ArchetypeID archetypeID, ComponentStorageRecord[] components, bool isTempCreateArchetype)
 {
     //8
-    internal readonly ComponentStorageRecord[] Components = components;
+    internal ComponentStorageRecord[] Components { get; private set; } = isTempCreateArchetype ? MissingComponentSlot : components;
 
     //8
     // Native half of the archetype: row count, capacity, entity ids and column pointers.

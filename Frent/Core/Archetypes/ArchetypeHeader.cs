@@ -66,13 +66,14 @@ internal unsafe struct ArchetypeHeader
             ComponentBufferManager manager = components[i].BufferManager;
             int size = manager.NativeElementSize;
             header->ColumnSizes[i] = size;
+            header->Columns[i] = deferredCreation && size != 0 ? ComponentStorageRecord.EmptyColumn : components[i].Native;
             if (header->NeedsDeletePlan == 0 && (size == 0 || manager.HasDestroyer))
                 header->NeedsDeletePlan = 1;
         }
 
         header->Capacity = capacity;
         header->Entities = (EntityIDOnly*)NativeAlloc.AllocZeroed((nuint)capacity * (nuint)sizeof(EntityIDOnly));
-        header->SyncColumns(components);
+        header->StructureVersion = 1;
         return header;
     }
 

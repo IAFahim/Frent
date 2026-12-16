@@ -385,7 +385,7 @@ public partial class World : IDisposable
         else
         {
             // we don't need to manually set flags, they are already zeroed
-            record = ref archetypes.Archetype.CreateDeferredEntityLocation(this, archetypes.DeferredCreationArchetype,
+            record = ref archetypes.Archetype.CreateDeferredEntityLocation(this, archetypes.DeferredCreationArchetype, id,
                 ref eloc,
                 out write,
                 out inserted);
@@ -868,7 +868,7 @@ public partial class World : IDisposable
         else
         {
             // we don't need to manually set flags, they are already zeroed
-            archetypeEntityRecord = ref archetypes.Archetype.CreateDeferredEntityLocation(this, archetypes.DeferredCreationArchetype,
+            archetypeEntityRecord = ref archetypes.Archetype.CreateDeferredEntityLocation(this, archetypes.DeferredCreationArchetype, id,
                 ref eloc,
                 out _,
                 out inserted);
@@ -969,6 +969,15 @@ public partial class World : IDisposable
             return ref location;
         }
 
+    }
+
+    internal void ReturnUnpublishedEntity(int id)
+    {
+        ref var location = ref EntityTable.UnsafeIndexNoResize(id);
+        Debug.Assert(!location.IsAlive);
+        location.Index = _freelist;
+        _freelist = id;
+        _freeListCount++;
     }
 
     #region World Link IDs
