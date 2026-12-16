@@ -295,6 +295,50 @@ public unsafe class CommandBufferTests : WorldTest
         finally { ecb.Dispose(); }
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public void ReleaseReturnsToIdleMemoryAndExistingWritersRecordAgain(bool playBeforeRelease)
+    {
+        var entity = World.CreateEntity(new Health(0));
+        var ecb = World.CreateCommandBuffer();
+        try
+        {
+            var bytes = NativeAllocator.DefaultLiveBytes;
+            var blocks = NativeAllocator.DefaultLiveBlocks;
+            var writer = ecb.AsParallelWriter();
+            var first = writer.ForThread(0);
+            var last = writer.ForThread(EntityCommandBuffer.ThreadSlotCount - 1);
+            ecb.SetComponent(entity, new Health(1));
+            writer.SetComponent(10, entity, new Health(2));
+            first.SetComponent(20, entity, new Health(3));
+            last.SetComponent(30, entity, new Health(4));
+            if (playBeforeRelease) ecb.Playback(ref World);
+            Assert.That(NativeAllocator.DefaultLiveBytes, Is.GreaterThan(bytes));
+
+            ecb.ClearAndRelease();
+            ecb.ClearAndRelease();
+            Assert.That(ecb.IsEmpty, Is.True);
+            Assert.That(ecb.CountCommands(), Is.Zero);
+            Assert.That(ecb.RecordedBytes, Is.Zero);
+            Assert.That(ecb.DeferredEntityCount, Is.Zero);
+            Assert.That(NativeAllocator.DefaultLiveBytes, Is.EqualTo(bytes));
+            Assert.That(NativeAllocator.DefaultLiveBlocks, Is.EqualTo(blocks));
+            Assert.That(World.GetComponent<Health>(entity).Value, Is.EqualTo(playBeforeRelease ? 4 : 0));
+
+            Parallel.Invoke(
+                () => first.SetComponent(60, entity, new Health(7)),
+                () => last.SetComponent(50, entity, new Health(6)),
+                () => writer.SetComponent(40, entity, new Health(5)));
+            Assert.That(ecb.CountCommands(), Is.EqualTo(3));
+            ecb.Playback(ref World);
+            Assert.That(World.GetComponent<Health>(entity).Value, Is.EqualTo(7));
+            ecb.ClearAndRelease();
+            Assert.That(NativeAllocator.DefaultLiveBytes, Is.EqualTo(bytes));
+            Assert.That(NativeAllocator.DefaultLiveBlocks, Is.EqualTo(blocks));
+        }
+        finally { ecb.Dispose(); }
+    }
+
     [Test]
     public void IsEmptyAndPlaybackSeeEveryWriterSlot()
     {

@@ -546,6 +546,7 @@ public unsafe class JobSafetyTests : WorldTest
         {
             var e = Assert.Throws<InvalidOperationException>(() => ecb.Playback(ref World));
             Assert.That(e!.Message, Does.Contain("play back").And.Contain("Records"));
+            Assert.Throws<InvalidOperationException>(() => ecb.ClearAndRelease());
             Assert.Throws<InvalidOperationException>(() => ecb.Dispose());
         }
         finally

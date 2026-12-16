@@ -176,8 +176,14 @@ namespace Frent.Native
         /// <summary>Drops all recorded commands without playing them (keeps the buffer's memory for reuse).</summary>
         public readonly void Clear() => EcbOps.Reset(_data);
 
-        /// <summary>Drops all recorded commands and frees the buffer's memory blocks.</summary>
-        public readonly void ClearAndRelease() => EcbOps.FreeBlocks(_data);
+        /// <summary>Drops all recorded commands and releases storage for later reallocation. All writers must be finished.</summary>
+        public readonly void ClearAndRelease()
+        {
+#if FRENT_SAFETY
+            SafetyRegistry.CheckCommandBuffer(_data, dispose: false);
+#endif
+            EcbOps.FreeBlocks(_data);
+        }
 
         /// <summary>Frees the buffer's native memory.</summary>
         public void Dispose()
@@ -453,16 +459,17 @@ namespace Frent.Native
         {
             FreeBlocks(d);
             NativeAllocator a = d->Allocator;
-            if (d->Slots != null) Mem.Free(a, d->Slots, (long)(SlotCount - 1) * sizeof(EcbSlot), 64);
             Mem.Free(a, (byte*)d - sizeof(EcbSlot), sizeof(EcbSlot) + sizeof(EcbData), 64);
         }
 
-        /// <summary>Frees every slot buffer and the playback scratch.</summary>
+        /// <summary>Frees all slot storage and playback scratch.</summary>
         public static void FreeBlocks(EcbData* d)
         {
             FreeSlot(d, Direct(d));
             for (int i = 0; d->Slots != null && i < SlotCount - 1; i++)
                 FreeSlot(d, d->Slots + i);
+            Mem.Free(d->Allocator, d->Slots, (long)(SlotCount - 1) * sizeof(EcbSlot), 64);
+            d->Slots = null;
             for (int w = 0; w < MaskWords; w++) d->UsedSlots[w] = 0;
             Mem.Free(d->Allocator, d->Scratch, d->ScratchBytes, 64);
             d->Scratch = null;
