@@ -227,4 +227,72 @@ internal sealed partial class ArchetypeMoveRecipeTests
         Assert.That(reversed.Get<ulong>(), Is.EqualTo(800UL));
         Assert.That(reversed.Get<short>(), Is.EqualTo(34));
     }
+
+    [Test]
+    public void ContiguousHandleAddsSkipRecipesAndKeepCallbackOrder()
+    {
+        using var world = new World();
+        var first = world.Create(new Slot<decimal>(11), (short)22, 33L);
+        var last = world.Create(new Slot<decimal>(44), (short)55, 66L);
+        var marker = world.Create(new Slot<decimal>(77), 8d, true, 9m, (short)88, 99L);
+        using var flag = ComponentHandle.Create(false);
+        using var amount = ComponentHandle.Create(41m);
+        using var weight = ComponentHandle.Create(5d);
+        var added = new List<Type>();
+        world.ComponentAdded += (entity, id) =>
+        {
+            Assert.That(entity.Get<double>(), Is.EqualTo(5d));
+            Assert.That(entity.Get<decimal>(), Is.EqualTo(41m));
+            Assert.That(entity.Get<bool>(), Is.False);
+            added.Add(id.Type);
+        };
+        var from = world.EntityTable[first.EntityID].Archetype;
+        var to = world.EntityTable[marker.EntityID].Archetype;
+        first.AddFromHandles(flag, amount, weight);
+        last.AddFromHandles(flag, amount, weight);
+        Assert.That(added, Is.EqualTo(new[] { typeof(bool), typeof(decimal), typeof(double), typeof(bool), typeof(decimal), typeof(double) }));
+        foreach (var (row, n) in new[] { (first, 11), (last, 44), (marker, 77) })
+        {
+            Assert.That(row.Get<Slot<decimal>>().Value, Is.EqualTo(n));
+            Assert.That(row.Get<short>(), Is.EqualTo((short)(n + 11)));
+            Assert.That(row.Get<long>(), Is.EqualTo(n + 22L));
+        }
+        Assert.That(marker.Get<bool>(), Is.True);
+        Assert.That(marker.Get<decimal>(), Is.EqualTo(9m));
+        Assert.That(marker.Get<double>(), Is.EqualTo(8d));
+        for (int i = 0; i < 32; i++)
+            GC.KeepAlive(ArchetypeMovePlan.Create(from, to));
+        long start = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 32; i++)
+            GC.KeepAlive(ArchetypeMovePlan.Create(from, to));
+        Assert.That(GC.GetAllocatedBytesForCurrentThread() - start, Is.LessThanOrEqualTo(64 * 32));
+    }
+
+    [Test]
+    public void NoncontiguousHandleAddsPreserveReorderedColumnsAndDestroyers()
+    {
+        using var world = new World();
+        var first = world.Create(new Slot<byte>(1), 2UL, 3m);
+        var last = world.Create(new Slot<byte>(4), 5UL, 6m);
+        var marker = world.Create(false, 9m, new Slot<byte>(7), 8UL, 10d);
+        using var flag = ComponentHandle.Create(true);
+        using var weight = ComponentHandle.Create(12d);
+        first.AddFromHandles(weight, flag);
+        last.AddFromHandles(weight, flag);
+        Assert.That(first.Get<decimal>(), Is.EqualTo(3m));
+        Assert.That(first.Get<ulong>(), Is.EqualTo(2UL));
+        Assert.That(last.Get<decimal>(), Is.EqualTo(6m));
+        Assert.That(last.Get<ulong>(), Is.EqualTo(5UL));
+        Assert.That(marker.Get<Slot<byte>>().Value, Is.EqualTo(7));
+        Component.RegisterComponent<DropNative<byte>>();
+        Component.RegisterComponent<DropNative<short>>();
+        Destroyed.Clear();
+        var owner = world.Create(new DropNative<byte>(1), new DropNative<short>(2), "kept");
+        owner.AddFromHandles(flag, weight);
+        Assert.That(owner.Get<string>(), Is.EqualTo("kept"));
+        Assert.That(Destroyed, Is.Empty);
+        owner.Remove<DropNative<byte>>();
+        owner.Remove<DropNative<short>>();
+        Assert.That(Destroyed, Is.EqualTo(new[] { 1, 2 }));
+    }
 }

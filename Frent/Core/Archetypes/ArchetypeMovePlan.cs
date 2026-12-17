@@ -49,7 +49,7 @@ internal sealed unsafe class ArchetypeMovePlan
         _shift = (sbyte)shift;
     }
 
-    private static int SingleGap(ArchetypeHeader* shorter, ArchetypeHeader* longer)
+    private static int SingleGap(ArchetypeHeader* shorter, ArchetypeHeader* longer, int width)
     {
         ushort* a = shorter->ColumnComponentIds;
         ushort* b = longer->ColumnComponentIds;
@@ -57,10 +57,10 @@ internal sealed unsafe class ArchetypeMovePlan
         int gap = 1;
         while (gap <= count && a[gap] == b[gap])
             gap++;
-        if (shorter->ColumnCount == longer->ColumnCount)
+        if (width == 0)
             return gap > count ? gap : 0;
         for (int i = gap; i <= count; i++)
-            if (a[i] != b[i + 1])
+            if (a[i] != b[i + width])
                 return 0;
         return gap;
     }
@@ -86,9 +86,8 @@ internal sealed unsafe class ArchetypeMovePlan
             int shift = to.Header->ColumnCount - from.Header->ColumnCount;
             int gap = shift switch
             {
-                0 => SingleGap(from.Header, to.Header),
-                1 => SingleGap(from.Header, to.Header),
-                -1 => SingleGap(to.Header, from.Header),
+                >= 0 => SingleGap(from.Header, to.Header, shift),
+                -1 => SingleGap(to.Header, from.Header, 1),
                 _ => 0
             };
             if (gap != 0)
@@ -197,7 +196,7 @@ internal sealed unsafe class ArchetypeMovePlan
                 if (_shift < 0)
                     src++;
                 else
-                    dst++;
+                    dst += _shift;
                 end = stop;
             }
         }
