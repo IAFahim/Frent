@@ -227,4 +227,57 @@ internal sealed partial class ArchetypeMoveRecipeTests
         Assert.That(reversed.Get<ulong>(), Is.EqualTo(800UL));
         Assert.That(reversed.Get<short>(), Is.EqualTo(34));
     }
+
+    private struct IdentityTag;
+    private struct IdentityReversedTag;
+    internal partial record struct IdentityDense(int Value);
+    internal partial record struct IdentitySparse(int Value) : ISparseComponent;
+
+    [Test]
+    public void ExactLayoutTagOmitsRecipeAndPreservesMixedRows()
+    {
+        using var world = new World();
+        Component.RegisterComponent<DropNative<IdentityDense>>();
+        Component.RegisterComponent<IdentitySparse>();
+        Destroyed.Clear();
+        var first = world.Create("first", new IdentityDense(10), new DropNative<IdentityDense>(1), new IdentitySparse(100));
+        var second = world.Create("second", new IdentityDense(20), new DropNative<IdentityDense>(2), new IdentitySparse(200));
+        var third = world.Create("third", new IdentityDense(30), new DropNative<IdentityDense>(3), new IdentitySparse(300));
+        var origin = world.EntityTable[first.EntityID].Archetype;
+        var reordered = world.CreateFromObjects([new IdentityDense(90), "reordered", new DropNative<IdentityDense>(9)], [Tag<IdentityReversedTag>.ID]);
+        var reorderedTarget = world.EntityTable[reordered.EntityID].Archetype;
+
+        Assert.That(first.Tag(Tag<IdentityTag>.ID), Is.True);
+        var target = world.EntityTable[first.EntityID].Archetype;
+        Assert.That(origin.ArchetypeTypeArray == target.ArchetypeTypeArray, Is.True);
+        Assert.That(origin.ArchetypeTypeArray == reorderedTarget.ArchetypeTypeArray, Is.False);
+        Assert.That(third.Get<string>(), Is.EqualTo("third"));
+        Assert.That(third.Get<IdentityDense>().Value, Is.EqualTo(30));
+        Assert.That(third.Get<IdentitySparse>().Value, Is.EqualTo(300));
+
+        Assert.That(third.Tag(Tag<IdentityReversedTag>.ID), Is.True);
+        Assert.That(third.Get<string>(), Is.EqualTo("third"));
+        Assert.That(third.Get<IdentityDense>().Value, Is.EqualTo(30));
+        Assert.That(third.Get<IdentitySparse>().Value, Is.EqualTo(300));
+        Assert.That(reordered.Get<string>(), Is.EqualTo("reordered"));
+
+        world.CreateQuery().With<IdentityDense>().Untagged<IdentityTag>().Untagged<IdentityReversedTag>().Build().Tag<IdentityTag>();
+        Assert.That(second.Tagged<IdentityTag>(), Is.True);
+        Assert.That(first.Get<string>(), Is.EqualTo("first"));
+        Assert.That(first.Get<IdentityDense>().Value, Is.EqualTo(10));
+        Assert.That(first.Get<IdentitySparse>().Value, Is.EqualTo(100));
+        Assert.That(second.Get<string>(), Is.EqualTo("second"));
+        Assert.That(second.Get<IdentityDense>().Value, Is.EqualTo(20));
+        Assert.That(second.Get<IdentitySparse>().Value, Is.EqualTo(200));
+        Assert.That(second.Get<DropNative<IdentityDense>>().Mark, Is.EqualTo(2));
+        Assert.That(Destroyed, Is.Empty);
+        second.Delete();
+        third.Delete();
+        first.Delete();
+        Assert.That(Destroyed, Is.EqualTo(new[] { 2, 3, 1 }));
+
+        var field = typeof(ArchetypeMovePlan).GetField("_ops", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        Assert.That(field.GetValue(origin.GetMovePlan(target)), Is.SameAs(Array.Empty<int>()));
+        Assert.That(((int[])field.GetValue(origin.GetMovePlan(reorderedTarget))!).Length, Is.GreaterThan(0));
+    }
 }
