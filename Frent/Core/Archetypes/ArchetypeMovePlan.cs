@@ -38,6 +38,7 @@ internal sealed unsafe class ArchetypeMovePlan
     private readonly byte _gap;
     private readonly sbyte _shift;
     private const int IdentityGap = byte.MaxValue;
+    private const int InlineMapGap = byte.MaxValue - 1;
 
     /// <summary><see langword="true"/> when a column only in the source (every column, for a delete plan) has a destroy callback.</summary>
     internal readonly bool DropsHaveDestroyers;
@@ -48,6 +49,14 @@ internal sealed unsafe class ArchetypeMovePlan
         _ops = Array.Empty<int>();
         _gap = (byte)gap;
         _shift = (sbyte)shift;
+    }
+
+    private ArchetypeMovePlan(Archetype destination, int inlineMap)
+    {
+        Destination = destination;
+        _ops = Array.Empty<int>();
+        _gap = InlineMapGap;
+        _nativeMoveEnd = inlineMap;
     }
 
     private static int SingleGap(ArchetypeHeader* shorter, ArchetypeHeader* longer)
@@ -104,6 +113,25 @@ internal sealed unsafe class ArchetypeMovePlan
         var fromTypes = from.ArchetypeTypeArray;
 
         int columns = fromComponents.Length - 1;
+        if (columns is > 0 and <= 4 && to is not null && to.Components.Length > fromComponents.Length)
+        {
+            int inlineMap = 0;
+            bool hasManaged = false;
+            for (int i = 0; i < columns; i++)
+            {
+                int dst = toMap![fromTypes[i].RawIndex] & GlobalWorldTables.IndexBits;
+                if (dst == 0)
+                {
+                    inlineMap = 0;
+                    break;
+                }
+                inlineMap |= dst << (i * 8);
+                hasManaged |= from.Header->ColumnSizes[i + 1] == 0;
+            }
+            if (inlineMap != 0 && hasManaged)
+                return new ArchetypeMovePlan(to, inlineMap);
+        }
+
         Span<int> scratch = stackalloc int[8 * columns];
         Span<int> nativeMoves = scratch.Slice(0, 3 * columns);
         Span<int> managedMoves = scratch.Slice(3 * columns, 2 * columns);
@@ -174,9 +202,12 @@ internal sealed unsafe class ArchetypeMovePlan
             ExecuteMapped(from, row, last, newRow);
             return;
         }
-        if (gap == IdentityGap)
+        if (gap >= InlineMapGap)
         {
-            ExecuteIdentity(from, row, last, newRow);
+            if (gap == IdentityGap)
+                ExecuteIdentity(from, row, last, newRow);
+            else
+                ExecuteInlineMap(from, row, last, newRow);
             return;
         }
 
@@ -247,6 +278,33 @@ internal sealed unsafe class ArchetypeMovePlan
         for (int i = 1; i <= src->ColumnCount; i++)
             if (src->ColumnSizes[i] == 0)
                 toRunners[i].PullComponentFromAndClear(in fromRunners[i], newRow, row, last);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private int InlineDestination(int sourceColumn) => (_nativeMoveEnd >> ((sourceColumn - 1) * 8)) & byte.MaxValue;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void ExecuteInlineMap(Archetype from, int row, int last, int newRow)
+    {
+        ArchetypeHeader* src = from.Header;
+        ArchetypeHeader* dst = Destination!.Header;
+        for (int i = 1; i <= src->ColumnCount; i++)
+        {
+            nuint size = (nuint)src->ColumnSizes[i];
+            if (size == 0)
+                continue;
+            byte* column = (byte*)src->Columns[i];
+            byte* value = column + (nuint)row * size;
+            CopyElement((byte*)dst->Columns[InlineDestination(i)] + (nuint)newRow * size, value, size);
+            if (row != last)
+                CopyElement(value, column + (nuint)last * size, size);
+        }
+
+        var fromRunners = from.Components;
+        var toRunners = Destination.Components;
+        for (int i = 1; i <= src->ColumnCount; i++)
+            if (src->ColumnSizes[i] == 0)
+                toRunners[InlineDestination(i)].PullComponentFromAndClear(in fromRunners[i], newRow, row, last);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -325,8 +383,13 @@ internal sealed unsafe class ArchetypeMovePlan
             return;
         void** fromColumns = from.Header->Columns;
         void** toColumns = Destination!.Header->Columns;
-        if (_gap == IdentityGap)
+        if (_gap >= InlineMapGap)
         {
+            if (_gap == InlineMapGap)
+            {
+                ExecuteInlineMapBulk(from, count, destinationStart);
+                return;
+            }
             int columns = from.Header->ColumnCount;
             int* sizes = from.Header->ColumnSizes;
             for (int i = 1; i <= columns; i++)
@@ -377,6 +440,27 @@ internal sealed unsafe class ArchetypeMovePlan
             for (int i = _nativeMoveEnd; i < _managedMoveEnd; i += 2)
                 fromRunners[ops[i]].CopyTo(0, in destRunners[ops[i + 1]], destinationStart, count);
         }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void ExecuteInlineMapBulk(Archetype from, int count, int destinationStart)
+    {
+        ArchetypeHeader* src = from.Header;
+        ArchetypeHeader* dst = Destination!.Header;
+        for (int i = 1; i <= src->ColumnCount; i++)
+        {
+            int size = src->ColumnSizes[i];
+            if (size == 0)
+                continue;
+            long bytes = (long)count * size;
+            Buffer.MemoryCopy(src->Columns[i], (byte*)dst->Columns[InlineDestination(i)] + (nuint)destinationStart * (nuint)size, bytes, bytes);
+        }
+
+        var fromRunners = from.Components;
+        var toRunners = Destination.Components;
+        for (int i = 1; i <= src->ColumnCount; i++)
+            if (src->ColumnSizes[i] == 0)
+                fromRunners[i].CopyTo(0, in toRunners[InlineDestination(i)], destinationStart, count);
     }
 
     /// <summary>

@@ -280,4 +280,72 @@ internal sealed partial class ArchetypeMoveRecipeTests
         Assert.That(field.GetValue(origin.GetMovePlan(target)), Is.SameAs(Array.Empty<int>()));
         Assert.That(((int[])field.GetValue(origin.GetMovePlan(reorderedTarget))!).Length, Is.GreaterThan(0));
     }
+
+    internal partial record struct InlineDense(int Value);
+    internal partial record struct InlineSparse(int Value) : ISparseComponent;
+    internal partial record struct InlineTail(int Value);
+    internal partial record struct InlineBulk(int Value);
+
+    [Test]
+    public void SmallMixedAddOmitsRecipeForNoncontiguousDestinations()
+    {
+        using var world = new World();
+        Component.RegisterComponent<InlineDense>();
+        Component.RegisterComponent<InlineSparse>();
+        Component.RegisterComponent<InlineTail>();
+        Component.RegisterComponent<bool>();
+        Component.RegisterComponent<InlineBulk>();
+        Component.RegisterComponent<DropNative<InlineDense>>();
+        Component.RegisterComponent<DropManaged>();
+        Destroyed.Clear();
+        var first = world.Create("one", new InlineDense(10), new DropNative<InlineDense>(1), new DropManaged(11), new InlineSparse(100));
+        var second = world.Create("two", new InlineDense(20), new DropNative<InlineDense>(2), new DropManaged(12), new InlineSparse(200));
+        var third = world.Create("three", new InlineDense(30), new DropNative<InlineDense>(3), new DropManaged(13), new InlineSparse(300));
+        var source = world.EntityTable[first.EntityID].Archetype;
+        var occupied = world.CreateFromObjects([new DropManaged(19), new InlineTail(90), new InlineDense(90), true, "occupied", new DropNative<InlineDense>(9)]);
+        var added = world.EntityTable[occupied.EntityID].Archetype;
+        var occupiedBulk = world.CreateFromObjects([new InlineBulk(70), new DropNative<InlineDense>(7), "bulk target", new DropManaged(17), new InlineDense(70)]);
+        var bulk = world.EntityTable[occupiedBulk.EntityID].Archetype;
+        Assert.That(source.ArchetypeTypeArray.Length, Is.EqualTo(4));
+        Assert.That(added.ArchetypeTypeArray.Select(c => c.Type), Is.EqualTo(new[] { typeof(DropManaged), typeof(InlineTail), typeof(InlineDense), typeof(bool), typeof(string), typeof(DropNative<InlineDense>) }));
+
+        using var tail = ComponentHandle.Create(new InlineTail(47));
+        using var flag = ComponentHandle.Create(false);
+        first.AddFromHandles(tail, flag);
+        Assert.That(world.EntityTable[first.EntityID].Archetype, Is.SameAs(added));
+        Assert.That(first.Get<InlineTail>().Value, Is.EqualTo(47));
+        Assert.That(first.Get<bool>(), Is.False);
+        Assert.That(first.Get<string>(), Is.EqualTo("one"));
+        Assert.That(first.Get<InlineDense>().Value, Is.EqualTo(10));
+        Assert.That(first.Get<InlineSparse>().Value, Is.EqualTo(100));
+        Assert.That(first.Get<DropNative<InlineDense>>().Mark, Is.EqualTo(1));
+        Assert.That(first.Get<DropManaged>().Mark, Is.EqualTo(11));
+        Assert.That(third.Get<string>(), Is.EqualTo("three"));
+        Assert.That(third.Get<DropManaged>().Mark, Is.EqualTo(13));
+        Assert.That(occupied.Get<string>(), Is.EqualTo("occupied"));
+
+        world.CreateQuery().With<InlineDense>().Without<InlineTail>().Without<InlineBulk>().Build().AddComponent(new InlineBulk(41));
+        Assert.That(world.EntityTable[second.EntityID].Archetype, Is.SameAs(bulk));
+        Assert.That(world.EntityTable[third.EntityID].Archetype, Is.SameAs(bulk));
+        Assert.That(second.Get<string>(), Is.EqualTo("two"));
+        Assert.That(second.Get<InlineDense>().Value, Is.EqualTo(20));
+        Assert.That(second.Get<InlineSparse>().Value, Is.EqualTo(200));
+        Assert.That(second.Get<InlineBulk>().Value, Is.EqualTo(41));
+        Assert.That(second.Get<DropNative<InlineDense>>().Mark, Is.EqualTo(2));
+        Assert.That(second.Get<DropManaged>().Mark, Is.EqualTo(12));
+        Assert.That(third.Get<InlineDense>().Value, Is.EqualTo(30));
+        Assert.That(third.Get<InlineSparse>().Value, Is.EqualTo(300));
+        Assert.That(third.Get<InlineBulk>().Value, Is.EqualTo(41));
+        Assert.That(occupiedBulk.Get<InlineBulk>().Value, Is.EqualTo(70));
+        Assert.That(Destroyed, Is.Empty);
+        second.Delete();
+        Assert.That(third.Get<DropManaged>().Mark, Is.EqualTo(13));
+        Assert.That(Destroyed, Is.EquivalentTo(new[] { 2, 12 }));
+
+        var field = typeof(ArchetypeMovePlan).GetField("_ops", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        Assert.That(field.GetValue(source.GetMovePlan(added)), Is.SameAs(Array.Empty<int>()));
+        Assert.That(field.GetValue(source.GetMovePlan(bulk)), Is.SameAs(Array.Empty<int>()));
+        Assert.That(((int[])field.GetValue(added.GetMovePlan(source))!).Length, Is.GreaterThan(0));
+    }
+
 }
