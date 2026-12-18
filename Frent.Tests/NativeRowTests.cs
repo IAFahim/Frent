@@ -91,7 +91,7 @@ internal class NativeRowTests
         world.EnsureCapacity(seed.Type, 4);
         var pair = world.WorldArchetypeTable[seed.Type.RawIndex];
         var live = pair.Archetype.SparseBits;
-        var spill = pair.DeferredCreationArchetype.SparseBits;
+        Assert.That(pair.DeferredCreationArchetype, Is.Null);
         var query = world.CreateQuery().With<int>().With<Flag>().Build();
         int calls = 0;
         foreach (var current in query.EnumerateWithEntities())
@@ -104,6 +104,9 @@ internal class NativeRowTests
                 else world.Create(i);
             }
         }
+        var deferred = world.WorldArchetypeTable[seed.Type.RawIndex].DeferredCreationArchetype
+            ?? throw new InvalidOperationException("Expected deferred storage after the spill.");
+        var spill = deferred.SparseBits;
         Assert.That(calls, Is.EqualTo(1));
         Assert.That(live.Length, Is.GreaterThan(4));
         Assert.That(spill.Length, Is.GreaterThan(4));
@@ -124,7 +127,7 @@ internal class NativeRowTests
         Assert.That(live.Length, Is.Zero);
         Assert.That(spill.Length, Is.Zero);
         Assert.Throws<ObjectDisposedException>(() => pair.Archetype.GetBitset(0));
-        Assert.Throws<ObjectDisposedException>(() => pair.DeferredCreationArchetype.GetBitset(0));
+        Assert.Throws<ObjectDisposedException>(() => deferred.GetBitset(0));
     }
 
     private sealed class Visitor : Frent.Core.IGenericAction

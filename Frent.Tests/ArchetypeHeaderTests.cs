@@ -16,7 +16,9 @@ internal unsafe class ArchetypeHeaderTests
         Check(lookup.Find(world.Create(true), out _), 1);
         var first = world.Create("seed", 11L);
         var live = lookup.Find(first, out _);
-        var temporary = world.WorldArchetypeTable[first.Type.RawIndex].DeferredCreationArchetype.Header;
+        var deferred = world.WorldArchetypeTable[first.Type.RawIndex].DeferredCreationArchetype
+            ?? throw new InvalidOperationException("Expected an eager mixed archetype.");
+        var temporary = deferred.Header;
         Check(live, 2);
         Check(temporary, 2);
         var values = lookup.GetComponentLookup<long>();

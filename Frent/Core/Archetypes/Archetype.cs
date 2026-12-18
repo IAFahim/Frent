@@ -68,6 +68,15 @@ internal sealed unsafe partial class Archetype
         // The header itself stays allocated until the finalizer runs, so that stale reads after dispose see an empty archetype.
     }
 
+    internal void ReleaseUnregisteredDeferredArchetype()
+    {
+        Debug.Assert(RegistrySlot == 0 && Header->IsDeferredCreation != 0 && Header->Count == 0);
+        ReleaseMetadata();
+        ReleaseNativeStorage();
+        GC.SuppressFinalize(this);
+        ArchetypeHeader.Free(Header);
+    }
+
     ~Archetype()
     {
         ArchetypeHeader.Free(Header);

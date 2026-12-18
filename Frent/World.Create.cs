@@ -38,7 +38,7 @@ partial class World
         else
         {
             // we don't need to manually set flags, they are already zeroed
-            archetypeEntityRecord = ref archetypes.Archetype.CreateDeferredEntityLocation(this, archetypes.DeferredCreationArchetype, id,
+            archetypeEntityRecord = ref archetypes.Archetype.CreateDeferredEntityLocation(this, GetDeferredCreationArchetype(archetypes.Archetype, id), id,
                 ref eloc,
                 out components,
                 out inserted);

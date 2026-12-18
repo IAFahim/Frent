@@ -135,6 +135,15 @@ partial class Archetype
         return CreateArchetype(id, world);
     }
 
+    internal static unsafe Archetype? CreateEagerDeferredArchetype(Archetype normal)
+    {
+        int n = normal.Header->ColumnCount;
+        for (int i = 1; i <= n; i++)
+            if (normal.Header->ColumnSizes[i] == 0)
+                return new Archetype(normal.ID, normal.Components, true);
+        return n == 0 ? new Archetype(normal.ID, normal.Components, true) : null;
+    }
+
     // cold: runs once per archetype per world
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static World.WorldArchetypeTableItem CreateArchetype(ArchetypeID id, World world)
@@ -150,7 +159,7 @@ partial class Archetype
         }
 
         Archetype normal = new Archetype(id, componentRunners, false);
-        Archetype tmpCreateArchetype = new Archetype(id, componentRunners, true);
+        Archetype? tmpCreateArchetype = CreateEagerDeferredArchetype(normal);
 
         archetype = new World.WorldArchetypeTableItem(normal, tmpCreateArchetype);
         world.ArchetypeAdded(normal, tmpCreateArchetype);

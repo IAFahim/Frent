@@ -82,18 +82,10 @@ internal static unsafe class ArchetypeRegistry
     {
         lock (_lock)
         {
-            int slot;
-            if (_freeCount > 0)
-            {
-                slot = _freeSlots[--_freeCount];
-            }
-            else
-            {
-                slot = _nextSlot;
-                if ((slot >> PageShift) >= MaxPages)
-                    throw new InvalidOperationException($"More than {MaxPages * PageSize - 1} archetypes are alive across all worlds.");
-                _nextSlot = slot + 1;
-            }
+            bool recycled = _freeCount != 0;
+            int slot = recycled ? _freeSlots[_freeCount - 1] : _nextSlot;
+            if ((slot >> PageShift) >= MaxPages)
+                throw new InvalidOperationException($"More than {MaxPages * PageSize - 1} archetypes are alive across all worlds.");
 
             Entry[] entries = Entries;
             if (slot >= entries.Length)
@@ -107,6 +99,11 @@ internal static unsafe class ArchetypeRegistry
             ref ArchetypeHeader** page = ref Directory[slot >> PageShift];
             if (page is null)
                 page = (ArchetypeHeader**)NativeAlloc.AllocZeroed((nuint)(PageSize * sizeof(void*)));
+
+            if (recycled)
+                _freeCount--;
+            else
+                _nextSlot = slot + 1;
 
             page[slot & PageMask] = archetype.Header;
             entries[slot] = new Entry

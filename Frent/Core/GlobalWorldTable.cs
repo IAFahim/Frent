@@ -50,9 +50,12 @@ internal static class GlobalWorldTables
                         if (tableItem.Archetype is not null)
                         {
                             tableItem.Archetype.ComponentTagTable = componentsForArchetype;
-                            tableItem.DeferredCreationArchetype.ComponentTagTable = componentsForArchetype;
                             Archetypes.ArchetypeRegistry.SyncComponentTagTable(tableItem.Archetype);
-                            Archetypes.ArchetypeRegistry.SyncComponentTagTable(tableItem.DeferredCreationArchetype);
+                            if (tableItem.DeferredCreationArchetype is { } deferred)
+                            {
+                                deferred.ComponentTagTable = componentsForArchetype;
+                                Archetypes.ArchetypeRegistry.SyncComponentTagTable(deferred);
+                            }
                         }
                     }
                 }
