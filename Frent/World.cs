@@ -46,10 +46,10 @@ public partial class World : IDisposable
     internal LinkTable[] WorldLinkTable = [];
     private NativeArray<NativeLinkKinds> _associatedLinks;
 
-    internal struct WorldArchetypeTableItem(Archetype archetype, Archetype temp)
+    internal struct WorldArchetypeTableItem(Archetype archetype, Archetype? temp)
     {
         public Archetype Archetype = archetype;
-        public Archetype DeferredCreationArchetype = temp;
+        public Archetype? DeferredCreationArchetype = temp;
     }
 
     internal RefDictionary<ArchetypeEdgeKey, Archetype> ArchetypeGraphEdges = new();
@@ -385,7 +385,7 @@ public partial class World : IDisposable
         else
         {
             // we don't need to manually set flags, they are already zeroed
-            record = ref archetypes.Archetype.CreateDeferredEntityLocation(this, archetypes.DeferredCreationArchetype, id,
+            record = ref archetypes.Archetype.CreateDeferredEntityLocation(this, GetDeferredCreationArchetype(archetypes.Archetype, id), id,
                 ref eloc,
                 out write,
                 out inserted);
@@ -528,18 +528,44 @@ public partial class World : IDisposable
         }
     }
 
-    internal void ArchetypeAdded(Archetype archetype, Archetype temporaryCreationArchetype)
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private Archetype GetDeferredCreationArchetype(Archetype normal, int id)
+    {
+        if (_metadataReleased)
+            throw new ObjectDisposedException(nameof(World));
+        ref WorldArchetypeTableItem item = ref WorldArchetypeTable[normal.ID.RawIndex];
+        if (item.DeferredCreationArchetype is { } existing)
+            return existing;
+
+        Archetype? temporary = null;
+        try
+        {
+            temporary = new Archetype(normal.ID, normal.Components, true);
+            temporary.RegistrySlot = ArchetypeRegistry.Register(temporary);
+        }
+        catch
+        {
+            temporary?.ReleaseUnregisteredDeferredArchetype();
+            ReturnUnpublishedEntity(id);
+            throw;
+        }
+        item.DeferredCreationArchetype = temporary;
+        return temporary;
+    }
+
+    internal void ArchetypeAdded(Archetype archetype, Archetype? temporaryCreationArchetype)
     {
         if (_metadataReleased)
         {
             archetype.ReleaseMetadata();
-            temporaryCreationArchetype.ReleaseMetadata();
+            temporaryCreationArchetype?.ReleaseMetadata();
             archetype.ReleaseNativeStorage();
-            temporaryCreationArchetype.ReleaseNativeStorage();
+            temporaryCreationArchetype?.ReleaseNativeStorage();
             throw new ObjectDisposedException(nameof(World));
         }
         archetype.RegistrySlot = ArchetypeRegistry.Register(archetype);
-        temporaryCreationArchetype.RegistrySlot = ArchetypeRegistry.Register(temporaryCreationArchetype);
+        if (temporaryCreationArchetype is not null)
+            temporaryCreationArchetype.RegistrySlot = ArchetypeRegistry.Register(temporaryCreationArchetype);
         bool enabled = !GlobalWorldTables.HasTag(archetype.ID, Tag<Disable>.ID);
         if (enabled)
         {
@@ -868,7 +894,7 @@ public partial class World : IDisposable
         else
         {
             // we don't need to manually set flags, they are already zeroed
-            archetypeEntityRecord = ref archetypes.Archetype.CreateDeferredEntityLocation(this, archetypes.DeferredCreationArchetype, id,
+            archetypeEntityRecord = ref archetypes.Archetype.CreateDeferredEntityLocation(this, GetDeferredCreationArchetype(archetypes.Archetype, id), id,
                 ref eloc,
                 out _,
                 out inserted);
