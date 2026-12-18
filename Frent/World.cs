@@ -533,6 +533,21 @@ public partial class World : IDisposable
     {
         if (_metadataReleased)
             throw new ObjectDisposedException(nameof(World));
+        try
+        {
+            return EnsureDeferredCreationArchetype(normal);
+        }
+        catch
+        {
+            ReturnUnpublishedEntity(id);
+            throw;
+        }
+    }
+
+    internal Archetype EnsureDeferredCreationArchetype(Archetype normal)
+    {
+        if (_metadataReleased)
+            throw new ObjectDisposedException(nameof(World));
         ref WorldArchetypeTableItem item = ref WorldArchetypeTable[normal.ID.RawIndex];
         if (item.DeferredCreationArchetype is { } existing)
             return existing;
@@ -546,7 +561,6 @@ public partial class World : IDisposable
         catch
         {
             temporary?.ReleaseUnregisteredDeferredArchetype();
-            ReturnUnpublishedEntity(id);
             throw;
         }
         item.DeferredCreationArchetype = temporary;
