@@ -348,4 +348,52 @@ internal sealed partial class ArchetypeMoveRecipeTests
         Assert.That(((int[])field.GetValue(added.GetMovePlan(source))!).Length, Is.GreaterThan(0));
     }
 
+    internal partial record struct PackedA(int Value);
+    internal partial record struct PackedB(short Value);
+    internal partial record struct PackedC(long Value);
+    internal partial record struct PackedD(byte Value);
+    internal partial record struct PackedE(uint Value);
+    internal partial record struct PackedAdded(int Value);
+
+    [Test]
+    public void ReorderedNativeAddPacksRecipeAndPreservesOccupiedRows()
+    {
+        using var world = new World();
+        Component.RegisterComponent<PackedAdded>();
+        Entity New(int n) => world.Create(new PackedA(n), new PackedB((short)(n + 1)), new PackedC(n + 2),
+            new PackedD((byte)(n + 3)), new PackedE((uint)(n + 4)));
+
+        var first = New(10);
+        var second = New(20);
+        var third = New(30);
+        var source = world.EntityTable[first.EntityID].Archetype;
+        var occupied = world.CreateFromObjects([new PackedE(94), new PackedC(92), new PackedAdded(95),
+            new PackedA(90), new PackedD(93), new PackedB(91)]);
+        var target = world.EntityTable[occupied.EntityID].Archetype;
+
+        first.Add(new PackedAdded(51));
+        Check(first, 10, 51);
+        Assert.That(world.EntityTable[first.EntityID].Archetype, Is.SameAs(target));
+        Assert.That(third.Get<PackedC>().Value, Is.EqualTo(32));
+        world.Query<PackedA>().AddComponent(new PackedAdded(61));
+        Check(second, 20, 61);
+        Check(third, 30, 61);
+        Check(occupied, 90, 95);
+        Assert.That(world.EntityTable[second.EntityID].Archetype, Is.SameAs(target));
+        Assert.That(world.EntityTable[third.EntityID].Archetype, Is.SameAs(target));
+
+        var field = typeof(ArchetypeMovePlan).GetField("_ops", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        Assert.That(((int[])field.GetValue(source.GetMovePlan(target))!).Length, Is.EqualTo(5));
+
+        static void Check(Entity e, int n, int added)
+        {
+            Assert.That(e.Get<PackedA>().Value, Is.EqualTo(n));
+            Assert.That(e.Get<PackedB>().Value, Is.EqualTo(n + 1));
+            Assert.That(e.Get<PackedC>().Value, Is.EqualTo(n + 2));
+            Assert.That(e.Get<PackedD>().Value, Is.EqualTo(n + 3));
+            Assert.That(e.Get<PackedE>().Value, Is.EqualTo(n + 4));
+            Assert.That(e.Get<PackedAdded>().Value, Is.EqualTo(added));
+        }
+    }
+
 }

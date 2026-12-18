@@ -39,6 +39,7 @@ internal sealed unsafe class ArchetypeMovePlan
     private readonly sbyte _shift;
     private const int IdentityGap = byte.MaxValue;
     private const int InlineMapGap = byte.MaxValue - 1;
+    private const uint PackedMaxNativeSize = uint.MaxValue >> 7;
 
     /// <summary><see langword="true"/> when a column only in the source (every column, for a delete plan) has a destroy callback.</summary>
     internal readonly bool DropsHaveDestroyers;
@@ -175,6 +176,30 @@ internal sealed unsafe class ArchetypeMovePlan
             }
         }
 
+        if (to is not null && columns != 0 && nativeMoveCount == 3 * columns
+            && managedMoveCount == 0 && nativeDropCount == 0 && slowDropCount == 0)
+        {
+            bool canPack = true;
+            for (int i = 0; i < columns; i++)
+            {
+                int at = 3 * i;
+                uint target = (uint)nativeMoves[at + 1];
+                uint size = (uint)nativeMoves[at + 2];
+                if (nativeMoves[at] != i + 1 || target == 0 || target > 127 || size == 0 || size > PackedMaxNativeSize)
+                {
+                    canPack = false;
+                    break;
+                }
+            }
+            if (canPack)
+            {
+                int[] packed = new int[columns];
+                for (int i = 0; i < columns; i++)
+                    packed[i] = unchecked((int)(((uint)nativeMoves[3 * i + 2] << 7) | (uint)nativeMoves[3 * i + 1]));
+                return new ArchetypeMovePlan(to, packed, -columns, columns, columns, false);
+            }
+        }
+
         int nativeMoveEnd = nativeMoveCount;
         int managedMoveEnd = nativeMoveEnd + managedMoveCount;
         int nativeDropEnd = managedMoveEnd + nativeDropCount;
@@ -308,8 +333,31 @@ internal sealed unsafe class ArchetypeMovePlan
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
+    private void ExecutePackedNative(Archetype from, int row, int last, int newRow)
+    {
+        void** fromColumns = from.Header->Columns;
+        void** toColumns = Destination!.Header->Columns;
+        for (int i = 0; i < _ops.Length; i++)
+        {
+            uint op = unchecked((uint)_ops[i]);
+            nuint size = (nuint)(op >> 7);
+            byte* column = (byte*)fromColumns[i + 1];
+            byte* source = column + (nuint)row * size;
+            CopyElement((byte*)toColumns[(int)(op & 127)] + (nuint)newRow * size, source, size);
+            if (row != last)
+                CopyElement(source, column + (nuint)last * size, size);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private void ExecuteMapped(Archetype from, int row, int last, int newRow)
     {
+        if (_nativeMoveEnd < 0)
+        {
+            ExecutePackedNative(from, row, last, newRow);
+            return;
+        }
+
         void** fromColumns = from.Header->Columns;
         void** toColumns = Destination!.Header->Columns;
         ref int ops = ref MemoryMarshal.GetArrayDataReference(_ops);
@@ -421,6 +469,19 @@ internal sealed unsafe class ArchetypeMovePlan
             }
             return;
         }
+        if (_nativeMoveEnd < 0)
+        {
+            for (int i = 0; i < _ops.Length; i++)
+            {
+                uint op = unchecked((uint)_ops[i]);
+                nuint size = (nuint)(op >> 7);
+                long bytes = (long)count * (long)size;
+                Buffer.MemoryCopy(fromColumns[i + 1],
+                    (byte*)toColumns[(int)(op & 127)] + (nuint)destinationStart * size, bytes, bytes);
+            }
+            return;
+        }
+
         int[] ops = _ops;
 
         for (int i = 0; i < _nativeMoveEnd; i += 3)
