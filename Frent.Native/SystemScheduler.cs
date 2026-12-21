@@ -62,7 +62,7 @@ namespace Frent.Native
         private SystemGraphData* _graph;
         private int[] _serial = Array.Empty<int>(); // one-worker order (FIFO Kahn over the graph), built with it
         private int _generation;
-        private uint[] _lastVersion = new uint[8]; // per system: the world version when it last finished
+        private uint* _lastVersion;
 #if FRENT_SAFETY
         private readonly List<SystemAccessRecorder> _recorders = new List<SystemAccessRecorder>(); // per system (safety builds)
 #endif
@@ -109,13 +109,26 @@ namespace Frent.Native
                 if ((uint)desc.GetAfter(i).Index >= (uint)index) throw new ArgumentException("SystemDesc.After must name a system registered earlier.");
             if (index == _descCapacity)
             {
-                int cap = _descCapacity == 0 ? 8 : _descCapacity * 2;
-                _descs = (SystemDesc*)Mem.Realloc(_allocator, _descs, (long)_descCapacity * sizeof(SystemDesc),
-                    (long)cap * sizeof(SystemDesc), (long)index * sizeof(SystemDesc));
-                _extras = (SystemExtra**)Mem.Realloc(_allocator, _extras, (long)_descCapacity * sizeof(void*),
-                    (long)cap * sizeof(void*), (long)index * sizeof(void*));
+                int cap = _descCapacity == 0 ? 8 : checked(_descCapacity * 2);
+                var versions = (uint*)Mem.Alloc(_allocator, (long)cap * sizeof(uint));
+                try
+                {
+                    if (index != 0) Mem.Copy(versions, _lastVersion, (long)index * sizeof(uint));
+                    _descs = (SystemDesc*)Mem.Realloc(_allocator, _descs, (long)_descCapacity * sizeof(SystemDesc),
+                        (long)cap * sizeof(SystemDesc), (long)index * sizeof(SystemDesc));
+                    _extras = (SystemExtra**)Mem.Realloc(_allocator, _extras, (long)_descCapacity * sizeof(void*),
+                        (long)cap * sizeof(void*), (long)index * sizeof(void*));
+                }
+                catch
+                {
+                    Mem.Free(_allocator, versions, (long)cap * sizeof(uint));
+                    throw;
+                }
+                Mem.Free(_allocator, _lastVersion, (long)_descCapacity * sizeof(uint));
+                _lastVersion = versions;
                 _descCapacity = cap;
             }
+            _lastVersion[index] = 0;
             _descs[index] = desc;
             _ownsExtra.Add(extra == null);
             if (extra == null)
@@ -128,7 +141,6 @@ namespace Frent.Native
 #if FRENT_SAFETY
             _recorders.Add(new SystemAccessRecorder());
 #endif
-            if (index == _lastVersion.Length) Array.Resize(ref _lastVersion, index * 2);
             // a pipeline keeps each system's own buffer across rebuilds; a plain scheduler owns it
             _buffers.Add(extra->Own != null ? new EntityCommandBuffer(extra->Own) : EntityCommandBuffer.Create(_allocator));
             FreeGraph();
@@ -631,6 +643,8 @@ namespace Frent.Native
             _ownsExtra.Clear();
             Mem.Free(_allocator, _descs, (long)_descCapacity * sizeof(SystemDesc));
             _descs = null;
+            Mem.Free(_allocator, _lastVersion, (long)_descCapacity * sizeof(uint));
+            _lastVersion = null;
             _descCapacity = 0;
             _buffers.Clear();
             _systems.Clear();
