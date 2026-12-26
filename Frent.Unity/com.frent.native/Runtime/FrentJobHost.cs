@@ -30,6 +30,8 @@ namespace Frent.Native.UnityBridge
         }
 
         readonly Dictionary<NativeWorld, WorldJobs> worlds = new Dictionary<NativeWorld, WorldJobs>();
+        NativeWorld lastWorld; // most projects have one world, so most look-ups end here
+        WorldJobs lastJobs;
         readonly int mainThread = Thread.CurrentThread.ManagedThreadId;
         readonly ProfilerMarker completeMarker = new ProfilerMarker("Frent.CompleteJobs");
 
@@ -51,7 +53,8 @@ namespace Frent.Native.UnityBridge
         /// <summary>A job of <paramref name="world"/> was scheduled (main thread).</summary>
         internal void Add(in NativeWorld world, in ComponentAccess access, JobHandle job)
         {
-            if (!worlds.TryGetValue(world, out WorldJobs running))
+            WorldJobs running = JobsOf(in world);
+            if (running == null)
                 worlds.Add(world, running = new WorldJobs());
             if (running.Count == running.Jobs.Length)
             {
@@ -59,15 +62,29 @@ namespace Frent.Native.UnityBridge
                 if (running.Count > running.Jobs.Length / 2)
                     Array.Resize(ref running.Jobs, running.Jobs.Length * 2);
             }
-            running.Jobs[running.Count++] = new RunningJob { Handle = job, Access = access };
-            JobsRunning(world);
+            ref RunningJob slot = ref running.Jobs[running.Count++];
+            slot.Handle = job;
+            slot.Access = access;
+            if (running.Count == 1)
+                JobsRunning(world);
+        }
+
+        WorldJobs JobsOf(in NativeWorld world)
+        {
+            if (lastJobs != null && lastWorld == world)
+                return lastJobs;
+            if (!worlds.TryGetValue(world, out WorldJobs jobs))
+                return null;
+            lastWorld = world;
+            return lastJobs = jobs;
         }
 
         /// <summary>The jobs that a job with <paramref name="access"/> would have to wait for, as one handle.</summary>
         internal JobHandle GetDependency(in NativeWorld world, in ComponentAccess access)
         {
             JobHandle dependency = default;
-            if (!worlds.TryGetValue(world, out WorldJobs running))
+            WorldJobs running = JobsOf(in world);
+            if (running == null)
                 return dependency;
             for (int i = 0; i < running.Count; i++)
                 if (running.Jobs[i].Access.ConflictsWith(in access))
@@ -76,7 +93,7 @@ namespace Frent.Native.UnityBridge
         }
 
         /// <summary>Jobs of <paramref name="world"/> that were scheduled and not completed since.</summary>
-        internal int CountRunning(in NativeWorld world) => worlds.TryGetValue(world, out WorldJobs running) ? running.Count : 0;
+        internal int CountRunning(in NativeWorld world) => JobsOf(in world)?.Count ?? 0;
 
         protected override void Complete(NativeWorld world, in ComponentAccess access)
         {
@@ -84,7 +101,8 @@ namespace Frent.Native.UnityBridge
                 throw new InvalidOperationException(
                     "Frent: a NativeWorld was used outside the main thread while Unity jobs run on it, and Unity completes jobs " +
                     "on the main thread only. Call world.CompleteAllJobs() on the main thread first.");
-            if (!worlds.TryGetValue(world, out WorldJobs running))
+            WorldJobs running = JobsOf(in world);
+            if (running == null)
                 return;
             if (running.Count > 0)
             {
@@ -109,6 +127,8 @@ namespace Frent.Native.UnityBridge
         {
             FrentJobSafety.ReleaseWorld(in world); // throws, and the world stays, when a job this host does not know still uses it
             worlds.Remove(world);
+            lastWorld = default;
+            lastJobs = null;
             FrentWorlds.Remove(in world);
         }
 
