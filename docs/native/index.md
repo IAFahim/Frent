@@ -83,10 +83,8 @@ other.
 
 - Frent.Native targets `netstandard2.1`, `net8.0` and `net10.0` with no package dependencies. Its test suite passes on
   .NET.
-- The Unity package compiles against Unity's API shape, and its tests run on .NET against fakes of that API. Version 0.1
-  has run in a Unity 7 Editor and an IL2CPP player with Burst. The later changes (chunk batches, the
-  inline job payload, huge pages) and the `IJobEntity` generator have not yet run in Unity. [Unity](unity.md) lists what
-  still needs a Unity run.
+- The Unity package runs in Unity 7 with Burst: in the Editor and in IL2CPP and CoreCLR players on Linux.
+  [Unity](unity.md#what-was-tested-in-unity) lists what was tested and what was not.
 
 ## Pages
 

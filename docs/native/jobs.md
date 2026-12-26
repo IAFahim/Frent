@@ -305,15 +305,17 @@ The generator adds these members to the struct:
   buffers not passed by `in`).
 - `Run(world)` or `Run(query)`: the calling thread, with field changes copied back.
 - `ScheduleParallel(world)` or `ScheduleParallel(query)`, with optional `ScheduleOptions`: every core, blocks.
+  In Unity, `Run`, `Schedule` and `ScheduleParallel` use Unity's job system and return its `JobHandle`
+  ([Unity](unity.md#scheduling-jobs)).
 - `Prepare(query)`: returns a nested `ChunkJob : IChunkJob` with the component types and world version captured, for
-  `query.RunChunks`, `query.Schedule` or the Unity package's `ScheduleBurst`. A job with an `[EntityIndexInQuery]`
+  `query.RunChunks` or `query.Schedule`. A job with an `[EntityIndexInQuery]`
   parameter has `Prepare(query, int* entityIndexBases)` instead, with room for `query.UpdateChunkCache() + 1` ints.
 
 Generated jobs run within a few percent of hand-written loops ([Performance](performance.md#generated-jobs)). They have
 no change filters yet. A job cannot declare members named `Run`, `ScheduleParallel`, `Prepare`, `GetQueryDesc`,
 `CreateQuery`, `GetSystemDesc` or `ChunkJob`, and record structs are not supported.
 
-Diagnostics (all errors except FNJE016):
+Diagnostics (all errors except FNJE016 and FNJE017):
 
 | Id | Problem |
 |---|---|
@@ -332,6 +334,7 @@ Diagnostics (all errors except FNJE016):
 | FNJE014 | a `readonly struct` or `ref struct` job |
 | FNJE015 | the project does not allow unsafe code |
 | FNJE016 (warning) | a job field of a managed type: runs on .NET, but not under Burst |
+| FNJE017 (warning) | in Unity only: the job is private, so Unity cannot find it |
 
 ## Typed chunk jobs
 

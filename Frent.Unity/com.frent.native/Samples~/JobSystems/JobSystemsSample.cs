@@ -1,7 +1,5 @@
 using Frent.Native;
 using Frent.Native.UnityBridge;
-using Frent.Native.UnityBridge.Samples.JobSystems;
-using Unity.Jobs;
 using UnityEngine;
 
 namespace Frent.Native.UnityBridge.Samples.JobSystems
@@ -14,67 +12,45 @@ namespace Frent.Native.UnityBridge.Samples.JobSystems
 
     public struct SystemsLifetime { public float Seconds; }
 
-    public struct Integrate : IForEach<SystemsPosition, SystemsVelocity>
+    public partial struct Integrate : IJobEntity
     {
         public float DeltaTime;
 
-        public void Execute(ref SystemsPosition position, ref SystemsVelocity velocity)
+        void Execute(ref SystemsPosition position, in SystemsVelocity velocity)
         {
             position.X += velocity.X * DeltaTime;
             position.Y += velocity.Y * DeltaTime;
         }
     }
 
-    public struct Age : IForEach<SystemsLifetime>
+    public partial struct Age : IJobEntity
     {
         public float DeltaTime;
 
-        public void Execute(ref SystemsLifetime lifetime)
-        {
-            lifetime.Seconds -= DeltaTime;
-        }
+        void Execute(ref SystemsLifetime lifetime) => lifetime.Seconds -= DeltaTime;
     }
 
-    public unsafe struct DespawnExpiredOrFar : IChunkJob
+    public partial struct DespawnExpiredOrFar : IJobEntity
     {
         public float RadiusSquared;
-        public ComponentType PositionColumn;
-        public ComponentType LifetimeColumn;
         public EntityCommandBuffer.ParallelWriter Commands;
 
-        public void Execute(in ChunkView chunk, int chunkIndexInQuery)
+        void Execute(Entity entity, [ChunkIndexInQuery] int chunkIndex, in SystemsPosition p, in SystemsLifetime lifetime)
         {
-            ChunkView rows = chunk;
-            SystemsPosition* positions = rows.GetComponents<SystemsPosition>(PositionColumn);
-            SystemsLifetime* lifetimes = rows.GetComponents<SystemsLifetime>(LifetimeColumn);
-            // one buffer per Unity worker: no atomics while recording
-            EntityCommandBuffer.ParallelWriter commands = Commands.ForThread(rows.ThreadIndex);
-            for (int row = 0; row < rows.Count; row++)
-            {
-                SystemsPosition p = positions[row];
-                if (lifetimes[row].Seconds <= 0f || p.X * p.X + p.Y * p.Y > RadiusSquared)
-                    commands.DestroyEntity(chunkIndexInQuery, rows.Entities[row]);
-            }
+            if (lifetime.Seconds <= 0f || p.X * p.X + p.Y * p.Y > RadiusSquared)
+                Commands.DestroyEntity(chunkIndex, entity);
         }
     }
 
-    /// <summary>System 1: writes Position and Velocity (a ForEach writes every type it passes by ref).</summary>
+    /// <summary>System 1: writes Position.</summary>
     public struct MovementSystem : IFrentJobSystem
     {
         NativeQuery movers;
 
-        public static SystemDesc Access => default(SystemDesc).Write<SystemsPosition>().Write<SystemsVelocity>();
-
-        public void OnCreate(ref FrentSystemContext context)
-        {
-            movers = context.World.Query().With<SystemsPosition>().With<SystemsVelocity>().Build();
-        }
+        public void OnCreate(ref FrentSystemContext context) => movers = Integrate.CreateQuery(context.World);
 
         public JobHandle OnUpdate(ref FrentSystemContext context)
-        {
-            return movers.ScheduleForEach<Integrate, SystemsPosition, SystemsVelocity>(
-                new Integrate { DeltaTime = context.DeltaTime }, context.World, context.Dependency);
-        }
+            => new Integrate { DeltaTime = context.DeltaTime }.ScheduleParallel(movers, context.Dependency);
 
         public void OnDestroy(ref FrentSystemContext context) { }
     }
@@ -84,53 +60,31 @@ namespace Frent.Native.UnityBridge.Samples.JobSystems
     {
         NativeQuery aging;
 
-        public static SystemDesc Access => default(SystemDesc).Write<SystemsLifetime>();
-
-        public void OnCreate(ref FrentSystemContext context)
-        {
-            aging = context.World.Query().With<SystemsLifetime>().Build();
-        }
+        public void OnCreate(ref FrentSystemContext context) => aging = Age.CreateQuery(context.World);
 
         public JobHandle OnUpdate(ref FrentSystemContext context)
-        {
-            return aging.ScheduleForEach<Age, SystemsLifetime>(new Age { DeltaTime = context.DeltaTime }, context.World, context.Dependency);
-        }
+            => new Age { DeltaTime = context.DeltaTime }.ScheduleParallel(aging, context.Dependency);
 
         public void OnDestroy(ref FrentSystemContext context) { }
     }
 
     /// <summary>
-    /// System 3: reads Position and Lifetime, so the graph makes it depend on both systems above. It records destroys in its
-    /// command buffer; they apply at the sync point.
+    /// System 3: reads Position and Lifetime, so it waits for both systems above. It records destroys in its command buffer;
+    /// they apply at the sync point.
     /// </summary>
     public struct DespawnSystem : IFrentJobSystem
     {
         public float Radius;
         NativeQuery candidates;
-        ComponentType positionColumn;
-        ComponentType lifetimeColumn;
 
-        public static SystemDesc Access => default(SystemDesc).Read<SystemsPosition>().Read<SystemsLifetime>();
-
-        public void OnCreate(ref FrentSystemContext context)
-        {
-            candidates = context.World.Query().With<SystemsPosition>().With<SystemsLifetime>().Build();
-            positionColumn = ComponentType<SystemsPosition>.Value;
-            lifetimeColumn = ComponentType<SystemsLifetime>.Value;
-        }
+        public void OnCreate(ref FrentSystemContext context) => candidates = DespawnExpiredOrFar.CreateQuery(context.World);
 
         public JobHandle OnUpdate(ref FrentSystemContext context)
-        {
-            DespawnExpiredOrFar job = new DespawnExpiredOrFar
+            => new DespawnExpiredOrFar
             {
                 RadiusSquared = Radius * Radius,
-                PositionColumn = positionColumn,
-                LifetimeColumn = lifetimeColumn,
                 Commands = context.CommandBuffer.AsParallelWriter(),
-            };
-            // context.Access is the SystemDesc above: the job safety checks see exactly what the graph saw
-            return candidates.ScheduleBurst(job, context.World, context.Access, context.Dependency);
-        }
+            }.ScheduleParallel(candidates, context.Dependency);
 
         public void OnDestroy(ref FrentSystemContext context) { }
     }
@@ -154,10 +108,11 @@ namespace Frent.Native.UnityBridge.Samples.JobSystems
         {
             frentWorld.SyncPoint = FrentSyncPoint.EndOfFrame;
 
+            // the generator knows what each job reads and writes, and the group orders the systems by that
             FrentSystemGroup systems = frentWorld.Systems;
-            SystemId movement = systems.Add(new MovementSystem(), MovementSystem.Access);
-            SystemId aging = systems.Add(new AgingSystem(), AgingSystem.Access);
-            SystemId despawn = systems.Add(new DespawnSystem { Radius = despawnRadius }, DespawnSystem.Access);
+            SystemId movement = systems.Add(new MovementSystem(), Integrate.GetSystemDesc());
+            SystemId aging = systems.Add(new AgingSystem(), Age.GetSystemDesc());
+            SystemId despawn = systems.Add(new DespawnSystem { Radius = despawnRadius }, DespawnExpiredOrFar.GetSystemDesc());
             Debug.Log("Frent systems: Movement " + movement.Index + " and Aging " + aging.Index + " run together; Despawn "
                 + despawn.Index + " depends on " + systems.GetDependencies(despawn).Length + " systems.");
         }
@@ -165,8 +120,7 @@ namespace Frent.Native.UnityBridge.Samples.JobSystems
         void Update()
         {
             // Update runs after FrentWorldBehaviour.Update and before its LateUpdate: the world is quiet here.
-            ref NativeWorld world = ref frentWorld.World;
-            FrentJobSafety.CheckStructuralChange(world);
+            NativeWorld world = frentWorld.World;
             for (int i = 0; i < spawnPerFrame; i++, spawnedTotal++)
             {
                 float angle = spawnedTotal * 0.618034f * 6.2831855f;

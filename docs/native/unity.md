@@ -1,6 +1,21 @@
 # Unity
 
 <!-- on-this-page -->
+**On this page:**
+
+- [A world in a scene](#a-world-in-a-scene)
+- [Scheduling jobs](#scheduling-jobs)
+- [When jobs are done](#when-jobs-are-done)
+- [Systems](#systems)
+- [Beside Unity's Entities](#beside-unitys-entities)
+- [Frent worlds in the Editor](#frent-worlds-in-the-editor)
+- [Rules for job structs](#rules-for-job-structs)
+- [Job safety in the Editor](#job-safety-in-the-editor)
+- [Work items](#work-items)
+- [Memory](#memory)
+- [The source generator](#the-source-generator)
+- [What was tested in Unity](#what-was-tested-in-unity)
+- [Managed Frent in Unity](#managed-frent-in-unity)
 <!-- /on-this-page -->
 
 `com.frent.native` makes Frent.Native part of a Unity 7 project. Your jobs run on Unity's job system as Burst code, you
@@ -16,10 +31,67 @@ Add **Frent > Frent World** (`FrentWorldBehaviour`) to a GameObject. Other scrip
 `frentWorld.World`.
 
 <!-- snippet: ../UnitySamples/Movement.cs#usings -->
+```csharp
+using Frent.Native;
+using Frent.Native.UnityBridge;
+using Unity.Jobs;
+using UnityEngine;
+```
 
 <!-- snippet: ../UnitySamples/Movement.cs#jobs -->
+```csharp
+public struct Position { public float X, Y; }
+public struct Velocity { public float X, Y; }
+
+public partial struct Drift : IJobEntity
+{
+    public float DeltaTime;
+
+    void Execute(ref Position p, in Velocity v)
+    {
+        p.X += v.X * DeltaTime;
+        p.Y += v.Y * DeltaTime;
+    }
+}
+
+public partial struct DespawnFar : IJobEntity
+{
+    public float Radius;
+    public EntityCommandBuffer.ParallelWriter Commands;
+
+    void Execute(Entity entity, [ChunkIndexInQuery] int chunkIndex, in Position p)
+    {
+        if (p.X * p.X + p.Y * p.Y > Radius * Radius)
+            Commands.DestroyEntity(chunkIndex, entity);   // sort key: the chunk index
+    }
+}
+```
 
 <!-- snippet: ../UnitySamples/Movement.cs#behaviour -->
+```csharp
+public sealed class Mover : MonoBehaviour
+{
+    [SerializeField] public FrentWorldBehaviour frentWorld;   // assigned in the Inspector
+
+    void Start()
+    {
+        NativeWorld world = frentWorld.World;
+        for (int i = 0; i < 10000; i++)
+            world.CreateEntity(new Position(), new Velocity { X = 1 + i % 7, Y = 1 });
+    }
+
+    void Update()
+    {
+        NativeWorld world = frentWorld.World;
+        JobHandle moved = new Drift { DeltaTime = Time.deltaTime }.ScheduleParallel(world);
+        new DespawnFar
+        {
+            Radius = 500,
+            Commands = frentWorld.CreateCommandBufferPlayedBackAtSyncPoint().AsParallelWriter(),
+        }.ScheduleParallel(world, moved);   // the sync point completes both and plays the commands back
+    }
+}
+```
 
 Each frame goes like this:
 
@@ -40,6 +112,16 @@ Every job has Unity's three verbs. They take the query, or for an `IJobEntity` t
 wait for:
 
 <!-- snippet: ../UnitySamples/UnitySampleTests.cs#verbs -->
+```csharp
+NativeQuery movers = world.Query().With<Position>().With<Velocity>().Build();
+var drift = new Drift { DeltaTime = deltaTime };
+
+JobHandle first = drift.ScheduleParallel(movers);          // many chunks at the same time
+JobHandle second = drift.Schedule(movers, first);          // in order, on one worker
+drift.Run(movers);                                         // now, on the main thread (waits for both)
+
+new Damp { Factor = 0.5f }.ScheduleParallel(movers);       // an IForEach job: no type arguments
+```
 
 | Your struct | What it gets |
 |---|---|
@@ -49,8 +131,27 @@ wait for:
 | `struct : IChunkJob<T1..T6>` | one call per run of matching rows, with a span per type; schedule it over a typed query |
 
 <!-- snippet: ../UnitySamples/Movement.cs#chunk-job -->
+```csharp
+public unsafe struct SumX : IChunkJob
+{
+    public ComponentType PositionType;   // read on the main thread
+    public float Sum;
+
+    public void Execute(in ChunkView chunk, int chunkIndexInQuery)
+    {
+        Position* p = chunk.GetComponents<Position>(PositionType);
+        for (int row = 0; row < chunk.Count; row++)
+            Sum += p[row].X;
+    }
+}
+```
 
 <!-- snippet: ../UnitySamples/UnitySampleTests.cs#chunk-job-use -->
+```csharp
+var sum = new SumX { PositionType = ComponentType<Position>.Value };
+sum.RunByRef(movers, ComponentAccess.Read<Position>());    // one copy of the job sees every chunk in order
+float total = sum.Sum;
+```
 
 - You write no `[assembly: RegisterGenericJobType]` line and no `[BurstCompile]`. The package's source generator writes
   what Burst and IL2CPP need. Only a generic job struct needs a line for each version of it; a warning tells you which.
@@ -67,6 +168,13 @@ wait for:
 The world knows the Unity jobs that run on it, as an `EntityManager` does. The main thread never sees half-done work:
 
 <!-- snippet: ../UnitySamples/UnitySampleTests.cs#waiting -->
+```csharp
+new Drift { DeltaTime = 1f }.ScheduleParallel(movers);
+float x = world.GetComponent<Position>(entity).X;          // waits for the job, then reads
+
+new Drift { DeltaTime = 1f }.ScheduleParallel(movers);
+world.DestroyEntity(entity);                               // waits for every job of the world
+```
 
 - Reading or writing a component waits for the jobs that touch that component. A structural change, a command buffer
   playback and `world.Dispose()` wait for all of them.
@@ -75,8 +183,23 @@ The world knows the Unity jobs that run on it, as an `EntityManager` does. The m
 - Tell the world about a job of your own that uses a lookup:
 
 <!-- snippet: ../UnitySamples/Movement.cs#own-job -->
+```csharp
+public struct StopOne : IJob
+{
+    [global::Unity.Collections.LowLevel.Unsafe.NativeDisableUnsafePtrRestriction]
+    public ComponentLookup<Velocity> Velocities;
+    public Entity Target;
+    public void Execute() => Velocities[Target] = default;
+}
+```
 
 <!-- snippet: ../UnitySamples/UnitySampleTests.cs#own-job-use -->
+```csharp
+JobHandle stop = new StopOne { Velocities = world.GetComponentLookup<Velocity>(), Target = target }.Schedule();
+world.AddDependency(ComponentAccess.Write<Velocity>(), stop);           // now the world knows about it
+
+new Drift { DeltaTime = 1f }.ScheduleParallel(movers, movers.GetDependency());   // runs after StopOne
+```
 
 - Unity completes jobs on the main thread only. Another thread that touches the world while jobs run gets an exception.
 
@@ -86,8 +209,60 @@ An `IFrentJobSystem` is a struct with `OnCreate`, `OnUpdate` and `OnDestroy`. `O
 last handle.
 
 <!-- snippet: ../UnitySamples/Systems.cs#systems -->
+```csharp
+public struct MoveSystem : IFrentJobSystem
+{
+    NativeQuery movers;
+
+    public void OnCreate(ref FrentSystemContext c) => movers = Drift.CreateQuery(c.World);
+
+    public JobHandle OnUpdate(ref FrentSystemContext c)
+        => new Drift { DeltaTime = c.DeltaTime }.ScheduleParallel(movers, c.Dependency);
+
+    public void OnDestroy(ref FrentSystemContext c) { }
+}
+
+public struct AgeSystem : IFrentJobSystem
+{
+    NativeQuery aging;
+
+    public void OnCreate(ref FrentSystemContext c) => aging = CountDown.CreateQuery(c.World);
+
+    public JobHandle OnUpdate(ref FrentSystemContext c)
+        => new CountDown { DeltaTime = c.DeltaTime }.ScheduleParallel(aging, c.Dependency);
+
+    public void OnDestroy(ref FrentSystemContext c) { }
+}
+
+public struct DespawnSystem : IFrentJobSystem
+{
+    NativeQuery expiring;
+
+    public void OnCreate(ref FrentSystemContext c) => expiring = DestroyExpired.CreateQuery(c.World);
+
+    public JobHandle OnUpdate(ref FrentSystemContext c)
+        => new DestroyExpired { Commands = c.CommandBuffer.AsParallelWriter() }.ScheduleParallel(expiring, c.Dependency);
+
+    public void OnDestroy(ref FrentSystemContext c) { }
+}
+```
 
 <!-- snippet: ../UnitySamples/Systems.cs#register-systems -->
+```csharp
+public sealed class GameSystems : MonoBehaviour
+{
+    [SerializeField] public FrentWorldBehaviour frentWorld;
+
+    void Start()
+    {
+        FrentSystemGroup systems = frentWorld.Systems;
+        // the generator knows what each job reads and writes; the group orders the systems by that
+        systems.Add(new MoveSystem(), Drift.GetSystemDesc());
+        systems.Add(new AgeSystem(), CountDown.GetSystemDesc());              // independent of MoveSystem: runs beside it
+        systems.Add(new DespawnSystem(), DestroyExpired.GetSystemDesc());     // reads what AgeSystem writes: runs after it
+    }
+}
+```
 
 - Two systems conflict when one writes a type the other reads or writes. A conflicting pair runs in the order you added
   them, everything else at the same time ([Systems](systems.md) has the rules).
@@ -98,6 +273,22 @@ last handle.
 Without a `FrentWorldBehaviour`, drive the group yourself:
 
 <!-- snippet: ../UnitySamples/UnitySampleTests.cs#group-by-hand -->
+```csharp
+NativeWorld world = FrentWorlds.Create("Simulation");
+var systems = new FrentSystemGroup(world);
+systems.Add(new MoveSystem(), Drift.GetSystemDesc());
+world.CreateEntity(new Position(), new Velocity { X = 60 });
+
+for (int frame = 0; frame < 3; frame++)
+{
+    systems.Update(1f / 60f);            // every system schedules its jobs
+    systems.CompleteAndPlayBack();       // before the next Update, or it throws
+    world.IncrementVersion();
+}
+
+systems.Dispose();                       // before the world
+world.Dispose();                         // completes the jobs that still run on it
+```
 
 ## Beside Unity's Entities
 
@@ -106,8 +297,31 @@ gets a new version each frame, and is disposed with the ECS world. Your ECS syst
 their own:
 
 <!-- snippet: ../../Frent.Unity/com.frent.native/Tests/Entities/FrentEntitiesTests.cs#ecs-usings -->
+```csharp
+// Unity's names stay plain. Frent's get an alias where both libraries have one.
+using Frent.Native.UnityBridge;
+using FrentEntity = Frent.Native.Entity;
+using IFrentJobEntity = Frent.Native.IJobEntity;
+using NativeQuery = Frent.Native.NativeQuery;
+using NativeWorld = Frent.Native.NativeWorld;
+```
 
 <!-- snippet: ../../Frent.Unity/com.frent.native/Tests/Entities/FrentEntitiesTests.cs#ecs-system -->
+```csharp
+[DisableAutoCreation]
+public partial struct SpinUpSystem : ISystem
+{
+    NativeQuery spinning;
+
+    public void OnCreate(ref SystemState state) => spinning = state.World.GetOrCreateFrentWorld().Query().With<Spin>().Build();
+
+    public void OnUpdate(ref SystemState state)
+    {
+        SystemAPI.GetSingletonRW<FrentWorldSingleton>();
+        state.Dependency = new SpinUp { By = 1f }.ScheduleParallel(spinning, state.Dependency);
+    }
+}
+```
 
 - `SystemAPI.GetSingletonRW<FrentWorldSingleton>()` (or `GetSingleton` to only read) puts the Frent jobs of the systems
   before this one into `state.Dependency`, and yours into the next one's.
@@ -179,9 +393,15 @@ runs, so breakpoints in it work.
 
 ## What was tested in Unity
 
-UNITY_STATUS
+(being written)
 
 ## Managed Frent in Unity
 
 `Frent.Unity/com.frent.views` is a separate package that runs Burst jobs over a managed Frent `World`. Install it only
 if you use managed Frent. It has no safety integration yet.
+
+<!-- pager -->
+
+---
+
+Previous: [Saving and loading](serialization.md) · [All pages](index.md) · Next: [Performance](performance.md)

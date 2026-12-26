@@ -248,7 +248,7 @@ Command buffer record and playback, nanoseconds per command:
 ## In Unity
 
 `ScheduleForEach` and generated `IJobEntity` jobs, with and without the loops that `Frent.Native.Generator` writes for
-Burst ([how to turn it on](unity.md#the-source-generator-in-unity)). Unity 7000.0.0a22, an IL2CPP player with Burst on
+Burst ([the source generator](unity.md#the-source-generator)). Unity 7000.0.0a22, an IL2CPP player with Burst on
 Linux, an AMD Ryzen 5 8500G (6 cores, 12 threads), components of one `float3` unless the job says otherwise, nanoseconds
 per entity at 10,000 entities on one thread (`Frent.Unity/results/foreach-loops.md`):
 
@@ -295,7 +295,7 @@ The same loops against Unity's own Entities 7, with the same job as an `IJobEnti
 
 ### Version 0.1
 
-`Frent.Unity/README.md`, measured in a Unity 7 Editor and an IL2CPP player with Burst on, with version 0.1 of
+Measured in a Unity 7 Editor and an IL2CPP player with Burst on, with version 0.1 of
 `com.frent.native`: 1,000,000 entities with a 12-byte `Position` and a 12-byte `Velocity`, one thread.
 
 | Case | Time |
@@ -307,8 +307,8 @@ The same loops against Unity's own Entities 7, with the same job as an `IJobEnti
 | One `CreateEntity` under IL2CPP | 32 ns (13 ns on .NET) |
 
 Version 0.2 batches chunks per work item, drops the per-schedule allocation for job structs up to 224 bytes, passes
-ForEach columns as `[NoAlias]` pointers and puts chunk slabs on huge pages on Linux by default. Those changes have not
-been measured in Unity yet; [Unity](unity.md#what-still-needs-a-unity-run) lists what to measure.
+ForEach columns as `[NoAlias]` pointers and puts chunk slabs on huge pages on Linux by default. The "Before" column
+of the first table has them.
 
 <!-- pager -->
 

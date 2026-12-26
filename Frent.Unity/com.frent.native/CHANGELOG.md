@@ -9,6 +9,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Unity's verbs for every job: `job.ScheduleParallel(query, dependsOn)`, `Schedule` and `Run` (and `RunByRef` for chunk
+  jobs), without type arguments, for `IJobEntity`, `IForEach`, `IForEachWithEntity`, `IChunkJob` and typed chunk jobs. An
+  `IJobEntity` runs on Unity's job system instead of .NET threads.
+- No `RegisterGenericJobType` lines: the source generator writes them. Lines written by hand stay valid.
+- A Frent world knows the Unity jobs that run on it. Component reads and writes on the main thread wait for the jobs in the
+  way; structural changes, playback and `world.Dispose()` wait for all of them. `query.GetDependency()`,
+  `AddDependency` and `CompleteDependency`, as on Unity's `EntityQuery`, and the same on a world with a `ComponentAccess`.
+- Per-entity jobs with four to six components, and typed chunk jobs.
+- Per-entity jobs skip disabled rows, and every job skips chunks that the query's change filter rejects.
+- Lookup fields of a job count as access to their component type.
+- Warnings for code that compiles but would not run as Burst code: FNU001 (.NET threads), FNU002 (Unity cannot find the
+  job), FNU003 (a managed static read in a job).
+- Window > Entities > Frent Worlds, an Inspector for `FrentWorldBehaviour`, and Profiler markers for systems.
+- `FrentWorlds.Create` and `FrentWorlds.All`.
+- With the Entities package: `world.GetOrCreateFrentWorld()`, `FrentWorldSingleton`,
+  `CreateEndSimulationFrentCommandBuffer()` and transform conversions (`Frent.Native.Unity.Entities`).
+- `ToUnity()` and `ToFrent()` between Frent's and Unity's vector types.
 - `ScheduleForEach` runs a loop that Burst vectorizes for jobs that use `float3` or have an `if`, when
   `Frent.Native.Generator` is in the package (`build-plugins.sh native` puts it into `Runtime/Analyzers`). The job and its
   results stay the same. On one thread at 10,000 entities in a Unity 7 IL2CPP player, 29 of 32 test jobs are 1.4 to 5
@@ -31,6 +48,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Needs Unity 7 (it declared 2022.3, but was only ever run on 7).
+- A job that the sync point did not know about no longer throws there: the world knows it and completes it.
+- `FrentWorldBehaviour.CompleteAtSyncPoint` and `FrentUnityAllocator` are only needed in special cases.
+- The older `ScheduleBurst...` and `ScheduleForEach...` calls forward to the new ones.
 - No `TempJob` allocation and no `FreeJobBlockJob` per schedule when your job struct is at most 224 bytes: the query
   copy and the job travel inside the wrapper struct (`JobPayload`, 256 bytes inline), and the returned handle is the
   work's own. Larger job structs keep the `TempJob` block and its free job; `RunBurstSingleThreaded` always uses a block
@@ -45,6 +66,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- No compiler warnings in Unity 7, and statics behave without a domain reload.
 - The sync-point PlayMode test waits one frame after switching to `EndOfFrame`: Unity runs a player loop set during a
   frame from the next frame on, so the destroy it recorded in that frame played back at the next frame's `Update` and
   the test failed on Unity 7000.0.0a23. The test probe's `Entity` field is `[NonSerialized]` (Unity 7 warning UAC1001).

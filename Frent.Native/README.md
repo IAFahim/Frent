@@ -965,7 +965,7 @@ What the generator adds to the struct (static members use `ComponentType<T>.Valu
   each thread works on its own copy, field changes are not copied back.
 * `Prepare(query)` returns a nested `X.ChunkJob : IChunkJob` that holds a copy of the job plus the captured component
   types, world version and filter state. Hand it to any scheduler that runs chunk jobs: `query.RunChunks(ref chunkJob)`,
-  `chunkJob.Execute(query.GetChunk(i), i)` from your own parallel-for, or the Unity glue's `ScheduleBurst`. A job with an
+  `chunkJob.Execute(query.GetChunk(i), i)` from your own parallel-for. A job with an
   `[EntityIndexInQuery]` parameter has `Prepare(query, int* entityIndexBases)` instead: pass `query.UpdateChunkCache() + 1`
   ints that stay alive while the job runs (`Run` and `ScheduleParallel` allocate them from the world's allocator).
 * `ChunkJob.Execute` hoists one pointer per column per chunk and runs a plain indexed loop when every row of the chunk
@@ -978,7 +978,7 @@ What the generator adds to the struct (static members use `ComponentType<T>.Valu
 `Frent.Native.Perf/results-jobentity.md` compares generated jobs with the hand-written `ForEach`, `ForEachWithEntity`,
 `ScheduleParallelForEach` and a six-component `IChunkJob` loop: every ratio is within 0.94 to 1.03.
 
-Diagnostics (errors stop generation for that job; FNJE016 is a warning):
+Diagnostics (errors stop generation for that job; FNJE016 and FNJE017 are warnings):
 
 | Id | Problem |
 |---|---|
@@ -996,9 +996,10 @@ Diagnostics (errors stop generation for that job; FNJE016 is a warning):
 | FNJE013 | more than 16 types in one query list (the `QueryDesc` limit, so at most 16 component parameters) |
 | FNJE014 | a `readonly struct` or `ref struct` job |
 | FNJE015 | the project does not allow unsafe code |
-| FNJE016 | a job field of a managed type (runs on .NET, but not under Burst or the Unity glue) |
+| FNJE016 | a job field of a managed type (runs on .NET, but not in Unity) |
+| FNJE017 | in Unity only: the job is private, so Unity cannot find it |
 
-Limits: a job is found only when its base list names `IJobEntity` (not through a `using` alias), and record structs are
+Limits: a job is found only when its base list names `IJobEntity` (a `using` alias in the same file is followed, a `global using` alias is not), and record structs are
 not supported. The generated members are named `Run`, `ScheduleParallel`, `Prepare`, `GetQueryDesc`, `CreateQuery`,
 `GetSystemDesc` and `ChunkJob`, so the job cannot declare members with those names. There are no change filters on jobs
 yet. Generated jobs mark written columns with the world's current `GlobalVersion`, like `ForEach`.
@@ -1023,59 +1024,18 @@ yet. Generated jobs mark written columns with the world's current `GlobalVersion
   `NativeQuery.UpdateChunkCache()`, `ForEach`/`RunChunks`/`ScheduleParallel*`, `EntityCommandBuffer.Playback` and
   `SystemScheduler` (a managed class). `ScheduleParallel*` may also be called from inside a running system.
 
-## Using it from Unity with Burst (sketch)
+## Using it from Unity
 
-Before scheduling, refresh the query's flat chunk list on the main thread. The job then runs over chunk indices. The
-`ScheduleParallel` in this library uses its own .NET worker threads, so Unity code would schedule its own jobs as below.
+The package `com.frent.native` in [`Frent.Unity`](../Frent.Unity/README.md) runs the same job structs on Unity 7's job
+system with Burst: `job.ScheduleParallel(query, dependsOn)`, worlds that wait for their Unity jobs, safety checks in the
+Editor, and use beside Unity's Entities. The [Unity guide](../docs/native/unity.md) shows how.
 
-```csharp
-[BurstCompile]
-unsafe struct MoveJob : IJobParallelFor
-{
-    public NativeQuery Query;                          // blittable handle
-    public ComponentType Pos, Vel;
-    public ComponentLookup<Target> Targets;            // read-only random access
-    public EntityCommandBuffer.ParallelWriter Ecb;
-    public ComponentType Dead;
-    public float Dt;
-
-    public void Execute(int chunkIndex)
-    {
-        ChunkView chunk = Query.GetChunk(chunkIndex);
-        Position* p = chunk.GetComponents<Position>(Pos);
-        Velocity* v = chunk.GetComponents<Velocity>(Vel);
-        for (int i = 0; i < chunk.Count; i++)
-        {
-            p[i].X += v[i].X * Dt;
-            if (p[i].Y < -100) Ecb.AddComponent(chunkIndex, chunk.Entities[i], Dead);   // sortKey = chunk index
-            // or Ecb.ForThread(JobsUtility.ThreadIndex) for a per-thread buffer (index must be < ThreadSlotCount)
-        }
-        chunk.MarkChanged(Pos, Version);
-    }
-}
-
-// main thread (for example in SystemBase.OnUpdate)
-int chunks = query.UpdateChunkCache();
-var job = new MoveJob
-{
-    Query = query,
-    Pos = ComponentType<Position>.Value, Vel = ComponentType<Velocity>.Value, Dead = ComponentType<Dead>.Value,
-    Targets = world.GetComponentLookup<Target>(readOnly: true),
-    Ecb = ecb.AsParallelWriter(), Dt = deltaTime,
-};
-job.Schedule(chunks, 1).Complete();
-ecb.Playback(ref world);   // deterministic: direct commands first, then parallel ones stably sorted by sort key
-```
-
-To keep allocations under Unity's control, build a `NativeAllocator` from two `[BurstCompile]` static methods that call
-`UnsafeUtility.Malloc` and `UnsafeUtility.Free` with `Allocator.Persistent`. Get their function pointers with
-`BurstCompiler.CompileFunctionPointer` and pass the allocator to `NativeWorld.Create(capacity, allocator)` and
-`EntityCommandBuffer.Create(allocator)`. The `ComponentType` values must be registered before the jobs run, for example
-by reading `ComponentType<T>.Value` once on the main thread.
+To run Frent worlds on another engine's job system, derive from `HostJobSystem` and hand it to `HostJobSystem.Connect`. The
+world then asks your host to complete the jobs in the way before the main thread touches a component or changes the
+structure. The Unity package's `FrentJobHost` is the example.
 
 ## Not done yet
 
-* It has not been compiled or run under Unity or Burst. Burst compatibility follows the rules above but is unverified.
 * Job safety checks (Debug builds) have gaps, listed under [Job safety checks](#job-safety-checks-debug-builds): a
   write through a `ref` from `GetComponent<T>` or a `ChunkView` column pointer counts as a read (use
   `GetComponentForWrite<T>` for a checked write); the job-callable `ComponentType` overloads are not checked.
