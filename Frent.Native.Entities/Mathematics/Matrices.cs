@@ -169,6 +169,10 @@ namespace Unity.Mathematics
             c2 = m.c2.xyz;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float3x3 Scale(float3 s)
+            => new float3x3(new float3(s.x, 0f, 0f), new float3(0f, s.y, 0f), new float3(0f, 0f, s.z));
+
         public readonly bool Equals(float3x3 o) => c0.Equals(o.c0) && c1.Equals(o.c1) && c2.Equals(o.c2);
         public override readonly bool Equals(object? o) => o is float3x3 v && Equals(v);
         public override readonly int GetHashCode() => HashCode.Combine(c0, c1, c2);
@@ -338,5 +342,83 @@ namespace Unity.Mathematics
                 u1SqrtInv * MathF.Sin(b),
                 u1SqrtInv * MathF.Cos(b));
         }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct float3x4 : IEquatable<float3x4>
+    {
+        public float3 c0;
+        public float3 c1;
+        public float3 c2;
+        public float3 c3;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public float3x4(float3 c0, float3 c1, float3 c2, float3 c3)
+        {
+            this.c0 = c0;
+            this.c1 = c1;
+            this.c2 = c2;
+            this.c3 = c3;
+        }
+
+        public readonly bool Equals(float3x4 o) => c0.Equals(o.c0) && c1.Equals(o.c1) && c2.Equals(o.c2) && c3.Equals(o.c3);
+        public override readonly bool Equals(object? o) => o is float3x4 v && Equals(v);
+        public override readonly int GetHashCode() => HashCode.Combine(c0, c1, c2, c3);
+        public static bool operator ==(float3x4 a, float3x4 b) => a.Equals(b);
+        public static bool operator !=(float3x4 a, float3x4 b) => !a.Equals(b);
+    }
+
+    [StructLayout(LayoutKind.Sequential, Size = 2)]
+    public struct half : IEquatable<half>
+    {
+        public ushort value;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public half(float v) => value = BitConverter.HalfToUInt16Bits((Half)v);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static implicit operator float(half h) => (float)BitConverter.UInt16BitsToHalf(h.value);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static explicit operator half(float v) => new half(v);
+
+        public readonly bool Equals(half other) => value == other.value;
+        public override readonly bool Equals(object? obj) => obj is half o && Equals(o);
+        public override readonly int GetHashCode() => value;
+        public override readonly string ToString() => ((float)this).ToString();
+    }
+
+    [StructLayout(LayoutKind.Sequential, Size = 6)]
+    public struct half3 : IEquatable<half3>
+    {
+        public half x, y, z;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public half3(half x, half y, half z) { this.x = x; this.y = y; this.z = z; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public half3(float3 v) { x = new half(v.x); y = new half(v.y); z = new half(v.z); }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static implicit operator float3(half3 v) => new float3(v.x, v.y, v.z);
+
+        public readonly bool Equals(half3 o) => x.Equals(o.x) && y.Equals(o.y) && z.Equals(o.z);
+        public override readonly bool Equals(object? obj) => obj is half3 o && Equals(o);
+        public override readonly int GetHashCode() => HashCode.Combine(x, y, z);
+    }
+
+    [StructLayout(LayoutKind.Sequential, Size = 8)]
+    public struct half4 : IEquatable<half4>
+    {
+        public half x, y, z, w;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public half4(half x, half y, half z, half w) { this.x = x; this.y = y; this.z = z; this.w = w; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public half4(float4 v) { x = new half(v.x); y = new half(v.y); z = new half(v.z); w = new half(v.w); }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static implicit operator float4(half4 v) => new float4(v.x, v.y, v.z, v.w);
+
+        public readonly bool Equals(half4 o) => x.Equals(o.x) && y.Equals(o.y) && z.Equals(o.z) && w.Equals(o.w);
+        public override readonly bool Equals(object? obj) => obj is half4 o && Equals(o);
+        public override readonly int GetHashCode() => HashCode.Combine(x, y, z, w);
     }
 }

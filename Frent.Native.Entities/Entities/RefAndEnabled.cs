@@ -145,6 +145,37 @@ namespace Unity.Entities
 
         public bool IsValid => _words != null;
 
+        public bool this[int indexInChunk]
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => GetBit(indexInChunk);
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            set => SetBit(indexInChunk, value);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void SetBit(int indexInChunk, bool value)
+        {
+            int row = _baseRow + indexInChunk;
+            long* word = (long*)(_words + (row >> 6));
+            long bit = (long)(1UL << (row & 63));
+            long old = Volatile.Read(ref *word);
+            while (true)
+            {
+                bool isSet = (old & bit) != 0;
+                if (isSet == value) return;
+                long next = value ? (old | bit) : (old & ~bit);
+                if (Interlocked.CompareExchange(ref *word, next, old) == old) break;
+                old = Volatile.Read(ref *word);
+            }
+            if (_disabledCount != null)
+            {
+                if (value) Interlocked.Decrement(ref *_disabledCount);
+                else Interlocked.Increment(ref *_disabledCount);
+            }
+            if (_versionPtr != null) *_versionPtr = _version;
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool GetBit(int indexInChunk)
         {

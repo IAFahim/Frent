@@ -272,7 +272,7 @@ namespace Unity.Entities
             _requiredQueries[_requiredCount++] = query.Native._query;
         }
 
-        public void RequireForUpdate<T>() where T : unmanaged, IComponentData
+        public void RequireForUpdate<T>() where T : unmanaged
             => RequireForUpdate(GetEntityQuery(ComponentType.ReadOnly<T>()));
 
         internal void DisposeRequired()
@@ -298,6 +298,7 @@ namespace Unity.Entities
 
         public readonly EntityQuery GetEntityQuery(params ComponentType[] types) => EntityManager.CreateEntityQuery(types);
         public readonly EntityQuery GetEntityQuery(EntityQueryDesc desc) => EntityManager.CreateEntityQuery(desc);
+        public readonly EntityQuery GetEntityQuery(params EntityQueryDesc[] descs) => EntityManager.CreateEntityQuery(descs);
         public readonly EntityQuery GetEntityQuery(in QueryDesc desc) => EntityManager.CreateEntityQuery(in desc);
         public readonly EntityQuery GetEntityQuery(EntityQueryBuilder builder) => EntityManager.CreateEntityQuery(builder);
 
@@ -338,6 +339,21 @@ namespace Unity.Entities
 
         public void UpdateSystem(SystemHandle handle) => Runtime->ManagedWorld.UpdateSystemByHandle(handle);
 
+        public SystemHandle GetExistingUnmanagedSystem<T>() where T : unmanaged, ISystem
+            => Runtime->ManagedWorld.GetExistingSystem<T>();
+
+        public SystemHandle CreateUnmanagedSystem<T>() where T : unmanaged, ISystem
+            => Runtime->ManagedWorld.GetOrCreateSystem<T>();
+
+        public SystemHandle GetOrCreateUnmanagedSystem<T>() where T : unmanaged, ISystem
+            => Runtime->ManagedWorld.GetOrCreateSystem<T>();
+
+        public bool IsSystemValid(SystemHandle handle)
+            => Runtime != null && Runtime->ManagedWorld.IsSystemValid(handle);
+
+        public ref SystemState ResolveSystemStateRef(SystemHandle handle)
+            => ref Runtime->ManagedWorld.GetEntry(handle).State;
+
         public ref T GetUnsafeSystemRef<T>(SystemHandle handle) where T : unmanaged, ISystem
             => ref ((UnmanagedSystemEntry<T>)Runtime->ManagedWorld.GetEntry(handle)).Instance;
     }
@@ -347,10 +363,37 @@ namespace Unity.Entities
         public SystemHandle Handle;
         public Type SystemType = null!;
         public SystemState State;
+        public Entity SystemEntity;
         public bool Created;
         public abstract void Create();
         public abstract void Update();
         public abstract void Destroy();
+    }
+
+    internal static class SystemStartStopDispatch<T> where T : struct, ISystem
+    {
+        private delegate void LifecycleFn(ref T instance, ref SystemState state);
+        private static readonly LifecycleFn? s_start = Build(nameof(CallStart));
+        private static readonly LifecycleFn? s_stop = Build(nameof(CallStop));
+
+        private static void CallStart<TSys>(ref TSys instance, ref SystemState state) where TSys : struct, ISystem, ISystemStartStop
+            => instance.OnStartRunning(ref state);
+
+        private static void CallStop<TSys>(ref TSys instance, ref SystemState state) where TSys : struct, ISystem, ISystemStartStop
+            => instance.OnStopRunning(ref state);
+
+        private static LifecycleFn? Build(string methodName)
+        {
+            if (!typeof(ISystemStartStop).IsAssignableFrom(typeof(T))) return null;
+            MethodInfo m = typeof(SystemStartStopDispatch<T>).GetMethod(methodName, BindingFlags.NonPublic | BindingFlags.Static)!.MakeGenericMethod(typeof(T));
+            return (LifecycleFn)m.CreateDelegate(typeof(LifecycleFn));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Start(ref T instance, ref SystemState state) => s_start?.Invoke(ref instance, ref state);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Stop(ref T instance, ref SystemState state) => s_stop?.Invoke(ref instance, ref state);
     }
 
     internal sealed unsafe class UnmanagedSystemEntry<T> : SystemEntry where T : struct, ISystem
@@ -378,8 +421,24 @@ namespace Unity.Entities
 
         public override unsafe void Update()
         {
-            if (!State.ShouldRunSystem()) return;
             WorldRuntime* rt = State._runtime;
+            bool shouldRun = State.ShouldRunSystem();
+            bool wasRunning = State._wasRunning != 0;
+            if (!shouldRun)
+            {
+                if (wasRunning)
+                {
+                    State._wasRunning = 0;
+                    SystemState* prevStop = SystemStateContext.Current;
+                    fixed (SystemState* s = &State)
+                    {
+                        SystemStateContext.Current = s;
+                        try { SystemStartStopDispatch<T>.Stop(ref Instance, ref State); }
+                        finally { SystemStateContext.Current = prevStop; }
+                    }
+                }
+                return;
+            }
             rt->CurrentLastSystemVersion = State._lastSystemVersion;
             SystemState* prev = SystemStateContext.Current;
             fixed (SystemState* s = &State)
@@ -387,6 +446,11 @@ namespace Unity.Entities
                 SystemStateContext.Current = s;
                 try
                 {
+                    if (!wasRunning)
+                    {
+                        State._wasRunning = 1;
+                        SystemStartStopDispatch<T>.Start(ref Instance, ref State);
+                    }
                     Instance.OnUpdate(ref State);
                 }
                 finally
@@ -409,6 +473,11 @@ namespace Unity.Entities
                 SystemStateContext.Current = s;
                 try
                 {
+                    if (State._wasRunning != 0)
+                    {
+                        State._wasRunning = 0;
+                        SystemStartStopDispatch<T>.Stop(ref Instance, ref State);
+                    }
                     Instance.OnDestroy(ref State);
                 }
                 finally
@@ -429,7 +498,10 @@ namespace Unity.Entities
 
     public unsafe class ComponentSystemGroup
     {
-        internal World World = null!;
+        public World World { get; internal set; } = null!;
+        public EntityManager EntityManager => World.EntityManager;
+        protected EntityQuery GetEntityQuery(params ComponentType[] types) => EntityManager.CreateEntityQuery(types);
+        protected EntityQuery GetEntityQuery(EntityQueryDesc desc) => EntityManager.CreateEntityQuery(desc);
         internal readonly List<object> Items = new List<object>();
         internal bool NeedsSort = true;
         public bool EnableSystemSorting { get; set; } = true;
@@ -539,7 +611,11 @@ namespace Unity.Entities
             Items.AddRange(sorted);
         }
 
-        public virtual void Update()
+        protected virtual void OnCreate() { }
+
+        internal void InvokeOnCreate() => OnCreate();
+
+        protected virtual void OnUpdate()
         {
             if (PreEcbSlot >= 0) World.GetEcbBucket(PreEcbSlot).Playback(World.EntityManager);
             if (NeedsSort) SortSystems();
@@ -550,6 +626,8 @@ namespace Unity.Entities
             }
             if (PostEcbSlot >= 0) World.GetEcbBucket(PostEcbSlot).Playback(World.EntityManager);
         }
+
+        public virtual void Update() => OnUpdate();
     }
 
     public sealed class InitializationSystemGroup : ComponentSystemGroup
@@ -611,6 +689,38 @@ namespace Unity.Entities
         private readonly Dictionary<Type, ComponentSystemGroup> _groups = new Dictionary<Type, ComponentSystemGroup>();
         private readonly Dictionary<Type, EntityCommandBufferSystem> _ecbSystems = new Dictionary<Type, EntityCommandBufferSystem>();
         private readonly EcbBucket[] _ecbBuckets = new EcbBucket[EcbSlotCount];
+        private Dictionary<Entity, string>? _entityNames;
+        internal List<NativeQuery[]>? _multiQueries;
+
+        internal int RegisterMultiQuery(NativeQuery[] queries)
+        {
+            _multiQueries ??= new List<NativeQuery[]>();
+            _multiQueries.Add(queries);
+            return _multiQueries.Count;
+        }
+
+        internal NativeQuery[] GetMultiQuery(int slot) => _multiQueries![slot - 1];
+
+        internal string GetEntityName(Entity entity)
+            => _entityNames != null && _entityNames.TryGetValue(entity, out string? name) ? name : string.Empty;
+
+        internal void SetEntityName(Entity entity, string name)
+        {
+            _entityNames ??= new Dictionary<Entity, string>();
+            if (string.IsNullOrEmpty(name)) _entityNames.Remove(entity);
+            else _entityNames[entity] = name;
+        }
+
+        internal bool IsSystemValid(SystemHandle handle)
+            => _runtime != null && handle.Index > 0 && handle.Index <= _systems.Count && handle.WorldSeqNo == _runtime->SeqNo && _systems[handle.Index - 1].Created;
+
+        internal Entity GetOrCreateSystemEntity(SystemHandle handle)
+        {
+            SystemEntry e = GetEntry(handle);
+            if (e.SystemEntity == Entity.Null)
+                e.SystemEntity = EntityManager.CreateEntity();
+            return e.SystemEntity;
+        }
 
         public string Name { get; }
         public WorldFlags Flags { get; }
@@ -659,6 +769,7 @@ namespace Unity.Entities
         {
             var g = new T { World = this, PreEcbSlot = preEcb, PostEcbSlot = postEcb };
             _groups[typeof(T)] = g;
+            g.InvokeOnCreate();
             return g;
         }
 
@@ -678,6 +789,7 @@ namespace Unity.Entities
                 return (T)existing;
             var g = new T { World = this };
             _groups[typeof(T)] = g;
+            g.InvokeOnCreate();
             var inGroup = typeof(T).GetCustomAttribute<UpdateInGroupAttribute>();
             if (inGroup != null && _groups.TryGetValue(inGroup.GroupType, out ComponentSystemGroup? parent))
                 parent.AddSystemToUpdateList(g);
@@ -746,6 +858,66 @@ namespace Unity.Entities
             rt->Dispose();
             Mem.Free(alloc, rt, sizeof(WorldRuntime), 64);
             if (ReferenceEquals(DefaultGameObjectInjectionWorld, this)) DefaultGameObjectInjectionWorld = null;
+        }
+    }
+
+    public static class ChangeVersionUtility
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool DidChange(uint changeVersion, uint requiredVersion)
+            => (int)(changeVersion - requiredVersion) > 0;
+    }
+
+    public static class DefaultWorldInitialization
+    {
+        public static NativeList<SystemTypeIndex> GetAllSystemTypeIndices(WorldSystemFilterFlags filterFlags, bool requireExecuteAlways = false)
+        {
+            var list = new NativeList<SystemTypeIndex>(32, Allocator.Temp);
+            foreach (Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                Type[] types;
+                try { types = asm.GetTypes(); }
+                catch (ReflectionTypeLoadException ex)
+                {
+                    var nonNull = new List<Type>(ex.Types.Length);
+                    for (int k = 0; k < ex.Types.Length; k++) if (ex.Types[k] != null) nonNull.Add(ex.Types[k]!);
+                    types = nonNull.ToArray();
+                }
+                foreach (Type t in types)
+                {
+                    if (t == null || t.IsAbstract || t.ContainsGenericParameters) continue;
+                    if (t.GetCustomAttribute<DisableAutoCreationAttribute>() != null) continue;
+                    bool isSys = t.IsValueType && typeof(ISystem).IsAssignableFrom(t);
+                    bool isGrp = t.IsClass && typeof(ComponentSystemGroup).IsAssignableFrom(t);
+                    if (!isSys && !isGrp) continue;
+                    var filter = t.GetCustomAttribute<WorldSystemFilterAttribute>();
+                    if (filter != null && (filter.FilterFlags & filterFlags) == 0) continue;
+                    list.Add(TypeManager.GetSystemTypeIndex(t));
+                }
+            }
+            return list;
+        }
+
+        public static void AddSystemsToRootLevelSystemGroups(World world, IReadOnlyList<Type> systemTypes)
+        {
+            var methodGetSys = typeof(World).GetMethod(nameof(World.GetOrCreateSystem), Type.EmptyTypes)!;
+            var methodGetGrp = typeof(World).GetMethod(nameof(World.GetOrCreateSystemManaged), Type.EmptyTypes)!;
+            for (int i = 0; i < systemTypes.Count; i++)
+            {
+                Type t = systemTypes[i];
+                if (t.IsClass && typeof(ComponentSystemGroup).IsAssignableFrom(t))
+                {
+                    methodGetGrp.MakeGenericMethod(t).Invoke(world, null);
+                }
+                else if (t.IsValueType && typeof(ISystem).IsAssignableFrom(t))
+                {
+                    var handle = (SystemHandle)methodGetSys.MakeGenericMethod(t).Invoke(world, null)!;
+                    var inGroup = t.GetCustomAttribute<UpdateInGroupAttribute>();
+                    Type grpType = inGroup?.GroupType ?? typeof(SimulationSystemGroup);
+                    var grp = (ComponentSystemGroup)methodGetGrp.MakeGenericMethod(grpType).Invoke(world, null)!;
+                    grp.AddSystemToUpdateList(handle);
+                }
+            }
         }
     }
 }
