@@ -1949,8 +1949,17 @@ namespace Frent.Native
             if (w->QueryCount == w->QueryCapacity)
             {
                 int newCap = w->QueryCapacity * 2;
-                w->Queries = (QueryData**)Mem.Realloc(w->Allocator, w->Queries,
-                    (long)w->QueryCapacity * sizeof(void*), (long)newCap * sizeof(void*), (long)w->QueryCount * sizeof(void*));
+                try
+                {
+                    w->Queries = (QueryData**)Mem.Realloc(w->Allocator, w->Queries,
+                        (long)w->QueryCapacity * sizeof(void*), (long)newCap * sizeof(void*), (long)w->QueryCount * sizeof(void*));
+                }
+                catch (OutOfMemoryException)
+                {
+                    // The old table still owns its existing queries; the new one has not been published.
+                    Mem.Free(w->Allocator, q, q->BlockBytes, 64);
+                    throw;
+                }
                 w->QueryCapacity = newCap;
             }
             w->Queries[w->QueryCount++] = q;
@@ -1961,6 +1970,16 @@ namespace Frent.Native
         /// <summary>Allocates and initialises a query for a normalized description (not registered, no matches yet).</summary>
         public static QueryData* NewQuery(WorldData* w, in QueryDesc desc)
         {
+            bool ignore = (desc.Options & QueryOptions.IgnoreEnabledState) != 0;
+            if (!ignore)
+            {
+                // Validate before taking ownership of a native query block.
+                for (int i = 0; i < desc.DisabledCount; i++)
+                {
+                    int t = desc.GetDisabled(i);
+                    if (!IsEnableable(t)) throw new ArgumentException($"WithDisabled: {ComponentType.GetManagedType(t)?.Name ?? t.ToString()} is not enableable (IEnableableComponent).");
+                }
+            }
             int maxType = desc.MaxTypeIndex();
             // Prefab entities are left out unless the query names Prefab or asks for them (QueryOptions.IncludePrefab)
             bool excludePrefab = (desc.Options & QueryOptions.IncludePrefab) == 0 && !desc.Mentions(w->PrefabTypeIndex);
@@ -1975,7 +1994,6 @@ namespace Frent.Native
             q->All = m;
             q->None = m + words;
             q->Any = m + 2 * words;
-            bool ignore = (desc.Options & QueryOptions.IgnoreEnabledState) != 0;
             for (int i = 0; i < desc.AllCount; i++)
             {
                 int t = desc.GetAll(i);
@@ -1986,9 +2004,7 @@ namespace Frent.Native
             {
                 int t = desc.GetDisabled(i);
                 q->All[t >> 6] |= 1UL << (t & 63);
-                if (ignore) continue;
-                if (!IsEnableable(t)) throw new ArgumentException($"WithDisabled: {ComponentType.GetManagedType(t)?.Name ?? t.ToString()} is not enableable (IEnableableComponent).");
-                AddFilter(q, t, EnableOps.KindDisabled);
+                if (!ignore) AddFilter(q, t, EnableOps.KindDisabled);
             }
             for (int i = 0; i < desc.PresentCount; i++) { int t = desc.GetPresent(i); q->All[t >> 6] |= 1UL << (t & 63); }
             for (int i = 0; i < desc.NoneCount; i++)
