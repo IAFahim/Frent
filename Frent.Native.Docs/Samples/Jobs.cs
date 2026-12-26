@@ -25,7 +25,7 @@ namespace Frent.Native.Docs.Samples.Jobs
     #region chunk-job
     public unsafe struct MoveChunks : IChunkJob
     {
-        // Read ComponentType<T>.Value on the main thread and pass it in: job code reads no statics.
+        // Read ComponentType<T>.Value once on the main thread and pass it in, which saves a lookup per chunk.
         public ComponentType Position, Velocity;
         public float Dt;
         public uint Version;

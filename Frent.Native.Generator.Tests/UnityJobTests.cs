@@ -53,11 +53,11 @@ public struct T : IBufferElementData { public Entity Value; }
         public string[] Registered => Text.Split('\n').Where(l => l.StartsWith("[assembly: ")).Select(l => l.Replace("global::Unity.Jobs.", "").Replace("global::Frent.Native.UnityBridge.", "").Replace("global::Frent.Native.", "").Replace("global::", "")).ToArray();
     }
 
-    private static Result Run(string source, bool unity = true)
+    private static Result Run(string source, bool unity = true, bool allowUnsafe = true)
     {
         CSharpCompilation input = CSharpCompilation.Create("Game", new[] { CSharpSyntaxTree.ParseText(source, Harness.Parse(), path: "Game.cs") },
             unity ? s_unity.Value : Harness.References,
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true, optimizationLevel: OptimizationLevel.Release, nullableContextOptions: NullableContextOptions.Disable));
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: allowUnsafe, optimizationLevel: OptimizationLevel.Release, nullableContextOptions: NullableContextOptions.Disable));
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
             new[] { new JobEntityGenerator().AsSourceGenerator(), new ForEachKernelGenerator().AsSourceGenerator(), new UnityJobs().AsSourceGenerator(), new UnityLoad().AsSourceGenerator() },
             parseOptions: Harness.Parse(),
@@ -255,6 +255,10 @@ public struct X3 { public int I; }");
         Assert.That(Types(r), Is.EqualTo(new[] { "<Frent.Native.Entity>();", "<P>();", "<V>();", "<W>();", "<X1>();", "<X2>();", "<X3>();", "Chunk<Box>();", "Shared<Team>();" }));
         Assert.That(r.Analyzer, Is.Empty);
     }
+
+    [Test]
+    public void TypesAreRegisteredWithoutUnsafeCodeToo()
+        => Assert.That(Types(Run(Prelude + Main("world.CreateEntity(new P(), new V());"), allowUnsafe: false)), Is.EqualTo(new[] { "<P>();", "<V>();" }));
 
     [Test]
     public void AnIJobEntityRegistersItsTypes()

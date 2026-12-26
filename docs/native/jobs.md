@@ -67,7 +67,7 @@ use when you need the chunk itself: chunk components, shared values, the enabled
 ```csharp
 public unsafe struct MoveChunks : IChunkJob
 {
-    // Read ComponentType<T>.Value on the main thread and pass it in: job code reads no statics.
+    // Read ComponentType<T>.Value once on the main thread and pass it in, which saves a lookup per chunk.
     public ComponentType Position, Velocity;
     public float Dt;
     public uint Version;
@@ -86,7 +86,7 @@ public unsafe struct MoveChunks : IChunkJob
 }
 ```
 
-- Read `ComponentType<T>.Value` on the main thread and store it in a field. Job code must not read statics.
+- `ComponentType<T>.Value` works inside a job too, as Burst code in Unity as well. A field that holds it is a little faster.
 - A pointer write does not mark the column. Call `chunk.MarkChanged(type, version)` with a version you captured on the
   main thread.
 - `chunkIndexInQuery` is the chunk's index in the query's flat chunk list. It is the same whatever the number of

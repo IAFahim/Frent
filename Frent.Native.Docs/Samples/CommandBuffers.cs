@@ -21,7 +21,7 @@ namespace Frent.Native.Docs.Samples.CommandBuffers
             for (int i = start; i < end; i++)
             {
                 Entity piece = w.CreateEntity(i, Debris);                    // sort key: the item index
-                w.SetComponent(i, piece, Position, new Position { X = i });  // ComponentType overloads work in Burst
+                w.SetComponent(i, piece, Position, new Position { X = i });  // no lookup of the type per call
             }
         }
     }

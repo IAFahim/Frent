@@ -79,7 +79,7 @@ namespace Frent.Native.Generator
         {
             ISymbol? symbol = ctx.SemanticModel.GetSymbolInfo(ctx.Node, ct).Symbol;
             Compilation compilation = ctx.SemanticModel.Compilation;
-            if (symbol?.ContainingNamespace?.ToDisplayString() is not ("Frent.Native" or "Frent.Native.UnityBridge") || ForEachKernelGenerator.Target(compilation) != LoopTarget.Burst) return ImmutableArray<string>.Empty;
+            if (symbol?.ContainingNamespace?.ToDisplayString() is not ("Frent.Native" or "Frent.Native.UnityBridge") || !InUnity(compilation)) return ImmutableArray<string>.Empty;
             (ImmutableArray<ITypeSymbol> arguments, ImmutableArray<ITypeParameterSymbol> parameters) = symbol is IMethodSymbol method
                 ? (method.TypeArguments, method.TypeParameters) : (symbol.ContainingType.TypeArguments, symbol.ContainingType.TypeParameters);
             string name = symbol is IMethodSymbol ? symbol.Name : symbol.ContainingType.Name;
@@ -89,6 +89,9 @@ namespace Frent.Native.Generator
                     && t is { IsUnmanagedType: true, TypeKind: TypeKind.Struct } && !HasTypeParameter(t) && UnityJobInfo.Reachable(compilation, t))
                 .Select(t => kind + "<" + t.ToDisplayString(Full) + ">").ToImmutableArray();
         }
+
+        /// <summary>Registering a type needs no unsafe code, unlike everything else that is written for Unity.</summary>
+        private static bool InUnity(Compilation c) => c.GetTypeByMetadataName("Frent.Native.UnityBridge.FrentComponentTypes") != null && c.AssemblyName != "Frent.Native.Unity";
 
         private static bool HasTypeParameter(ITypeSymbol type)
         {
@@ -122,7 +125,7 @@ namespace Frent.Native.Generator
             Line(1, "[global::System.Runtime.CompilerServices.CompilerGenerated]");
             Line(1, "[global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]");
             if (systems.Length > 0) Line(1, "[global::Unity.Burst.BurstCompile]");
-            Line(1, "internal static unsafe class FrentLoad_" + Identifier(assembly));
+            Line(1, "internal static " + (systems.Length > 0 ? "unsafe " : "") + "class FrentLoad_" + Identifier(assembly));
             Line(1, "{");
             foreach (string a in OnLoad) Line(2, a);
             Line(2, "private static void Register()");

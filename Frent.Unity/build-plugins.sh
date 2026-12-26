@@ -67,8 +67,8 @@ check_stamp() {
   fi
   cur_src="$(compute_sources_hash "$1")"
   cur_dll="$(sha256sum "$2" | awk '{print $1}')"
-  exp_src="$(grep '^sources_hash=' "$3" | cut -d= -f2)"
-  exp_dll="$(grep '^dll_sha256=' "$3" | cut -d= -f2)"
+  exp_src="$(grep '^sources_hash=' "$3" | cut -d= -f2 | tr -d '\r')"
+  exp_dll="$(grep '^dll_sha256=' "$3" | cut -d= -f2 | tr -d '\r')"
   if [ "$cur_src" != "$exp_src" ]; then
     echo "$1 sources changed (expected $exp_src, got $cur_src); rerun Frent.Unity/build-plugins.sh native" >&2
     return 1

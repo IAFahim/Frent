@@ -60,7 +60,7 @@ public struct SpawnDebris : IParallelForJob
         for (int i = start; i < end; i++)
         {
             Entity piece = w.CreateEntity(i, Debris);                    // sort key: the item index
-            w.SetComponent(i, piece, Position, new Position { X = i });  // ComponentType overloads work in Burst
+            w.SetComponent(i, piece, Position, new Position { X = i });  // no lookup of the type per call
         }
     }
 }
@@ -86,8 +86,7 @@ ecb.Dispose();
 - **`ForThread(threadIndex)`** binds the writer to the thread's own buffer, which needs no atomic operations. Pass
   `chunk.ThreadIndex` in a chunk job or the `threadIndex` argument of an `IParallelForJob`. An index outside
   `0..ThreadSlotCount-1` gives an unbound writer that still works.
-- **Use the `ComponentType` overloads in jobs.** The generic overloads read `ComponentType<T>.Value`, a static field
-  that job code (and Burst) must not read.
+- **The `ComponentType` overloads are a little faster in jobs.** The generic overloads look the type up on every call.
 - **Complete first.** Every job that records into a buffer must be complete before you call `Playback`.
 
 ## What playback does
