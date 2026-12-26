@@ -19,7 +19,7 @@ internal static class VariadicHelpers
     internal static World.WorldArchetypeTableItem CreateArchetype(ArchetypeID archetypeID, World world, ComponentStorageRecord[] runners)
     {
         Archetype archetype = new Archetype(archetypeID, runners, false);
-        Archetype tempCreateArchetype = new Archetype(archetypeID, runners, true);
+        Archetype? tempCreateArchetype = Archetype.CreateEagerDeferredArchetype(archetype);
 
         world.ArchetypeAdded(archetype, tempCreateArchetype);
         return new World.WorldArchetypeTableItem(archetype, tempCreateArchetype);

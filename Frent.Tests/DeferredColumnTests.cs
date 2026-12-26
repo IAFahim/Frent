@@ -17,7 +17,8 @@ internal unsafe class DeferredColumnTests
         using var world = new World();
         var seed = runtime ? world.CreateFromObjects([11, "seed"]) : world.Create(11, "seed");
         var pair = world.WorldArchetypeTable[seed.Type.RawIndex];
-        var spill = pair.DeferredCreationArchetype;
+        var spill = pair.DeferredCreationArchetype
+            ?? throw new InvalidOperationException("Expected an eager mixed archetype.");
         var header = spill.Header;
         int scalar = header->FindColumn(Component<int>.ID.RawIndex);
         int label = header->FindColumn(Component<string>.ID.RawIndex);
@@ -70,7 +71,9 @@ internal unsafe class DeferredColumnTests
         var seed = world.Create(11, 22L, 33u);
         world.Create(true);
         var pair = world.WorldArchetypeTable[seed.Type.RawIndex];
-        var spill = pair.DeferredCreationArchetype;
+        Assert.That(pair.DeferredCreationArchetype, Is.Null);
+        var spill = world.EnsureDeferredCreationArchetype(pair.Archetype);
+        Assert.That(spill.Capacity, Is.Zero);
         var empty = spill.Components;
         var version = spill.Header->StructureVersion;
         if (direct)
