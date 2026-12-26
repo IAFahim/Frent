@@ -90,15 +90,6 @@ namespace Frent.Native
         {
             WorldData* w = world._data;
             if (w->Jobs == null || Volatile.Read(ref w->Jobs->InFlight) <= w->HostJobs) return;
-            bool managed = false;
-            CompleteOwn(w, access, ref managed);
-            if (!managed) SharedState.CompleteOwnJobs(w, access);
-        }
-
-        [BurstDiscard]
-        private static unsafe void CompleteOwn(WorldData* w, in ComponentAccess access, ref bool managed)
-        {
-            managed = true;
             JobSync.CompleteOwnConflicting(w, access);
         }
 

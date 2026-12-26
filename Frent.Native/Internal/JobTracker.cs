@@ -367,7 +367,7 @@ namespace Frent.Native
                 return;
             }
             if (w->HostJobs != 0) HostSync.CompleteAll(w);
-            CompleteAllOwn(w, t);
+            CompleteOwnConflicting(w, ComponentAccess.Everything);
         }
 
         private static void CompleteAllOwn(WorldData* w, JobTracker* t)
@@ -395,9 +395,18 @@ namespace Frent.Native
             CompleteOwnConflicting(w, access);
         }
 
-        /// <summary><see cref="CompleteConflicting"/> without the host's jobs.</summary>
+        /// <summary><see cref="CompleteConflicting"/> without the host's jobs. Burst code has managed code do it.</summary>
         public static void CompleteOwnConflicting(WorldData* w, in ComponentAccess access)
         {
+            bool managed = false;
+            CompleteOwnManaged(w, access, ref managed);
+            if (!managed && w->Jobs != null) SharedState.CompleteOwnJobs(w, access);
+        }
+
+        [BurstDiscard]
+        private static void CompleteOwnManaged(WorldData* w, in ComponentAccess access, ref bool managed)
+        {
+            managed = true;
             JobTracker* t = w->Jobs;
             if (t == null)
             {

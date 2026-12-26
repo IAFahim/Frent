@@ -87,13 +87,22 @@ namespace Frent.Native
             var sw = new SpinWait();
             while (Volatile.Read(ref word) != 0 || Interlocked.CompareExchange(ref word, 1, 0) != 0)
             {
-                // never Sleep(1): holders keep the lock for a few instructions, a 1 ms sleep would be a stall
-#if NETCOREAPP3_0_OR_GREATER
-                sw.SpinOnce(sleep1Threshold: -1);
-#else
-                if (sw.NextSpinWillYield) Thread.Yield(); else sw.SpinOnce();
+                Wait(ref sw);
+#if FRENT_BURST
+                Unity.Burst.Intrinsics.Common.Pause();
 #endif
             }
+        }
+
+        // never Sleep(1): holders keep the lock for a few instructions, a 1 ms sleep would be a stall
+        [BurstDiscard]
+        private static void Wait(ref SpinWait sw)
+        {
+#if NETCOREAPP3_0_OR_GREATER
+            sw.SpinOnce(sleep1Threshold: -1);
+#else
+            if (sw.NextSpinWillYield) Thread.Yield(); else sw.SpinOnce();
+#endif
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

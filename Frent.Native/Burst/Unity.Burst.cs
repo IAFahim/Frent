@@ -35,3 +35,11 @@ namespace Unity.Burst
         }
     }
 }
+
+namespace Unity.Burst.Intrinsics
+{
+    public static class Common
+    {
+        public static void Pause() => System.Threading.Thread.SpinWait(1);
+    }
+}
