@@ -29,6 +29,8 @@ partial class World
         ComponentStorageRecord[] components;
         Archetype inserted;
 
+        bool hasSparseComponent = !(!Component<T>.IsSparseComponent && true);
+
         if (AllowStructualChanges)
         {
             inserted = archetypes.Archetype;
@@ -42,7 +44,7 @@ partial class World
                 ref eloc,
                 out components,
                 out inserted);
-            DeferredCreationEntities.Push(id);
+            if (hasSparseComponent) DeferredCreationEntities.Push(id);
         }
 
         archetypeEntityRecord.Version = eloc.Version;
@@ -55,8 +57,6 @@ partial class World
             ref MemoryHelpers.GetSparseSet<T>(ref start)[id]
             : ref components.UnsafeArrayIndex(Archetype<T>.OfComponent<T>.Index).UnsafeIndex<T>(eloc.Index);
         ref1 = comp;
-
-        bool hasSparseComponent = !(!Component<T>.IsSparseComponent && true);
 
         if (hasSparseComponent)
         {

@@ -389,7 +389,7 @@ public partial class World : IDisposable
                 ref eloc,
                 out write,
                 out inserted);
-            DeferredCreationEntities.Push(id);
+            if (sourceLocation.HasFlag(EntityFlags.HasHadSparseComponents)) DeferredCreationEntities.Push(id);
         }
 
         Entity entity = new Entity(WorldID, eloc.Version, id);
@@ -872,7 +872,7 @@ public partial class World : IDisposable
                 ref eloc,
                 out _,
                 out inserted);
-            DeferredCreationEntities.Push(id);
+            if (hasSparseComponent) DeferredCreationEntities.Push(id);
         }
 
         archetypeEntityRecord.Version = eloc.Version;
