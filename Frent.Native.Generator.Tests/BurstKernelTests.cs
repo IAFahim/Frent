@@ -284,10 +284,11 @@ public struct Cell { public int3 Value; }
         Assert.That(text, Does.Contain("for (int i = 0; i < count * 3; i++)").And.Contain("[global::Unity.Burst.NoAlias] global::Pos* c1"), "every value alike: one flat loop");
         Assert.That(text, Does.Contain("RegisterGenericJobType(typeof(global::Frent.Native.UnityBridge.ForEachKernelJob<global::Job, ").And.Contain("BurstForEachKernels.Register<global::Job, "));
         text = Generate(Job(Bodies[1])).GeneratedText;
-        Assert.That(text, Does.Contain("int done = count & ~7;").And.Contain("0x492492u | (uint)(count >> 31)"), "Y differs: blocks of 8 rows");
+        Assert.That(text, Does.Contain("int done = count & ~7;").And.Contain("((0x492492u >> i) & 1) != 0"), "Y differs: blocks of 8 rows");
         text = Generate(Job("if (h.Value < 1f) h.Value = 1f;", "", "IForEach<Hp>", "ref Hp h")).GeneratedText;
         Assert.That(text, Does.Contain("for (int i = 0; i < count; i++)").And.Not.Contain(" * 1"));
-        Assert.That(text, Does.Contain("*(int*)&").And.Contain("count >> 31"), "a value that is only written sometimes");
+        Assert.That(text, Does.Contain("*(int*)&").And.Contain("(int)((ulong)c1 & 3)"), "a value that is only written sometimes");
+        Assert.That(Generate(Job("if (p.X < 0f) h.Value = 1f;", "", "IForEach<P, Hp>", "ref P p, ref Hp h")).GeneratedText, Does.Contain("(int)((ulong)c2 & 3)"), "also where values depend on each other");
         text = Generate(Job(Bodies[3])).GeneratedText;
         Assert.That(text, Does.Contain("for (int row = 0; row < count; row++, p1 += 3, p2 += 3)"), "values depend on each other: row by row");
         text = Generate(Job(Bodies[16])).GeneratedText;

@@ -67,7 +67,7 @@ namespace Frent.Native.Generator
                 loops.Add(indent + "{");
                 var body = new List<string>();
                 var names = new Dictionary<int, string>();
-                var stores = strand.Value.Select(s => $"{Pointer(s.Component)}[i] = {Stored(s.Root, s.Component, Scalar(s.Root, lanes, block, names, body), body)};").ToList();
+                var stores = strand.Value.Select(s => $"{Pointer(s.Component)}[i] = {Stored(Scalar(s.Root, lanes, block, names, body), KeepsOld(s.Root, s.Component, false), s.Component, body)};").ToList();
                 loops.AddRange(body.Concat(stores).Select(b => indent + "    " + b));
                 loops.Add(indent + "}");
                 loops.Add("}");
@@ -79,19 +79,33 @@ namespace Frent.Native.Generator
             return lines.ToArray();
         }
 
-        /// <summary>
-        /// "Write x where the condition holds, else what was there": Burst makes that a masked store, which AMD processors run
-        /// ten times slower than writing whole vectors. An exclusive or with 0 (<c>count >> 31</c>) hides the pattern.
-        /// </summary>
-        private string Stored(Node root, int component, string name, List<string> body)
+        /// <summary>The new value is, where some condition does not hold, what the component held.</summary>
+        private static bool KeepsOld(Node n, int component, bool chosen) => n.Kind switch
         {
-            bool KeepsOld(Node n) => n.Kind is "select" or "blend" && n.Args.Skip(n.Args.Length - 2).Any(a => a.Kind == "load" && a.Component == component || KeepsOld(a));
-            if (!KeepsOld(root)) return name;
-            string zero = ShareScalar("int", "count >> 31");
-            if (root.Type == SpecialType.System_Int32) return name + " ^ " + zero;
-            string bits = root.Type == SpecialType.System_Double ? "long" : "int", kept = "b" + (component + 1);
+            "load" => chosen && n.Component == component,
+            "select" => KeepsOld(n.Args[1], component, true) || KeepsOld(n.Args[2], component, true),
+            "blend" => n.Args.Any(a => KeepsOld(a, component, chosen)), // the same for every row: Burst makes that a plain blend
+            _ => false,
+        };
+
+        private static bool KeepsOld(Expr e, int component, bool chosen)
+            => e.Kind == Expr.NodeKind.Load ? chosen && e.Component == component
+                : e.Kind == Expr.NodeKind.Op && e.Text == "select" && (KeepsOld(e.Args[1], component, true) || KeepsOld(e.Args[2], component, true));
+
+        /// <summary>
+        /// <c>p = c ? x : p</c>: Burst writes that as a masked store, which AMD processors run ten times slower than a store of
+        /// the whole vector. An exclusive or with 0 hides it. The 0 is the low bits of a column's address (a multiple of 4),
+        /// because Burst would see through a constant.
+        /// </summary>
+        private string Stored(string name, bool keepsOld, int component, List<string> body)
+        {
+            SpecialType element = _p.Layouts[component]!.Element;
+            if (!keepsOld) return name;
+            string zero = ShareScalar("int", $"(int)((ulong)c{component + 1} & 3)");
+            if (element == SpecialType.System_Int32) return name + " ^ " + zero;
+            string bits = element == SpecialType.System_Double ? "long" : "int", kept = "b" + (component + 1);
             body.Add($"{bits} {kept} = *({bits}*)&{name} ^ {zero};");
-            return $"*({LaneEvaluator.Keyword(root.Type)}*)&{kept}";
+            return $"*({LaneEvaluator.Keyword(element)}*)&{kept}";
         }
 
         private static bool Alike(Node n, HashSet<int> seen)
@@ -115,10 +129,7 @@ namespace Frent.Native.Generator
                 ulong bits = 0;
                 for (int i = 0; i < block * lanes; i++)
                     if ((set & (1 << i % lanes)) != 0) bits |= 1ul << i;
-                // `count >> 31` is 0. It hides the bits from Burst, which would otherwise write out the 24 places of a small
-                // block one by one, each with its own branch, before it looks for vectors.
-                string places = block * lanes > 32 ? ShareScalar("ulong", $"0x{bits:x}ul | (uint)(count >> 31)") : ShareScalar("uint", $"0x{bits:x}u | (uint)(count >> 31)");
-                return Local("bool", $"(({places} >> i) & 1) != 0", "at" + set.ToString("x"), body);
+                return Local("bool", $"((0x{bits:x}{(block * lanes > 32 ? "ul" : "u")} >> i) & 1) != 0", "at" + set.ToString("x"), body);
             }
 
             string text;
@@ -161,7 +172,8 @@ namespace Frent.Native.Generator
             var stores = new List<string>();
             foreach (int c in touched)
                 if (_p.Results[c] is { } lanes)
-                    for (int i = 0; i < lanes.Length; i++) stores.Add($"{Pointer(c)}[{i}] = {Scalar(lanes[i], names, body)};");
+                    for (int i = 0; i < lanes.Length; i++)
+                        stores.Add($"{Pointer(c)}[{i}] = {Stored(Scalar(lanes[i], names, body), lanes.Length == 1 && KeepsOld(lanes[i], c, false), c, body)};");
             lines.AddRange(_setup);
             foreach (int c in touched)
                 lines.Add($"{LaneEvaluator.Keyword(_p.Layouts[c]!.Element)}* {Pointer(c)} = ({LaneEvaluator.Keyword(_p.Layouts[c]!.Element)}*)c{c + 1};");
