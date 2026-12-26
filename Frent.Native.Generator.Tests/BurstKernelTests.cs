@@ -288,7 +288,12 @@ public struct Cell { public int3 Value; }
         text = Generate(Job("if (h.Value < 1f) h.Value = 1f;", "", "IForEach<Hp>", "ref Hp h")).GeneratedText;
         Assert.That(text, Does.Contain("for (int i = 0; i < count; i++)").And.Not.Contain(" * 1"));
         Assert.That(text, Does.Contain("*(int*)&").And.Contain("(int)((ulong)c1 & 3)"), "a value that is only written sometimes");
-        Assert.That(Generate(Job("if (p.X < 0f) h.Value = 1f;", "", "IForEach<P, Hp>", "ref P p, ref Hp h")).GeneratedText, Does.Contain("(int)((ulong)c2 & 3)"), "also where values depend on each other");
+        text = Generate(Job("if (p.X < 0f) h.Value = 1f;", "", "IForEach<P, Hp>", "ref P p, ref Hp h")).GeneratedText;
+        Assert.That(text, Does.Contain("? -1 : 0) ^ "), "a choice between values that are there: on their bits");
+        text = Generate(Job("if (p.X < 0f) h.Value += 1f;", "", "IForEach<P, Hp>", "ref P p, ref Hp h")).GeneratedText;
+        Assert.That(text, Does.Contain("*(int*)&").And.Not.Contain("? -1 : 0) ^ "), "a choice with a computed value: hidden");
+        text = Generate(Job("p.Y = h.Value;", "", "IForEach<P, Hp>", "ref P p, ref Hp h")).GeneratedText;
+        Assert.That(text, Does.Not.Contain("int Rows("), "copies one value: Burst's own loop is as fast");
         text = Generate(Job(Bodies[3])).GeneratedText;
         Assert.That(text, Does.Contain("for (int row = 0; row < count; row++, p1 += 3, p2 += 3)"), "values depend on each other: row by row");
         text = Generate(Job(Bodies[16])).GeneratedText;

@@ -67,7 +67,7 @@ namespace Frent.Native.Generator
                 loops.Add(indent + "{");
                 var body = new List<string>();
                 var names = new Dictionary<int, string>();
-                var stores = strand.Value.Select(s => $"{Pointer(s.Component)}[i] = {Stored(Scalar(s.Root, lanes, block, names, body), KeepsOld(s.Root, s.Component, false), s.Component, body)};").ToList();
+                var stores = strand.Value.Select(s => $"{Pointer(s.Component)}[i] = {Stored(s.Root, s.Component, Scalar(s.Root, lanes, block, names, body), body)};").ToList();
                 loops.AddRange(body.Concat(stores).Select(b => indent + "    " + b));
                 loops.Add(indent + "}");
                 loops.Add("}");
@@ -92,20 +92,52 @@ namespace Frent.Native.Generator
             => e.Kind == Expr.NodeKind.Load ? chosen && e.Component == component
                 : e.Kind == Expr.NodeKind.Op && e.Text == "select" && (KeepsOld(e.Args[1], component, true) || KeepsOld(e.Args[2], component, true));
 
+        private string Stored(Node root, int component, string name, List<string> body) => KeepsOld(root, component, false) ? Hidden(name, component, body) : name;
+
         /// <summary>
-        /// <c>p = c ? x : p</c>: Burst writes that as a masked store, which AMD processors run ten times slower than a store of
-        /// the whole vector. An exclusive or with 0 hides it. The 0 is the low bits of a column's address (a multiple of 4),
-        /// because Burst would see through a constant.
+        /// <c>p = c ? x : p</c>: Burst writes that as a masked store, which AMD processors run up to ten times slower than a
+        /// store of the whole vector. An exclusive or with 0 hides it.
         /// </summary>
-        private string Stored(string name, bool keepsOld, int component, List<string> body)
+        private string Hidden(string name, int component, List<string> body)
         {
             SpecialType element = _p.Layouts[component]!.Element;
-            if (!keepsOld) return name;
-            string zero = ShareScalar("int", $"(int)((ulong)c{component + 1} & 3)");
-            if (element == SpecialType.System_Int32) return name + " ^ " + zero;
-            string bits = element == SpecialType.System_Double ? "long" : "int", kept = "b" + (component + 1);
-            body.Add($"{bits} {kept} = *({bits}*)&{name} ^ {zero};");
-            return $"*({LaneEvaluator.Keyword(element)}*)&{kept}";
+            if (element == SpecialType.System_Int32) return name + " ^ " + Zero();
+            string bits = Bits(element);
+            return $"*({LaneEvaluator.Keyword(element)}*)&" + Local(bits, $"*({bits}*)&{name} ^ {Zero()}", "k" + name, body);
+        }
+
+        /// <summary>The low bits of a column's address, which is a multiple of 4: Burst would see through a constant.</summary>
+        private string Zero() => ShareScalar("int", $"(int)((ulong)c{Touched()[0] + 1} & 3)");
+
+        private static string Bits(SpecialType element) => element == SpecialType.System_Double ? "long" : "int";
+
+        /// <summary>
+        /// The value for one place of a row whose other values may differ from it. Measured in Unity 7: a choice between values
+        /// that are already there is fastest on their bits (0.13 instead of 0.52 ns, and 0.31 instead of 0.45 for three values), and
+        /// one with a computed value is fastest as it is, hidden when it does not write the whole component.
+        /// </summary>
+        private string Stored(Expr value, int component, bool whole, Dictionary<int, string> names, List<string> body)
+        {
+            if (!KeepsOld(value, component, false)) return Scalar(value, names, body);
+            if (Copies(value)) return OnBits(value, names, body);
+            string name = Scalar(value, names, body);
+            return whole ? name : Hidden(name, component, body);
+        }
+
+        private static bool Copies(Expr e) => e.Kind != Expr.NodeKind.Op || e.Text == "select" && Copies(e.Args[1]) && Copies(e.Args[2]);
+
+        /// <summary><c>c ? x : y</c> as <c>y ^ ((x ^ y) &amp; mask)</c>. The 0 keeps Burst from turning it back into a choice.</summary>
+        private string OnBits(Expr e, Dictionary<int, string> names, List<string> body)
+        {
+            if (e.Kind != Expr.NodeKind.Op) return Scalar(e, names, body);
+            string bits = Bits(e.Type), condition = Scalar(e.Args[0], names, body), one = e.Type == SpecialType.System_Double ? "1L" : "1";
+            string mask = Local(bits, $"({condition} ? -{one} : 0) ^ {Zero()}", (bits == "long" ? "w" : "m") + condition, body);
+            string x = OnBits(e.Args[1], names, body), y = OnBits(e.Args[2], names, body), name = "n" + e.Id;
+            if (e.Type == SpecialType.System_Int32) return Local("int", $"{y} ^ (({x} ^ {y}) & {mask})", "b" + name, body);
+            x = Local(bits, $"*({bits}*)&{x}", "b" + x, body);
+            y = Local(bits, $"*({bits}*)&{y}", "b" + y, body);
+            Local(bits, $"{y} ^ (({x} ^ {y}) & {mask})", "k" + name, body);
+            return Local(LaneEvaluator.Keyword(e.Type), $"*({LaneEvaluator.Keyword(e.Type)}*)&k{name}", "f" + name, body);
         }
 
         private static bool Alike(Node n, HashSet<int> seen)
@@ -163,6 +195,8 @@ namespace Frent.Native.Generator
         {
             int[] touched = Touched();
             if (touched.Any(c => _p.Layouts[c]!.Lanes > MaxMixedLanes)) throw new NotVectorizable("a component has more than " + MaxMixedLanes + " values and they depend on each other");
+            int[] written = touched.Where(c => _p.Results[c] != null).ToArray();
+            if (written.All(c => Partly(c) && _p.Results[c]!.All(l => l.Kind != Expr.NodeKind.Op))) throw new NotVectorizable("it only copies some values of a row");
             var lines = new List<string>();
             Guards(touched, typeNames, lines);
             foreach (string b in _p.Bailouts.Distinct()) lines.Add($"if ({b}) return 0;");
@@ -172,8 +206,10 @@ namespace Frent.Native.Generator
             var stores = new List<string>();
             foreach (int c in touched)
                 if (_p.Results[c] is { } lanes)
-                    for (int i = 0; i < lanes.Length; i++)
-                        stores.Add($"{Pointer(c)}[{i}] = {Stored(Scalar(lanes[i], names, body), lanes.Length == 1 && KeepsOld(lanes[i], c, false), c, body)};");
+                {
+                    bool whole = lanes.Length > 1 && !Partly(c);
+                    stores.AddRange(lanes.Select((lane, i) => $"{Pointer(c)}[{i}] = {Stored(lane, c, whole, names, body)};"));
+                }
             lines.AddRange(_setup);
             foreach (int c in touched)
                 lines.Add($"{LaneEvaluator.Keyword(_p.Layouts[c]!.Element)}* {Pointer(c)} = ({LaneEvaluator.Keyword(_p.Layouts[c]!.Element)}*)c{c + 1};");
@@ -184,6 +220,10 @@ namespace Frent.Native.Generator
             lines.Add("return count;");
             return lines.ToArray();
         }
+
+        /// <summary>Whether some value of a component always stays what it was.</summary>
+        private bool Partly(int component)
+            => _p.Results[component]!.Where((l, i) => l.Kind == Expr.NodeKind.Load && l.Component == component && l.Lane == i).Any();
 
         private string Scalar(Expr e, Dictionary<int, string> names, List<string> body)
         {
