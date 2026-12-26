@@ -21,16 +21,20 @@ to:
 from:
                 if (Component<T>.IsSparseComponent)
                 {
-                    var row = sparse!.TryGet(id, out bool found);
-                    if (!found) goto NextEntity;
-                    c1 = ref row.Value;
+                    ref T sparseFirst = ref IRunner.InitSparse<T>(ref first, out Span<int> sparseArgArray);
+                    if (!((uint)id < (uint)sparseArgArray.Length)) goto NextEntity;
+                    int index = sparseArgArray[id];
+                    if (index < 0) goto NextEntity;
+                    c1 = ref Unsafe.Add(ref sparseFirst, index);
                 }
 to:
 |                if (Component<T$>.IsSparseComponent)
                 {
-                    var row = sparse$!.TryGet(id, out bool found);
-                    if (!found) goto NextEntity;
-                    c$ = ref row.Value;
+                    ref T$ sparseFirst$ = ref IRunner.InitSparse<T$>(ref first, out Span<int> sparseArgArray$);
+                    if (!((uint)id < (uint)sparseArgArray$.Length)) goto NextEntity;
+                    int index = sparseArgArray$[id];
+                    if (index < 0) goto NextEntity;
+                    c$ = ref Unsafe.Add(ref sparseFirst$, index);
                 }
 |
 from:
@@ -39,14 +43,31 @@ to:
 |        impl.AssertHasSparseComponent<T$>();
 |
 from:
-        var sparse = Component<T>.IsSparseComponent ? MemoryHelpers.GetSparseSet<T>(ref first) : null;
+            ref T sparseFirst = ref IRunner.InitSparse<T>(ref first, out Span<int> sparseArgArray);
 to:
-|        var sparse$ = Component<T$>.IsSparseComponent ? MemoryHelpers.GetSparseSet<T$>(ref first) : null;
+|            ref T$ sparseFirst$ = ref IRunner.InitSparse<T$>(ref first, out Span<int> sparseArgArray$);
 |
 from:
                 ref T c1 = ref archetype.GetComponentDataReference<T>();
 to:
 |                ref T$ c$ = ref archetype.GetComponentDataReference<T$>();
+|
+from:
+                    if (Component<T>.IsSparseComponent)
+                    {
+                        if (!((uint)id < (uint)sparseArgArray.Length)) goto NextEntity;
+                        int index = sparseArgArray[id];
+                        if (index < 0) goto NextEntity;
+                        c1 = ref Unsafe.Add(ref sparseFirst, index);
+                    }
+to:
+|                    if (Component<T$>.IsSparseComponent)
+                    {
+                        if (!((uint)id < (uint)sparseArgArray$.Length)) goto NextEntity;
+                        int index = sparseArgArray$[id];
+                        if (index < 0) goto NextEntity;
+                        c$ = ref Unsafe.Add(ref sparseFirst$, index);
+                    }
 |
 from:
 <T>
