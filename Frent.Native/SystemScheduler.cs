@@ -311,6 +311,7 @@ namespace Frent.Native
             Build();
             _world = world;
             _options = options;
+            if (HostSync.Running(world._data)) HostSync.CompleteAll(world._data); // systems run on other threads, where a host cannot complete its jobs
             RefreshQueries(world._data);
             _maxWorkers = !ThreadSupport.Available ? 1 : options.MaxThreads > 0 ? options.MaxThreads : Environment.ProcessorCount;
             int n = _systems.Count;

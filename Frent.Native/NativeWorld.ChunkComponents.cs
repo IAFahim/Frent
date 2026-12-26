@@ -45,6 +45,7 @@ namespace Frent.Native
         public readonly ref T GetChunkComponent<T>(Entity entity) where T : unmanaged
         {
             ComponentType type = ChunkComponentType<T>.Value;
+            if (HostSync.Running(_data)) HostSync.Read(_data, type.TypeIndex);
 #if FRENT_SAFETY
             SafetyRegistry.MainRead(_data, type.TypeIndex);
 #endif
@@ -58,6 +59,7 @@ namespace Frent.Native
         /// <summary>The value of <typeparamref name="T"/> in the entity's chunk, when the entity is alive and has it. Main thread.</summary>
         public readonly bool TryGetChunkComponent<T>(Entity entity, out T value) where T : unmanaged
         {
+            if (HostSync.Running(_data)) HostSync.Read(_data, ChunkComponentType<T>.Value.TypeIndex);
 #if FRENT_SAFETY
             SafetyRegistry.MainRead(_data, ChunkComponentType<T>.Value.TypeIndex);
 #endif

@@ -309,6 +309,8 @@ namespace Frent.Native
             _readOnly = readOnly;
             _typeIndex1 = TypedQueryChecks.Column<T1>();
             _off1 = 0; _col1 = 0;
+            if (HostSync.Running(query._world))
+                HostSync.Columns(query._world, readOnly, _typeIndex1);
             _cursor = new RunCursor(query);
         }
 
@@ -643,6 +645,8 @@ namespace Frent.Native
             _typeIndex2 = TypedQueryChecks.Column<T2>();
             _off1 = 0; _col1 = 0;
             _off2 = 0; _col2 = 0;
+            if (HostSync.Running(query._world))
+                HostSync.Columns(query._world, readOnly, _typeIndex1, _typeIndex2);
             _cursor = new RunCursor(query);
         }
 
@@ -995,6 +999,8 @@ namespace Frent.Native
             _off1 = 0; _col1 = 0;
             _off2 = 0; _col2 = 0;
             _off3 = 0; _col3 = 0;
+            if (HostSync.Running(query._world))
+                HostSync.Columns(query._world, readOnly, _typeIndex1, _typeIndex2, _typeIndex3);
             _cursor = new RunCursor(query);
         }
 
@@ -1365,6 +1371,8 @@ namespace Frent.Native
             _off2 = 0; _col2 = 0;
             _off3 = 0; _col3 = 0;
             _off4 = 0; _col4 = 0;
+            if (HostSync.Running(query._world))
+                HostSync.Columns(query._world, readOnly, _typeIndex1, _typeIndex2, _typeIndex3, _typeIndex4);
             _cursor = new RunCursor(query);
         }
 
@@ -1753,6 +1761,8 @@ namespace Frent.Native
             _off3 = 0; _col3 = 0;
             _off4 = 0; _col4 = 0;
             _off5 = 0; _col5 = 0;
+            if (HostSync.Running(query._world))
+                HostSync.Columns(query._world, readOnly, _typeIndex1, _typeIndex2, _typeIndex3, _typeIndex4, _typeIndex5);
             _cursor = new RunCursor(query);
         }
 
@@ -2159,6 +2169,8 @@ namespace Frent.Native
             _off4 = 0; _col4 = 0;
             _off5 = 0; _col5 = 0;
             _off6 = 0; _col6 = 0;
+            if (HostSync.Running(query._world))
+                HostSync.Columns(query._world, readOnly, _typeIndex1, _typeIndex2, _typeIndex3, _typeIndex4, _typeIndex5, _typeIndex6);
             _cursor = new RunCursor(query);
         }
 

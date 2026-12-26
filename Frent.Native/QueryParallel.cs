@@ -61,6 +61,7 @@ namespace Frent.Native
         /// </summary>
         public readonly void ScheduleParallel<TJob>(TJob job, in ScheduleOptions options) where TJob : struct, IChunkJob
         {
+            if (HostSync.Running(_world)) HostSync.Chunks(_world, _query);
 #if FRENT_SAFETY
             SafetyRegistry.MainRun(_world, _query, 0, 0, 0, 0, ref job);
 #endif

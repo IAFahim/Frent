@@ -9,7 +9,7 @@ namespace Frent.Native
     /// main-thread only. <see cref="Exists"/> and the <see cref="ComponentType"/>-based accessors are job-callable;
     /// the generic accessors read <see cref="ComponentType{T}"/> (a managed static) and are therefore main-thread / .NET only.
     /// </summary>
-    public unsafe partial struct NativeWorld : IDisposable
+    public unsafe partial struct NativeWorld : IDisposable, IEquatable<NativeWorld>
     {
         internal WorldData* _data;
 
@@ -25,6 +25,17 @@ namespace Frent.Native
 
         /// <summary>True until <see cref="Dispose"/> is called on this handle.</summary>
         public readonly bool IsCreated => _data != null;
+
+        /// <summary>True when both handles mean the same world.</summary>
+        public readonly bool Equals(NativeWorld other) => _data == other._data;
+        /// <inheritdoc/>
+        public override readonly bool Equals(object? obj) => obj is NativeWorld other && Equals(other);
+        /// <inheritdoc/>
+        public override readonly int GetHashCode() => ((IntPtr)_data).GetHashCode();
+        /// <summary>True when both handles mean the same world.</summary>
+        public static bool operator ==(NativeWorld a, NativeWorld b) => a._data == b._data;
+        /// <summary>True when the handles mean different worlds.</summary>
+        public static bool operator !=(NativeWorld a, NativeWorld b) => a._data != b._data;
 
         /// <summary>Number of live entities.</summary>
         public readonly int EntityCount => _data->EntityCount;
@@ -245,6 +256,7 @@ namespace Frent.Native
             if (t.IsBuffer) ThrowBufferAccess();
             if (t.IsShared) SharedOps.ThrowSharedAccess(); // GetSharedComponent<T>
             int ti = t.TypeIndex;
+            if (HostSync.Running(w)) HostSync.Read(w, ti);
 #if FRENT_SAFETY
             SafetyRegistry.MainRead(w, ti); // the ref may be written: only SetComponent is checked as a write
 #endif
@@ -267,6 +279,7 @@ namespace Frent.Native
             ComponentType t = ComponentType<T>.Value;
             if (t.IsBuffer) ThrowBufferAccess();
             if (t.IsShared) SharedOps.ThrowSharedAccess();
+            if (HostSync.Running(w)) HostSync.Write(w, t.TypeIndex);
 #if FRENT_SAFETY
             SafetyRegistry.MainWrite(w, t.TypeIndex);
 #endif
@@ -281,6 +294,7 @@ namespace Frent.Native
         {
             if (ComponentType<T>.Value.IsBuffer) ThrowBufferAccess();
             if (ComponentType<T>.Value.IsShared) SharedOps.ThrowSharedAccess(); // GetSharedComponent<T>
+            if (HostSync.Running(_data)) HostSync.Read(_data, ComponentType<T>.Value.TypeIndex);
 #if FRENT_SAFETY
             SafetyRegistry.MainRead(_data, ComponentType<T>.Value.TypeIndex);
 #endif
@@ -303,6 +317,7 @@ namespace Frent.Native
             ComponentType t = ComponentType<T>.Value;
             if (t.IsBuffer) ThrowBufferAccess();
             if (t.IsShared) SharedOps.ThrowSharedAccess(); // SetSharedComponent<T>
+            if (HostSync.Running(w)) HostSync.Write(w, t.TypeIndex);
 #if FRENT_SAFETY
             SafetyRegistry.MainWrite(w, t.TypeIndex);
 #endif
@@ -337,6 +352,7 @@ namespace Frent.Native
         /// <summary>True when the entity's <typeparamref name="T"/> is enabled (see <see cref="IsComponentEnabled(Entity, ComponentType)"/>).</summary>
         public readonly bool IsComponentEnabled<T>(Entity entity) where T : unmanaged
         {
+            if (HostSync.Running(_data)) HostSync.Read(_data, ComponentType<T>.Value.TypeIndex);
 #if FRENT_SAFETY
             SafetyRegistry.MainRead(_data, ComponentType<T>.Value.TypeIndex);
 #endif

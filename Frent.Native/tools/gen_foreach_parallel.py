@@ -140,6 +140,7 @@ for withEntity in (False, True):
         for i in range(1, n+1):
             w(f"            if (t{i}.IsBuffer != ParamKind<T{i}>.IsBuffer) ForEachArg.Check<T{i}>(t{i});")
         writes = ", ".join([f"t{i}.TypeIndex" for i in range(1, n+1)] + ["0"] * ((4 if n <= 4 else 6) - n))
+        w(f"            if (HostSync.Running(_world)) HostSync.Run(_world, _query, {', '.join(f't{i}.TypeIndex' for i in range(1, n+1))});")
         w("#if FRENT_SAFETY")
         w(f"            SafetyRegistry.MainRun(_world, _query, {writes}, ref job);")
         w("#endif")

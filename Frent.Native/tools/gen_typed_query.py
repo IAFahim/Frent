@@ -299,6 +299,8 @@ for n in range(1, N + 1):
         w(f"            _typeIndex{i} = TypedQueryChecks.Column<T{i}>();")
     for i in range(1, n + 1):
         w(f"            _off{i} = 0; _col{i} = 0;")
+    w("            if (HostSync.Running(query._world))")
+    w(f"                HostSync.Columns(query._world, readOnly, {', '.join(f'_typeIndex{i}' for i in range(1, n + 1))});")
     w("            _cursor = new RunCursor(query);")
     w("        }")
     w("")
