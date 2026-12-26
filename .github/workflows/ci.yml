@@ -36,3 +36,39 @@ jobs:
           for seed in 0 1 42 1729; do
             dotnet Frent.Fuzzing/bin/Release/net10.0/Frent.Fuzzing.dll "$seed" 200
           done
+
+  verify-native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build native libraries and generator
+        run: |
+          dotnet build Frent.Native/Frent.Native.csproj -c Release -warnaserror
+          dotnet build Frent.Native.Entities/Frent.Native.Entities.csproj -c Release -warnaserror
+          dotnet build Frent.Native.Entities.Generator/Frent.Native.Entities.Generator.csproj -c Release -warnaserror
+      - name: Check native Unity plugin stamp
+        run: bash Frent.Unity/build-plugins.sh --check native
+      - name: Run Frent.Native tests (Release and Debug)
+        run: |
+          dotnet test Frent.Native.Tests/Frent.Native.Tests.csproj -c Release -- RunConfiguration.TreatNoTestsAsError=true
+          dotnet test Frent.Native.Tests/Frent.Native.Tests.csproj -c Debug -- RunConfiguration.TreatNoTestsAsError=true
+      - name: Run generator and Entities compatibility tests
+        run: |
+          dotnet test Frent.Native.Generator.Tests/Frent.Native.Generator.Tests.csproj -c Release -- RunConfiguration.TreatNoTestsAsError=true
+          dotnet test Frent.Native.Entities.Tests/Frent.Native.Entities.Tests.csproj -c Release -- RunConfiguration.TreatNoTestsAsError=true
+      - name: Run documentation sample tests
+        env:
+          DOTNET_ROLL_FORWARD: Major
+        run: |
+          dotnet test Frent.Native.Docs/Samples/Samples.csproj -c Release -- RunConfiguration.TreatNoTestsAsError=true
+          dotnet test Frent.Native.Docs/EntitiesSamples/EntitiesSamples.csproj -c Release -- RunConfiguration.TreatNoTestsAsError=true
+          dotnet run --project Frent.Native.Docs/UnitySamples/UnitySamples.csproj -c Release -p:UnityCollectionsChecks=true
+          dotnet run --project Frent.Native.Docs/UnitySamples/UnitySamples.csproj -c Release -p:UnityCollectionsChecks=false
+      - name: Run Unity CompileCheck and smoke tests
+        run: |
+          bash Frent.Unity/CompileCheck/build.sh compile
+          bash Frent.Unity/CompileCheck/build.sh smoke

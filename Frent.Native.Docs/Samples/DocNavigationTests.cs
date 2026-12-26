@@ -118,12 +118,17 @@ public class DocNavigationTests
             sb.Append("  items:\n");
             foreach (var page in section)
             {
-                sb.Append("  - name: ").Append(Title(page.File)).Append('\n');
+                sb.Append("  - name: ").Append(YamlScalar(Title(page.File))).Append('\n');
                 sb.Append("    href: ").Append(page.File).Append('\n');
             }
         }
         return sb.ToString();
     }
+
+    static string YamlScalar(string value)
+        => value.Contains(": ") || value.StartsWith('"') || value.StartsWith('\'')
+            ? "\"" + value.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\""
+            : value;
 
     static string ReplaceList(string text, string prefix)
     {
