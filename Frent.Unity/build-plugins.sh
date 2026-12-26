@@ -30,8 +30,9 @@ views_dlls=(Frent.dll CommunityToolkit.HighPerformance.dll Microsoft.Bcl.AsyncIn
 
 compute_native_sources_hash() {
   (
+    export LC_ALL=C
     cd "$repo"
-    LC_ALL=C find Frent.Native -type f \( -name '*.cs' -o -name '*.csproj' \) ! -path '*/bin/*' ! -path '*/obj/*' | sort | while IFS= read -r f; do
+    find Frent.Native -type f \( -name '*.cs' -o -name '*.csproj' \) ! -path '*/bin/*' ! -path '*/obj/*' | sort | while IFS= read -r f; do
       printf '%s\n' "$f"
       tr -d '\r' < "$f"
       printf '\0'
