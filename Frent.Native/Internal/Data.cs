@@ -200,6 +200,7 @@ namespace Frent.Native
         public int FreeCount;
         public int FreeStackCapacity;
         public int EntityCount;
+        public int HostJobs;             // 1 while jobs of the host engine may run (HostJobSystem); in the first cache line, read by every component access
 
         // chunk table + free pool
         public ChunkSlot* ChunkTable;

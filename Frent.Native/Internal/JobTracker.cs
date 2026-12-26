@@ -43,7 +43,7 @@ namespace Frent.Native
     /// </summary>
     internal unsafe struct JobTracker
     {
-        public int InFlight;          // world jobs scheduled and not finished (decremented by the finishing thread), plus Host
+        public int InFlight;          // world jobs scheduled and not finished (decremented by the finishing thread), plus WorldData.HostJobs
         public int Lock;              // native spin lock over everything below except the safe-type cache
         public long RegisterEpoch;    // bumped by every registration
         public WorldData* World;
@@ -66,9 +66,7 @@ namespace Frent.Native
         public int SafeWords;
         public long SafeEpoch;
 
-        // main thread: the engine's jobs (HostJobSystem)
-        public int Host;              // 1 while host jobs may run on the world; counted once in InFlight
-        public int HostSeen;          // 1 once a host ever announced a job (it hears about the dispose)
+        public int HostSeen;          // main thread: 1 once a host ever announced a job (it hears about the dispose)
     }
 
     /// <summary>Dependency tracking and selective structural-change synchronisation for one world's jobs.</summary>
@@ -113,7 +111,7 @@ namespace Frent.Native
             if (t == null) return;
             if (t->HostSeen != 0)
             {
-                if (t->Host != 0) HostSync.CompleteAll(w); // throws, with the world untouched, when the host cannot complete them here
+                if (w->HostJobs != 0) HostSync.CompleteAll(w); // throws, with the world untouched, when the host cannot complete them here
                 HostJobSystem.Current?.WorldDisposing(new NativeWorld(w));
             }
             WaitAll(t);
@@ -141,7 +139,7 @@ namespace Frent.Native
         public static JobHandle Schedule(WorldData* w, JobItem? item, in ComponentAccess access, QueryData* query, JobHandle dependsOn)
         {
             JobTracker* t = GetOrCreate(w);
-            if (t->Host != 0) HostSync.BeforeOwnJob(w, access, query);
+            if (w->HostJobs != 0) HostSync.BeforeOwnJob(w, access, query);
             bool everything = access.IsEverything;
             int maxType = access.MaxTypeIndex();
             JobHandle h;
@@ -368,7 +366,7 @@ namespace Frent.Native
 #endif
                 return;
             }
-            if (t->Host != 0) HostSync.CompleteAll(w);
+            if (w->HostJobs != 0) HostSync.CompleteAll(w);
             CompleteAllOwn(w, t);
         }
 

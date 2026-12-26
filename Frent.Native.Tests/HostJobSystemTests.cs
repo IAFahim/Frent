@@ -162,6 +162,17 @@ public unsafe class HostJobSystemTests : WorldTest
     }
 
     [Test]
+    public void AWatchedWorldTellsTheHostOfItsDisposeWithoutAnyJob()
+    {
+        NativeWorld watched = NativeWorld.Create(), other = NativeWorld.Create(), copy = watched;
+        HostJobSystem.Watch(watched);
+        Assert.That(HostJobSystem.HasJobs(watched), Is.False);
+        other.Dispose();
+        watched.Dispose();
+        Assert.That(_host.Disposed, Is.EqualTo(new[] { copy }));
+    }
+
+    [Test]
     public void AHostThatCannotCompleteItsJobsKeepsTheWorldIntact()
     {
         int entities = World.EntityCount;

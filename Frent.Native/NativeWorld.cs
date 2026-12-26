@@ -246,6 +246,7 @@ namespace Frent.Native
         public readonly ref T GetComponent<T>(Entity entity) where T : unmanaged
         {
             WorldData* w = _data;
+            if (HostSync.Running(w)) HostSync.Read<T>(w); // first, while few registers are in use
             if ((uint)entity.Index >= (uint)w->EntityHighWater) WorldOps.ThrowDead(entity);
             EntityRecord* r = w->Entities + entity.Index;
             if (r->Version != entity.Version | entity.Version <= 0) WorldOps.ThrowDead(entity);
@@ -256,7 +257,6 @@ namespace Frent.Native
             if (t.IsBuffer) ThrowBufferAccess();
             if (t.IsShared) SharedOps.ThrowSharedAccess(); // GetSharedComponent<T>
             int ti = t.TypeIndex;
-            if (HostSync.Running(w)) HostSync.Read(w, ti);
 #if FRENT_SAFETY
             SafetyRegistry.MainRead(w, ti); // the ref may be written: only SetComponent is checked as a write
 #endif
@@ -312,12 +312,12 @@ namespace Frent.Native
         public readonly void SetComponent<T>(Entity entity, in T value) where T : unmanaged
         {
             WorldData* w = _data;
+            if (HostSync.Running(w)) HostSync.Write<T>(w);
             EntityRecord* r = WorldOps.GetRecordChecked(w, entity);
             ChunkSlot slot = w->ChunkTable[r->ChunkId];
             ComponentType t = ComponentType<T>.Value;
             if (t.IsBuffer) ThrowBufferAccess();
             if (t.IsShared) SharedOps.ThrowSharedAccess(); // SetSharedComponent<T>
-            if (HostSync.Running(w)) HostSync.Write(w, t.TypeIndex);
 #if FRENT_SAFETY
             SafetyRegistry.MainWrite(w, t.TypeIndex);
 #endif

@@ -41,6 +41,12 @@ how the pieces fit together; this page is for looking up a signature.
   - [ChunkRunEnumerator&lt;T1, T2, T3&gt;](#struct-chunkrunenumeratort1-t2-t3)
   - [ChunkRunEnumerator&lt;T1, T2&gt;](#struct-chunkrunenumeratort1-t2)
   - [ChunkRunEnumerator&lt;T1&gt;](#struct-chunkrunenumeratort1)
+  - [ChunkRunJob&lt;TJob, T1, T2, T3, T4, T5, T6&gt;](#struct-chunkrunjobtjob-t1-t2-t3-t4-t5-t6)
+  - [ChunkRunJob&lt;TJob, T1, T2, T3, T4, T5&gt;](#struct-chunkrunjobtjob-t1-t2-t3-t4-t5)
+  - [ChunkRunJob&lt;TJob, T1, T2, T3, T4&gt;](#struct-chunkrunjobtjob-t1-t2-t3-t4)
+  - [ChunkRunJob&lt;TJob, T1, T2, T3&gt;](#struct-chunkrunjobtjob-t1-t2-t3)
+  - [ChunkRunJob&lt;TJob, T1, T2&gt;](#struct-chunkrunjobtjob-t1-t2)
+  - [ChunkRunJob&lt;TJob, T1&gt;](#struct-chunkrunjobtjob-t1)
   - [ChunkRuns&lt;T1, T2, T3, T4, T5, T6&gt;](#struct-chunkrunst1-t2-t3-t4-t5-t6)
   - [ChunkRuns&lt;T1, T2, T3, T4, T5&gt;](#struct-chunkrunst1-t2-t3-t4-t5)
   - [ChunkRuns&lt;T1, T2, T3, T4&gt;](#struct-chunkrunst1-t2-t3-t4)
@@ -66,6 +72,7 @@ how the pieces fit together; this page is for looking up a signature.
   - [EntityIndexInQueryAttribute](#class-entityindexinqueryattribute)
   - [EntityReferences](#static-class-entityreferences)
   - [ForEachKernels](#static-class-foreachkernels)
+  - [HostJobSystem](#class-hostjobsystem)
   - [IBufferElementData](#interface-ibufferelementdata)
   - [IChunkJob](#interface-ichunkjob)
   - [IChunkJob&lt;T1, T2, T3, T4, T5, T6&gt;](#interface-ichunkjobt1-t2-t3-t4-t5-t6)
@@ -640,6 +647,90 @@ Enumerator of `ChunkRun`; a ref struct, so it stays on the stack.
 | `ChunkRun<T1> Current { get; }` | The current run. |
 | `bool MoveNext()` | Moves to the next run of passing rows. |
 
+### struct ChunkRunJob&lt;TJob, T1, T2, T3, T4, T5, T6&gt;
+
+```csharp
+public struct ChunkRunJob<TJob, T1, T2, T3, T4, T5, T6> : IChunkJob where TJob : struct, IChunkJob<T1, T2, T3, T4, T5, T6> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged where T6 : unmanaged
+```
+
+Wraps an `IChunkJob` as an `IChunkJob`. The typed schedule calls build it for you.
+
+| Member | Description |
+|---|---|
+| `ChunkRunJob(TJob job, uint version, int readOnly)` | Wraps `job`. Main thread: it reads the component types' indices. |
+| `TJob Job` | The wrapped job. After a serial run it holds the job's field changes. |
+| `void Execute(in ChunkView chunk, int chunkIndexInQuery)` |  |
+
+### struct ChunkRunJob&lt;TJob, T1, T2, T3, T4, T5&gt;
+
+```csharp
+public struct ChunkRunJob<TJob, T1, T2, T3, T4, T5> : IChunkJob where TJob : struct, IChunkJob<T1, T2, T3, T4, T5> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged
+```
+
+Wraps an `IChunkJob` as an `IChunkJob`. The typed schedule calls build it for you.
+
+| Member | Description |
+|---|---|
+| `ChunkRunJob(TJob job, uint version, int readOnly)` | Wraps `job`. Main thread: it reads the component types' indices. |
+| `TJob Job` | The wrapped job. After a serial run it holds the job's field changes. |
+| `void Execute(in ChunkView chunk, int chunkIndexInQuery)` |  |
+
+### struct ChunkRunJob&lt;TJob, T1, T2, T3, T4&gt;
+
+```csharp
+public struct ChunkRunJob<TJob, T1, T2, T3, T4> : IChunkJob where TJob : struct, IChunkJob<T1, T2, T3, T4> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged
+```
+
+Wraps an `IChunkJob` as an `IChunkJob`. The typed schedule calls build it for you.
+
+| Member | Description |
+|---|---|
+| `ChunkRunJob(TJob job, uint version, int readOnly)` | Wraps `job`. Main thread: it reads the component types' indices. |
+| `TJob Job` | The wrapped job. After a serial run it holds the job's field changes. |
+| `void Execute(in ChunkView chunk, int chunkIndexInQuery)` |  |
+
+### struct ChunkRunJob&lt;TJob, T1, T2, T3&gt;
+
+```csharp
+public struct ChunkRunJob<TJob, T1, T2, T3> : IChunkJob where TJob : struct, IChunkJob<T1, T2, T3> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged
+```
+
+Wraps an `IChunkJob` as an `IChunkJob`. The typed schedule calls build it for you.
+
+| Member | Description |
+|---|---|
+| `ChunkRunJob(TJob job, uint version, int readOnly)` | Wraps `job`. Main thread: it reads the component types' indices. |
+| `TJob Job` | The wrapped job. After a serial run it holds the job's field changes. |
+| `void Execute(in ChunkView chunk, int chunkIndexInQuery)` |  |
+
+### struct ChunkRunJob&lt;TJob, T1, T2&gt;
+
+```csharp
+public struct ChunkRunJob<TJob, T1, T2> : IChunkJob where TJob : struct, IChunkJob<T1, T2> where T1 : unmanaged where T2 : unmanaged
+```
+
+Wraps an `IChunkJob` as an `IChunkJob`. The typed schedule calls build it for you.
+
+| Member | Description |
+|---|---|
+| `ChunkRunJob(TJob job, uint version, int readOnly)` | Wraps `job`. Main thread: it reads the component types' indices. |
+| `TJob Job` | The wrapped job. After a serial run it holds the job's field changes. |
+| `void Execute(in ChunkView chunk, int chunkIndexInQuery)` |  |
+
+### struct ChunkRunJob&lt;TJob, T1&gt;
+
+```csharp
+public struct ChunkRunJob<TJob, T1> : IChunkJob where TJob : struct, IChunkJob<T1> where T1 : unmanaged
+```
+
+Wraps an `IChunkJob` as an `IChunkJob`. The typed schedule calls build it for you.
+
+| Member | Description |
+|---|---|
+| `ChunkRunJob(TJob job, uint version, int readOnly)` | Wraps `job`. Main thread: it reads the component types' indices. |
+| `TJob Job` | The wrapped job. After a serial run it holds the job's field changes. |
+| `void Execute(in ChunkView chunk, int chunkIndexInQuery)` |  |
+
 ### struct ChunkRuns&lt;T1, T2, T3, T4, T5, T6&gt;
 
 ```csharp
@@ -783,6 +874,7 @@ Blittable description of the component types a job reads and writes: two sorted 
 | `bool Writes(ComponentType type)` | True when the type is in the write list. |
 | `int GetRead(int i)` | Type index of the i-th read-only type (ascending). |
 | `int GetWrite(int i)` | Type index of the i-th written type (ascending). |
+| `static ComponentAccess FromChunkJob(in QueryDesc query)` | What a chunk job over the query may do when it declares nothing: it writes every All and Any type and reads the other types the query looks at. `ComponentAccess.Everything` when they are more than `ComponentAccess.MaxTypes`. |
 | `static ComponentAccess FromQuery(in QueryDesc query)` | Reads every type the query looks at: its All, Any, WithDisabled and WithPresent types, plus its enableable None types (it reads their enable bits) unless the query ignores the enabled state. The same set as `SystemDesc.ReadQuery`. |
 | `static ComponentAccess FromSystem(in SystemDesc system)` | The reads and writes of a system description (an exclusive system touches everything). |
 | `static ComponentAccess Read(ComponentType type)` | Reads `type`. |
@@ -793,6 +885,7 @@ Blittable description of the component types a job reads and writes: two sorted 
 | `void AddRead(ComponentType type)` | Adds a read-only type (no-op when already written). |
 | `void AddWrite(ComponentType type)` | Adds a written type (moves it out of the read list). |
 | `static ComponentAccess operator \|(in ComponentAccess a, in ComponentAccess b)` | Union (a type written by either side is written). |
+| `static implicit operator ComponentAccess(in SystemDesc system)` | The access a system declares is what each of its jobs may touch. |
 
 ### enum ComponentKind
 
@@ -1111,6 +1204,24 @@ Called by code that Frent.Native.Generator writes. The .NET compiler runs a per-
 | `static Vector<int> LaneMask32(int stride, int lane, int vector)` | For rows of `stride` packed 4-byte values: all bits set where vector number `vector` holds value number `lane` of a row. |
 | `static Vector<long> LaneMask64(int stride, int lane, int vector)` | `ForEachKernels.LaneMask32` for 8-byte values. |
 | `static void Register(Assembly assembly, delegate*<Type, Type, void*> find)` |  |
+
+### class HostJobSystem
+
+```csharp
+public abstract class HostJobSystem
+```
+
+Lets the job system of the engine that hosts the worlds (Unity's C# Job System, through the com.frent.native package) run jobs on a `NativeWorld` as safely as the world's own jobs. The engine schedules with its own handles, which the world's dependency tracker cannot see, so the two sides tell each other three things: the host calls `HostJobSystem.BeforeSchedule`, then schedules, then calls `HostJobSystem.JobsRunning`;while host jobs may be running, the world calls `HostJobSystem.Complete` before everything on the main thread that must not overlap them: a structural change, a command buffer playback, a dispose, a component read or write, a main-thread query loop, and a job of this library that conflicts with them;the host calls `HostJobSystem.JobsCompleted` once none of its jobs uses the world any more. A plain .NET program never connects a host and pays nothing for this. Main thread only, except where noted.
+
+| Member | Description |
+|---|---|
+| `static HostJobSystem Current { get; }` | The connected host, or null (plain .NET). |
+| `static bool HasJobs(NativeWorld world)` | True while the world's host jobs may still run (see `HostJobSystem.JobsRunning`). |
+| `static void BeforeSchedule(NativeWorld world, in ComponentAccess access)` | Call before scheduling a host job that touches `access`: waits for the world's own .NET jobs that conflict with it and rethrows their errors. Cheap when none is running. |
+| `static void Connect(HostJobSystem host)` | Connects `host` for every world of the process. A second host replaces the first one, which must have no job left on any world. |
+| `static void JobsCompleted(NativeWorld world)` | No host job uses the world any more. No-op when none was announced. |
+| `static void JobsRunning(NativeWorld world)` | The world has host jobs that may still run: from now on it calls `HostJobSystem.Complete` where they must be done first. No-op when it already does. |
+| `static void Watch(NativeWorld world)` | The host keeps something about `world`, so it wants to hear of its dispose (`HostJobSystem.WorldDisposing`), whether a host job ever runs on it or not. |
 
 ### interface IBufferElementData
 
@@ -1615,6 +1726,7 @@ A cached query over a `NativeWorld`. Blittable; valid until the world is dispose
 
 | Member | Description |
 |---|---|
+| `NativeWorld World { get; }` | The world this query belongs to (not created for a default handle). |
 | `QueryDesc Desc { get; }` | The normalized description of this query. |
 | `QueryEntities Entities { get; }` | The matching entities, enabled-state and change filters included, in chunk order (main thread). Supports `foreach` and allocates nothing. Valid until the next structural change, so record changes in a command buffer rather than making them in the loop. |
 | `bool HasChangeFilter { get; }` | True when the query has change-filter types. |
@@ -1988,7 +2100,7 @@ A `NativeQuery` that knows the component types it hands to jobs, so per-entity j
 ### struct NativeWorld
 
 ```csharp
-public struct NativeWorld : IDisposable
+public struct NativeWorld : IDisposable, IEquatable<NativeWorld>
 ```
 
 Handle over a fully unmanaged ECS world (a `WorldData*` in native memory). Copying the handle copies the pointer; `NativeWorld.Dispose` frees all native memory of the world. Structural changes (create, destroy, add, remove) are main-thread only. `NativeWorld.Exists` and the `ComponentType`-based accessors are job-callable; the generic accessors read `ComponentType` (a managed static) and are therefore main-thread / .NET only.
@@ -2001,7 +2113,7 @@ Handle over a fully unmanaged ECS world (a `WorldData*` in native memory). Copyi
 | `int ArchetypeCount { get; }` | Number of archetypes created so far (including the empty archetype). |
 | `int EntityCount { get; }` | Number of live entities. |
 | `int FreeChunkCount { get; }` | Number of empty chunks waiting in the world's free pool. |
-| `int JobsInFlight { get; }` | Number of jobs scheduled on this world that have not finished yet. |
+| `int JobsInFlight { get; }` | Number of jobs scheduled on this world that have not finished yet (without the host engine's, see `HostJobSystem`). |
 | `int TotalChunkCount { get; }` | Number of 16 KiB chunks currently owned by the world (in use + pooled). |
 | `uint GlobalVersion { get; }` | The global change version. Starts at 1; bumped by `NativeWorld.IncrementVersion`. |
 | `Archetype GetArchetype(Entity entity)` | The archetype an entity currently belongs to. |
@@ -2038,6 +2150,7 @@ Handle over a fully unmanaged ECS world (a `WorldData*` in native memory). Copyi
 | `T GetSharedComponent<T>(Entity entity) where T : unmanaged` | The entity's value of the shared component `T`. Throws when the entity is dead or lacks it. |
 | `T GetSharedValue<T>(int valueIndex) where T : unmanaged` | The value with index `valueIndex` (see `NativeWorld.GetSharedValueIndex`); throws when the index is not in use. |
 | `T GetSingleton<T>() where T : unmanaged` | The value of the only `T` in the world. Throws when there are zero or several. |
+| `bool Equals(NativeWorld other)` | True when both handles mean the same world. |
 | `bool Exists(Entity entity)` | True when `entity` is alive. Job-callable. |
 | `bool HasBuffer<T>(Entity entity) where T : unmanaged` | True when the entity is alive and has a buffer of element type `T`. |
 | `bool HasChunkComponent(Entity entity, ComponentType type)` | True when the entity is alive and its chunk has the chunk component `type`. Job-callable. |
@@ -2118,6 +2231,8 @@ Handle over a fully unmanaged ECS world (a `WorldData*` in native memory). Copyi
 | `void TrimFreeChunks()` | Releases the pooled empty chunks back to the allocator. |
 | `void* GetChunkComponentPtr(Entity entity, ComponentType type)` | Pointer to the entity's chunk value of `type`, or null when the entity is dead or lacks it. Job-callable. |
 | `void* GetComponentPtr(Entity entity, ComponentType type)` | Pointer to the entity's component, or null when the entity is dead or lacks it. Job-callable. |
+| `static bool operator !=(NativeWorld a, NativeWorld b)` | True when the handles mean different worlds. |
+| `static bool operator ==(NativeWorld a, NativeWorld b)` | True when both handles mean the same world. |
 
 ### struct PipelineSystemId
 

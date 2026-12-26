@@ -423,7 +423,7 @@ namespace Frent.Native
         public readonly void CompleteJobs(in ComponentAccess access) => JobSync.CompleteConflicting(_data, access);
 
         /// <summary>Number of jobs scheduled on this world that have not finished yet (without the host engine's, see <see cref="HostJobSystem"/>).</summary>
-        public readonly int JobsInFlight => _data->Jobs == null ? 0 : System.Threading.Volatile.Read(ref _data->Jobs->InFlight) - _data->Jobs->Host;
+        public readonly int JobsInFlight => _data->Jobs == null ? 0 : System.Threading.Volatile.Read(ref _data->Jobs->InFlight) - _data->HostJobs;
 
         /// <summary>
         /// Schedules an <see cref="IParallelForJob"/> over [0, <paramref name="count"/>) that the world's dependency tracker

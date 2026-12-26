@@ -52,7 +52,7 @@ namespace Frent.Native
         public static unsafe void BeforeSchedule(NativeWorld world, in ComponentAccess access)
         {
             WorldData* w = world._data;
-            if (w->Jobs != null && Volatile.Read(ref w->Jobs->InFlight) > w->Jobs->Host) JobSync.CompleteOwnConflicting(w, access);
+            if (w->Jobs != null && Volatile.Read(ref w->Jobs->InFlight) > w->HostJobs) JobSync.CompleteOwnConflicting(w, access);
         }
 
         /// <summary>
@@ -68,10 +68,11 @@ namespace Frent.Native
         public static unsafe void JobsRunning(NativeWorld world)
         {
             if (s_current == null) throw new InvalidOperationException("No host job system is connected (HostJobSystem.Connect).");
-            JobTracker* t = JobSync.GetOrCreate(world._data);
+            WorldData* w = world._data;
+            JobTracker* t = JobSync.GetOrCreate(w);
             t->HostSeen = 1;
-            if (t->Host != 0) return;
-            t->Host = 1;
+            if (w->HostJobs != 0) return;
+            w->HostJobs = 1;
             Interlocked.Increment(ref t->InFlight); // tables the main thread replaces meanwhile are retired, not freed
         }
 
@@ -79,10 +80,9 @@ namespace Frent.Native
         public static unsafe void JobsCompleted(NativeWorld world)
         {
             WorldData* w = world._data;
-            JobTracker* t = w->Jobs;
-            if (t == null || t->Host == 0) return;
-            t->Host = 0;
-            Interlocked.Decrement(ref t->InFlight);
+            if (w->HostJobs == 0) return;
+            w->HostJobs = 0;
+            Interlocked.Decrement(ref w->Jobs->InFlight);
             JobSync.FreeRetiredWhenIdle(w);
         }
 
@@ -93,9 +93,9 @@ namespace Frent.Native
     /// <summary>The world's side of <see cref="HostJobSystem"/>: completes host jobs before main-thread work that conflicts with them.</summary>
     internal static unsafe class HostSync
     {
-        /// <summary>True while host jobs may run. One null check on a world that never had a job.</summary>
+        /// <summary>True while host jobs may run.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static bool Running(WorldData* w) => w->Jobs != null && w->Jobs->Host != 0;
+        public static bool Running(WorldData* w) => w->HostJobs != 0;
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static void Complete(WorldData* w, in ComponentAccess access)
@@ -114,6 +114,14 @@ namespace Frent.Native
             access.AddReadIndexInternal(type);
             Complete(w, access);
         }
+
+        /// <summary>Before the main thread reads a <typeparamref name="T"/>.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static void Read<T>(WorldData* w) where T : unmanaged => Read(w, ComponentType<T>.Value.TypeIndex);
+
+        /// <summary>Before the main thread writes a <typeparamref name="T"/>.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static void Write<T>(WorldData* w) where T : unmanaged => Write(w, ComponentType<T>.Value.TypeIndex);
 
         /// <summary>Before the main thread writes a component of type <paramref name="type"/>.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
