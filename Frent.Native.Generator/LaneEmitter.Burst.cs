@@ -80,10 +80,11 @@ namespace Frent.Native.Generator
         }
 
         private static bool Alike(Node n, HashSet<int> seen)
-            => !seen.Add(n.Id) || n.Kind != "blend" && n.Texts.Distinct().Count() <= 1 && n.Args.All(a => Alike(a, seen));
+            => !seen.Add(n.Id) || n.Kind is not ("blend" or "lanes") && n.Texts.Distinct().Count() <= 1 && n.Args.All(a => Alike(a, seen));
 
         /// <summary>Two values of a row need different costly functions: doing both for every value would waste one.</summary>
-        private static bool PicksCostly(Node n) => n.Kind == "blend" ? n.Args.Any(Costly) : n.Args.Any(PicksCostly);
+        private static bool PicksCostly(Node n)
+            => n.Kind == "blend" ? n.Args.Any(Costly) : n.Kind == "select" && n.Args[0].Args.Any(a => a.Kind == "lanes") ? n.Args.Any(Costly) : n.Args.Any(PicksCostly);
 
         private static bool Costly(Node n)
             => n.Kind[0] == '@' && UnityMath.ByValue(n.Kind.Substring(9, n.Kind.LastIndexOf('.') - 9), n.Kind.Substring(n.Kind.LastIndexOf('.') + 1), n.Args.Length) == UnityMath.Cost.High || n.Args.Any(Costly);
@@ -99,10 +100,14 @@ namespace Frent.Native.Generator
                 ulong bits = 0;
                 for (int i = 0; i < block * lanes; i++)
                     if ((set & (1 << i % lanes)) != 0) bits |= 1ul << i;
-                return Local("bool", $"((0x{bits:x}{(block * lanes > 32 ? "ul" : "u")} >> i) & 1) != 0", "at" + set.ToString("x"), body, names);
+                // `count >> 31` is 0. It hides the bits from Burst, which would otherwise write out the 24 places of a small
+                // block one by one, each with its own branch, before it looks for vectors.
+                string places = block * lanes > 32 ? ShareScalar("ulong", $"0x{bits:x}ul | (ulong)(count >> 31)") : ShareScalar("uint", $"0x{bits:x}u | (uint)(count >> 31)");
+                return Local("bool", $"(({places} >> i) & 1) != 0", "at" + set.ToString("x"), body);
             }
 
             string text;
+            if (n.Kind == "lanes") return InLanes(n.LaneSet);
             if (n.Kind == "load") text = $"{Pointer(n.Component)}[i]";
             else if (n.Kind == "blend") text = $"{InLanes(n.LaneSet)} ? {Scalar(n.Args[0], lanes, block, names, body)} : {Scalar(n.Args[1], lanes, block, names, body)}";
             else if (n.Kind == "uniform")
@@ -120,7 +125,7 @@ namespace Frent.Native.Generator
             return names[n.Id] = name;
         }
 
-        private static string Local(string type, string text, string name, List<string> body, Dictionary<int, string> names)
+        private static string Local(string type, string text, string name, List<string> body)
         {
             string line = $"{type} {name} = {text};";
             if (!body.Contains(line)) body.Add(line);

@@ -45,6 +45,7 @@ namespace Frent.Native.Generator
         private readonly LaneProgram _p;
         private readonly Dictionary<string, Node> _nodes = new();
         private readonly Dictionary<string, Node> _unified = new();
+        private readonly List<(int[] Lanes, Node Node)> _wider = new();
         private readonly List<string> _setup = new();
         private readonly Dictionary<string, string> _shared = new();
 
@@ -139,13 +140,21 @@ namespace Frent.Native.Generator
         private Node Unify(Expr[] lanes, int care, int stride)
         {
             // shared subexpressions are reached over many paths: do each combination once
-            string key = care + ":" + string.Join(",", lanes.Select((l, i) => (care & (1 << i)) != 0 ? l.Id : -1));
-            if (!_unified.TryGetValue(key, out Node? node)) _unified.Add(key, node = UnifyNew(lanes, care, stride));
+            int[] ids = lanes.Select((l, i) => (care & (1 << i)) != 0 ? l.Id : -1).ToArray();
+            string key = string.Join(",", ids);
+            if (_unified.TryGetValue(key, out Node? node)) return node;
+            // a vector that has these lanes right already may hold anything in the others
+            foreach ((int[] known, Node wider) in _wider)
+                if (known.Length == ids.Length && Enumerable.Range(0, ids.Length).All(i => ids[i] < 0 || ids[i] == known[i])) node = wider;
+            node ??= UnifyNew(lanes, care, stride);
+            _unified.Add(key, node);
+            _wider.Add((ids, node));
             return node;
         }
 
         private Node UnifyNew(Expr[] lanes, int care, int stride)
         {
+            if (SplitCondition(lanes, care, stride) is { } split) return split;
             int first = 0;
             while ((care & (1 << first)) == 0) first++;
             Expr lead = lanes[first];
@@ -180,6 +189,31 @@ namespace Frent.Native.Generator
             int rest = care & ~same;
             if (rest == 0) return node;
             return Get("blend", lead.Type, laneSet: rest, args: new[] { Unify(lanes, rest, stride), node });
+        }
+
+        /// <summary>
+        /// Some lanes choose (<c>if (p.Y &lt; 0) p.Y = 0;</c>) and the others do what one of the two choices does anyway: one
+        /// choice for all lanes, with the lane mask in its condition, instead of doing the arithmetic twice.
+        /// </summary>
+        private Node? SplitCondition(Expr[] lanes, int care, int stride)
+        {
+            bool Chooses(Expr e) => e.Kind == Expr.NodeKind.Op && e.Text == "select";
+            int choosing = 0;
+            for (int i = 0; i < lanes.Length; i++)
+                if ((care & (1 << i)) != 0 && Chooses(lanes[i])) choosing |= 1 << i;
+            if (choosing == 0 || choosing == care) return null;
+            Expr choice = lanes[Enumerable.Range(0, lanes.Length).First(i => (choosing & (1 << i)) != 0)];
+            Expr other = lanes[Enumerable.Range(0, lanes.Length).First(i => (care & ~choosing & (1 << i)) != 0)];
+            int kept = SameShape(choice.Args[2], other) ? 2 : SameShape(choice.Args[1], other) ? 1 : 0;
+            if (kept == 0) return null;
+
+            Expr[] Argument(int a) => lanes.Select(l => Chooses(l) ? l.Args[a] : a == kept ? l : choice.Args[a]).ToArray();
+            Node shared = Unify(Argument(kept), care, stride); // first: the condition often tests the same values
+            Node condition = Unify(Argument(0), choosing, stride), taken = Unify(Argument(3 - kept), choosing, stride);
+            // lanes that do not choose take the shared side: `mask && c ? taken : shared` or `!mask || c ? shared : taken`
+            Node mask = Get("lanes", SpecialType.System_Boolean, laneSet: kept == 2 ? choosing : (1 << stride) - 1 & ~choosing);
+            condition = Get(kept == 2 ? "&&" : "||", SpecialType.System_Boolean, args: new[] { mask, condition });
+            return Get("select", other.Type, args: kept == 2 ? new[] { condition, taken, shared } : new[] { condition, shared, taken });
         }
 
         private static bool SameShape(Expr a, Expr b)
@@ -220,6 +254,8 @@ namespace Frent.Native.Generator
                     break;
                 case "uniform":
                     return Uniform(n, v, stride);
+                case "lanes":
+                    return LaneSet(n.LaneSet, v, stride);
                 case "blend":
                     text = $"{V}.ConditionalSelect({LaneSet(n.LaneSet, v, stride)}, {Arg(0)}, {Arg(1)})";
                     break;
