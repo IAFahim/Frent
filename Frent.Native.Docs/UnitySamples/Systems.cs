@@ -27,6 +27,7 @@ namespace Frent.Native.Docs.UnitySamples
     }
 
     #region systems
+    [BurstCompile]
     public struct MoveSystem : IFrentJobSystem
     {
         NativeQuery movers;
@@ -40,6 +41,7 @@ namespace Frent.Native.Docs.UnitySamples
         public void OnDestroy(ref FrentSystemContext c) { }
     }
 
+    [BurstCompile]
     public struct AgeSystem : IFrentJobSystem
     {
         NativeQuery aging;
@@ -53,6 +55,7 @@ namespace Frent.Native.Docs.UnitySamples
         public void OnDestroy(ref FrentSystemContext c) { }
     }
 
+    [BurstCompile]
     public struct DespawnSystem : IFrentJobSystem
     {
         NativeQuery expiring;

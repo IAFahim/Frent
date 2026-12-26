@@ -325,6 +325,7 @@ namespace Frent.Native.UnityBridge.EditorTests
     }
 
     /// <summary>A system whose update is Burst code, state and dependency included.</summary>
+    [BurstCompile]
     public struct BurstTallySystem : IFrentJobSystem
     {
         public NativeQuery All;

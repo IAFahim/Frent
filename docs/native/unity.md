@@ -211,6 +211,7 @@ last handle.
 
 <!-- snippet: ../UnitySamples/Systems.cs#systems -->
 ```csharp
+[BurstCompile]
 public struct MoveSystem : IFrentJobSystem
 {
     NativeQuery movers;
@@ -224,6 +225,7 @@ public struct MoveSystem : IFrentJobSystem
     public void OnDestroy(ref FrentSystemContext c) { }
 }
 
+[BurstCompile]
 public struct AgeSystem : IFrentJobSystem
 {
     NativeQuery aging;
@@ -237,6 +239,7 @@ public struct AgeSystem : IFrentJobSystem
     public void OnDestroy(ref FrentSystemContext c) { }
 }
 
+[BurstCompile]
 public struct DespawnSystem : IFrentJobSystem
 {
     NativeQuery expiring;
@@ -345,8 +348,8 @@ public partial struct SpinUpSystem : ISystem
 
 A `[BurstCompile]` method can use a Frent world as managed code does. It can start every kind of job, build queries, loop
 over chunks, read and write components, change the structure, and record and play back command buffers. The world still
-waits for the jobs in the way. This covers a `[BurstCompile]` `ISystem.OnUpdate`, `IFrentJobSystem.OnUpdate` and static
-method:
+waits for the jobs in the way. This covers `ISystem.OnUpdate`, `IFrentJobSystem.OnUpdate` and static methods. As for Unity's own code, `[BurstCompile]` goes
+on the method and on the type around it:
 
 <!-- snippet: ../UnitySamples/Systems.cs#burst-main-thread -->
 ```csharp

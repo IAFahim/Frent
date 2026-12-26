@@ -306,13 +306,17 @@ public static class Game { public static void Main(NativeQuery query) { query.Sc
     [Test]
     public void AnUnrelatedEditKeepsTheJobsCached()
     {
-        Result r = Run(Prelude + "public struct Move : IForEach<P> { public void Execute(ref P p) { } }\npublic static class Other { public static int F() => 1; }");
+        Result r = Run(Prelude + "public struct Move : IForEach<P> { public void Execute(ref P p) { } }\npublic static class Other { public static int F() => ComponentType<V>.Value.Size + 1; }");
         SyntaxTree tree = r.Output.SyntaxTrees.Single(t => t.FilePath == "Game.cs");
         Compilation edited = r.Output.RemoveSyntaxTrees(r.Output.SyntaxTrees.Where(t => t != tree))
-            .ReplaceSyntaxTree(tree, tree.WithChangedText(Microsoft.CodeAnalysis.Text.SourceText.From(tree.ToString().Replace("=> 1;", "=> 2;"))));
-        var steps = r.Driver.RunGenerators(edited).GetRunResult().Results.Single(x => x.Generator.GetGeneratorType() == typeof(UnityJobs)).TrackedSteps[UnityJobs.TrackingName];
-        Assert.That(steps.SelectMany(s => s.Outputs), Is.Not.Empty);
-        Assert.That(steps.SelectMany(s => s.Outputs).Select(o => o.Reason),
-            Is.All.EqualTo(IncrementalStepRunReason.Unchanged).Or.All.EqualTo(IncrementalStepRunReason.Cached));
+            .ReplaceSyntaxTree(tree, tree.WithChangedText(Microsoft.CodeAnalysis.Text.SourceText.From(tree.ToString().Replace("+ 1;", "+ 2;"))));
+        ImmutableArray<GeneratorRunResult> results = r.Driver.RunGenerators(edited).GetRunResult().Results;
+        foreach ((Type generator, string name) in new[] { (typeof(UnityJobs), UnityJobs.TrackingName), (typeof(UnityLoad), UnityLoad.TrackingName) })
+        {
+            var steps = results.Single(x => x.Generator.GetGeneratorType() == generator).TrackedSteps[name];
+            Assert.That(steps.SelectMany(s => s.Outputs), Is.Not.Empty);
+            Assert.That(steps.SelectMany(s => s.Outputs).Select(o => o.Reason),
+                Is.All.EqualTo(IncrementalStepRunReason.Unchanged).Or.All.EqualTo(IncrementalStepRunReason.Cached));
+        }
     }
 }

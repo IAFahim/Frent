@@ -22,8 +22,8 @@ namespace Frent.Native.UnityBridge
         /// Main thread, once per frame: schedule jobs that depend on <see cref="FrentSystemContext.Dependency"/> and return
         /// the handle that completes when all of them are done (or <c>context.Dependency</c> when nothing was scheduled).
         /// Touch only what the system's <see cref="SystemDesc"/> declares; record structural changes in
-        /// <see cref="FrentSystemContext.CommandBuffer"/>. With <c>[BurstCompile]</c> on it, the group runs it as Burst code
-        /// (the struct must be internal or public and hold no managed field).
+        /// <see cref="FrentSystemContext.CommandBuffer"/>. With <c>[BurstCompile]</c> on it and on the struct, the
+        /// group runs it as Burst code (the struct must be internal or public and hold no managed field).
         /// </summary>
         JobHandle OnUpdate(ref FrentSystemContext context);
 
