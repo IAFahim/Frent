@@ -231,6 +231,9 @@ namespace Frent.Native.UnityBridge.EditorTools
             {
                 worldMenu.text = "No world";
                 summary.text = "";
+                archetypeList.RefreshItems();
+                RefreshEntityList();
+                RefreshEntity();
                 return;
             }
             worldMenu.text = worldName;
