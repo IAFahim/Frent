@@ -1,4 +1,5 @@
 ﻿using Frent.Components;
+using System.Text.Json.Serialization;
 
 namespace Frent.Tests.Helpers;
 
@@ -38,6 +39,7 @@ internal struct DependencyComponent : IUpdate<int>
 }
 
 internal class ChildClass : BaseClass, IComponentBase;
+[JsonDerivedType(typeof(ChildClass))]
 internal class BaseClass;
 
 partial struct GenericComponent<T>() : IUpdate

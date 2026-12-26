@@ -130,9 +130,9 @@ public class JsonWorldSerializer
                 while (jsonStreamReader.Read() && reader.TokenType != JsonTokenType.EndArray)
                 {
                     AssertJsonToken(ref reader, JsonTokenType.StartObject);
-                    _implMetadataNames.Clear();
 
                     Entity entity = Entity.Null;
+                    _implMetadataNames.Clear();
                     _readTags.Clear();
                     _links.Clear();
 
@@ -247,7 +247,7 @@ public class JsonWorldSerializer
                                 GenerationServices.SerializableTypesMap.GetValueOrDefault(implTypeName) ??
                                 Component.GetComponentByString(implTypeName)?.Type ??
                                 _options.GetTypeInfo(componentType).PolymorphismOptions?.DerivedTypes
-                                    .SingleOrDefault(s => s.DerivedType.ToString() == implTypeName).DerivedType;
+                                    .FirstOrDefault(s => s.DerivedType.ToString() == implTypeName).DerivedType;
 
                             if (componentImplType is null)
                                 FrentExceptions.Throw_InvalidOperationException($"{implTypeName} not registered.");
