@@ -23,17 +23,9 @@ namespace Frent.Native.Generator
         {
             if (node is not StructDeclarationSyntax { BaseList: { } list }) return false;
             foreach (BaseTypeSyntax t in list.Types)
-                if (LastName(t.Type) == "IJobEntity") return true;
+                if (JobSyntax.NameOf(t) == "IJobEntity") return true;
             return false;
         }
-
-        private static string? LastName(TypeSyntax type) => type switch
-        {
-            IdentifierNameSyntax i => i.Identifier.ValueText,
-            QualifiedNameSyntax q => q.Right.Identifier.ValueText,
-            AliasQualifiedNameSyntax a => a.Name.Identifier.ValueText,
-            _ => null,
-        };
 
         public static JobModel? Parse(GeneratorSyntaxContext ctx, CancellationToken ct)
         {

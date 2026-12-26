@@ -1,4 +1,3 @@
-// The names a project with both libraries writes: Unity's stay plain, Frent's get an alias where the two share one.
 using NUnit.Framework;
 using Unity.Collections;
 using Unity.Collections.LowLevel.Unsafe;
@@ -6,11 +5,14 @@ using Unity.Entities;
 using Unity.Jobs;
 using Unity.Mathematics;
 using Unity.Transforms;
+#region ecs-usings
+// Unity's names stay plain. Frent's get an alias where both libraries have one.
 using Frent.Native.UnityBridge;
 using FrentEntity = Frent.Native.Entity;
 using IFrentJobEntity = Frent.Native.IJobEntity;
 using NativeQuery = Frent.Native.NativeQuery;
 using NativeWorld = Frent.Native.NativeWorld;
+#endregion
 
 namespace FrentWithEntities
 {
@@ -34,6 +36,13 @@ namespace FrentWithEntities
         void Execute(ref Spin spin) => spin.Value += By;
     }
 
+    /// <summary>The same with the full name in place of an alias.</summary>
+    public partial struct SpinDown : Frent.Native.IJobEntity
+    {
+        public float By;
+        void Execute(ref Spin spin) => spin.Value -= By;
+    }
+
     /// <summary>Unity's job reads a Frent world through a lookup.</summary>
     [Unity.Burst.BurstCompile]
     public partial struct TakeHeatFromPartner : IJobEntity
@@ -46,6 +55,7 @@ namespace FrentWithEntities
         }
     }
 
+    #region ecs-system
     [DisableAutoCreation]
     public partial struct SpinUpSystem : ISystem
     {
@@ -59,6 +69,7 @@ namespace FrentWithEntities
             state.Dependency = new SpinUp { By = 1f }.ScheduleParallel(spinning, state.Dependency);
         }
     }
+    #endregion
 
     [DisableAutoCreation]
     public partial struct TakeHeatSystem : ISystem
@@ -153,8 +164,8 @@ namespace FrentWithEntities
         {
             NativeWorld world = ecs.GetOrCreateFrentWorld();
             FrentEntity spinning = world.CreateEntity(new Spin { Value = 1f });
-            JobHandle spun = new SpinUp { By = 2f }.ScheduleParallel(world);
-            spun.Complete();
+            JobHandle spun = new SpinUp { By = 3f }.ScheduleParallel(world);
+            new SpinDown { By = 1f }.ScheduleParallel(world, spun);
             Assert.AreEqual(3f, world.GetComponent<Spin>(spinning).Value);
 
             Entity hot = ecs.EntityManager.CreateEntity(typeof(Heat));
@@ -171,7 +182,7 @@ namespace FrentWithEntities
             Frame();
             NativeQuery marked = world.Query().With<Mark>().Build();
             Frame();
-            Assert.AreEqual(2, marked.Count());
+            Assert.AreEqual(2, marked.CalculateEntityCount());
 
             // recorded after the last frame: discarded with the world, not leaked
             ecs.CreateEndSimulationFrentCommandBuffer().CreateEntity(world.EmptyArchetype);

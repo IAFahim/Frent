@@ -98,12 +98,7 @@ namespace Frent.Native.Generator
         {
             if (node is not StructDeclarationSyntax { BaseList: { } list, TypeParameterList: null }) return false;
             foreach (BaseTypeSyntax t in list.Types)
-            {
-                SyntaxNode name = t.Type;
-                if (name is QualifiedNameSyntax q) name = q.Right;
-                if (name is AliasQualifiedNameSyntax a) name = a.Name;
-                if (name is SimpleNameSyntax { Identifier.ValueText: "IChunkJob" or "IForEach" or "IForEachWithEntity" }) return true;
-            }
+                if (JobSyntax.NameOf(t) is "IChunkJob" or "IForEach" or "IForEachWithEntity") return true;
             return false;
         }
 

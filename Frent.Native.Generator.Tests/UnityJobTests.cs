@@ -154,6 +154,22 @@ namespace Game.Units
         Assert.That(r.Registered, Is.Empty);
     }
 
+    [Test]
+    public void JobsAreFoundBehindAUsingAlias()
+    {
+        Result r = Run(Prelude.Replace("public struct P ", "using IFrentJobEntity = Frent.Native.IJobEntity; using Loop = Frent.Native.IForEach<P>;\npublic struct P ") + @"
+public partial struct Each : IFrentJobEntity { void Execute(ref P p) { } }
+public struct Move : Loop { public void Execute(ref P p) { } }
+namespace Game { using Chunk = Frent.Native.IChunkJob; public struct Chunks : Chunk { public void Execute(in ChunkView chunk, int i) { } } }
+" + Main("new Each().ScheduleParallel(query); new Move().ScheduleParallel(query);"));
+        Assert.That(r.Registered, Is.SupersetOf(new[]
+        {
+            "[assembly: RegisterGenericJobType(typeof(ChunkJobParallel<Each.ChunkJob>))]",
+            "[assembly: RegisterGenericJobType(typeof(ForEachJob<Move, P>))]",
+            "[assembly: RegisterGenericJobType(typeof(ChunkJob<Game.Chunks>))]",
+        }));
+    }
+
     // ---- the verbs
 
     [Test]
