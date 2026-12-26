@@ -300,31 +300,74 @@ namespace Frent.Native.UnityBridge
         [EditorBrowsable(EditorBrowsableState.Never)]
         public static JobHandle {start}<TJob, {T}>(NativeQuery query, in TJob job, in SystemDesc additionalAccess, FrentJobMode mode, JobHandle dependsOn)
 {where}
-        {{""")
-            for i in rng(n):
-                w(f"            ComponentType column{i} = CheckColumn<T{i}>(ComponentType<T{i}>.Value);")
-            if n > 1:
-                w(f"            CheckDistinct(stackalloc int[] {{ {join(n, 'column{i}.TypeIndex')} }});")
-            w("""            if (!JobPayload.TryCreate(query, in job, Allocator.TempJob, false, out JobPayload payload, out int chunkCount))
+        {{
+            if (!Build{start[5:]}<TJob, {T}>(query, in job, in additionalAccess, mode, dependsOn, out {wrapper}<TJob, {T}> wrapper, out FrentJobStart start))
+                return dependsOn;""")
+            if not entity:
+                w(f"""            bool started = false;
+            JobHandle handle = default;
+            StartRegisteredKernel(ref wrapper, in start, ref handle, ref started);
+            if (started)
+                return handle;""")
+            w("            return Start(wrapper, ref wrapper.Payload, in start);")
+            w("        }")
+            w("")
+            if not entity:
+                w(f"""        /// <summary>The same for a job whose row loop the generator wrote (<typeparamref name="TKernel"/>).</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public static JobHandle StartForEachKernel<TJob, TKernel, {T}>(NativeQuery query, in TJob job, in SystemDesc additionalAccess, FrentJobMode mode, JobHandle dependsOn)
+            where TJob : unmanaged, IForEach<{T}>
+            where TKernel : unmanaged, IForEachKernel<TJob, {T}>
+{unmanaged(n, 12)}
+        {{
+            if (!BuildForEach<TJob, {T}>(query, in job, in additionalAccess, mode, dependsOn, out ForEachJob<TJob, {T}> wrapper, out FrentJobStart start))
                 return dependsOn;
+            return UsesBurst()
+                ? Start(new ForEachKernelJob<TJob, TKernel, {T}> {{ Loop = wrapper }}, ref wrapper.Payload, in start)
+                : Start(wrapper, ref wrapper.Payload, in start);
+        }}
+
+        /// <summary>Managed code finds the row loop of a job by the job's type. Burst code cannot, and runs <c>Execute</c>.</summary>
+        [BurstDiscard]
+        static void StartRegisteredKernel<TJob, {T}>(ref ForEachJob<TJob, {T}> wrapper, in FrentJobStart start, ref JobHandle handle, ref bool started)
+{where}
+        {{
+            if (ForEachKernelOf<TJob, {T}>.Start == null || !BurstCompiler.IsEnabled)
+                return;
+            started = true;
+            handle = ForEachKernelOf<TJob, {T}>.Start(in wrapper, ref wrapper.Payload, in start);
+        }}
+""")
+            w(f"""        /// <summary>False when the query has no chunk. Otherwise the jobs in the way are done, and the Unity job is ready to start.</summary>
+        static bool Build{start[5:]}<TJob, {T}>(NativeQuery query, in TJob job, in SystemDesc additionalAccess, FrentJobMode mode, JobHandle dependsOn, out {wrapper}<TJob, {T}> wrapper, out FrentJobStart start)
+{where}
+        {{
+            wrapper = default;
+            start = default;
+            ComponentType* columns = stackalloc ComponentType[{n}];""")
+            for i in rng(n):
+                w(f"            columns[{i - 1}] = CheckColumn<T{i}>(ComponentType<T{i}>.Value);")
+            if n > 1:
+                w(f"            CheckDistinct(columns, {n});")
+            w(f"""            if (query.UpdateChunkCache() <= 0)
+                return false;
             NativeWorld world = query.World;
-            int chunksPerBatch = mode == FrentJobMode.Parallel ? FrentJobBatching.GetChunksPerBatch(chunkCount) : chunkCount;""")
-            w(f"            {wrapper}<TJob, {T}> wrapper = new {wrapper}<TJob, {T}>")
+            ComponentAccess access = ForEachAccess(query.Desc, in additionalAccess, columns, {n});
+            FrentJobStart.Prepare(in world, in access, mode);
+            JobPayload.TryCreate(query, in job, Allocator.TempJob, false, out JobPayload payload, out int chunkCount);
+            int chunksPerBatch = mode == FrentJobMode.Parallel ? FrentJobBatching.GetChunksPerBatch(chunkCount) : chunkCount;
+            wrapper = new {wrapper}<TJob, {T}>""")
             w("""            {
                 Payload = payload,
                 ChunkCount = chunkCount,
                 ChunksPerBatch = chunksPerBatch,""")
             for i in rng(n):
-                w(f"                Column{i} = column{i},")
+                w(f"                Column{i} = columns[{i - 1}],")
             w("""                ChangeVersion = world.GlobalVersion,
                 Filtered = IsFiltered(in query),
             };""")
-            w(f"            ComponentAccess access = ForEachAccess(query.Desc, in additionalAccess, stackalloc ComponentType[] {{ {join(n, 'column{i}')} }});")
-            w("            FrentJobStart start = new FrentJobStart(in world, in access, FrentJobBatching.BatchCount(chunkCount, chunksPerBatch), mode, dependsOn);")
-            if not entity:
-                w(f"""            if (ForEachKernelOf<TJob, {T}>.Start != null && BurstCompiler.IsEnabled)
-                return ForEachKernelOf<TJob, {T}>.Start(in wrapper, ref payload, in start);""")
-            w("            return Start(wrapper, ref payload, in start);")
+            w("            start = new FrentJobStart(in world, in access, FrentJobBatching.BatchCount(chunkCount, chunksPerBatch), mode, dependsOn);")
+            w("            return true;")
             w("        }")
             w("")
     o.pop()
@@ -337,8 +380,7 @@ def typed_chunks():
     o = []
     w = o.append
     w(HEADER)
-    w("""using System;
-using Unity.Jobs;
+    w("""using Unity.Jobs;
 
 namespace Frent.Native.UnityBridge
 {
@@ -348,17 +390,19 @@ namespace Frent.Native.UnityBridge
     /// Runs <c>IChunkJob&lt;T1, ...&gt;</c> jobs over a typed query on Unity's job system, as Burst code. They read the
     /// query's types and write its type arguments, except those that the query declares with <c>ReadOnly&lt;T&gt;()</c>.
     /// </summary>
-    public static class TypedChunkJobExtensions
+    public static unsafe class TypedChunkJobExtensions
     {""")
     for n in rng(MAX):
         T = types(n)
         where = f"            where TJob : unmanaged, IChunkJob<{T}>\n{unmanaged(n, 12)}"
         body = f"new ChunkRunJob<TJob, {T}>(job, query.Query.World.GlobalVersion, query.ReadOnlyMask)"
-        access = f"Access(query.Query.Desc, query.ReadOnlyMask, stackalloc ComponentType[] {{ {join(n, 'ComponentType<T{i}>.Value')} }})"
+        access = f"Access(query.Query.Desc, query.ReadOnlyMask, columns, {n})"
+        columns = f"ComponentType* columns = stackalloc ComponentType[{n}];\n" + "\n".join(f"            columns[{i - 1}] = ComponentType<T{i}>.Value;" for i in rng(n))
         w(f"""        /// <summary>Schedules the job over the chunks of <paramref name="query"/>, many at the same time on Unity's workers.</summary>
         public static JobHandle ScheduleParallel<TJob, {T}>(this TJob job, NativeQuery<{T}> query, JobHandle dependsOn = default)
 {where}
         {{
+            {columns}
             ComponentAccess access = {access};
             return {body}.ScheduleParallel(query.Query, in access, dependsOn);
         }}
@@ -367,6 +411,7 @@ namespace Frent.Native.UnityBridge
         public static JobHandle Schedule<TJob, {T}>(this TJob job, NativeQuery<{T}> query, JobHandle dependsOn = default)
 {where}
         {{
+            {columns}
             ComponentAccess access = {access};
             return {body}.Schedule(query.Query, in access, dependsOn);
         }}
@@ -380,16 +425,17 @@ namespace Frent.Native.UnityBridge
         public static void RunByRef<TJob, {T}>(this ref TJob job, NativeQuery<{T}> query)
 {where}
         {{
+            {columns}
             ComponentAccess access = {access};
             ChunkRunJob<TJob, {T}> runs = {body};
             runs.RunByRef(query.Query, in access);
             job = runs.Job;
         }}
 """)
-    w("""        static ComponentAccess Access(in QueryDesc query, int readOnly, ReadOnlySpan<ComponentType> arguments)
+    w("""        static ComponentAccess Access(in QueryDesc query, int readOnly, ComponentType* arguments, int count)
         {
             ComponentAccess access = ComponentAccess.FromQuery(in query);
-            for (int i = 0; i < arguments.Length; i++)
+            for (int i = 0; i < count; i++)
                 if ((readOnly >> i & 1) == 0)
                     access.AddWrite(arguments[i]);
             return access;

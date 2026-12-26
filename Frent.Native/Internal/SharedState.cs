@@ -33,6 +33,12 @@ namespace Frent.Native
         /// <summary>Completes jobs on .NET threads for such callers. Returns 0, or 1 when one of the jobs threw.</summary>
         public delegate* unmanaged[Cdecl]<void*, ComponentAccess*, int> CompleteOwn;
 
+        /// <summary><see cref="EntityReferences.CopyOffsets"/> for such callers.</summary>
+        public delegate* unmanaged[Cdecl]<int, int*, int> EntityOffsets;
+
+        /// <summary><see cref="EntityReferences.Version"/>.</summary>
+        public int EntityRefsVersion;
+
 #if FRENT_BURST
         private struct Key { }
         private static readonly Unity.Burst.SharedStatic<SharedState> s_data = Unity.Burst.SharedStatic<SharedState>.GetOrCreate<Key>();
@@ -51,6 +57,7 @@ namespace Frent.Native
             s.Epoch = epoch == 0 ? 1 : epoch;
 #if FRENT_BURST
             s.CompleteOwn = ManagedCalls.CompleteOwn();
+            s.EntityOffsets = ManagedCalls.EntityOffsets();
 #endif
             return s.Epoch;
         }
@@ -138,6 +145,17 @@ namespace Frent.Native
 
         public static delegate* unmanaged[Cdecl]<void*, ComponentAccess*, int> CompleteOwn()
             => (delegate* unmanaged[Cdecl]<void*, ComponentAccess*, int>)Marshal.GetFunctionPointerForDelegate(s_completeOwn);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int EntityOffsetsFn(int typeIndex, int* output);
+
+        private static readonly EntityOffsetsFn s_entityOffsets = CopyEntityOffsets;
+
+        public static delegate* unmanaged[Cdecl]<int, int*, int> EntityOffsets()
+            => (delegate* unmanaged[Cdecl]<int, int*, int>)Marshal.GetFunctionPointerForDelegate(s_entityOffsets);
+
+        [AOT.MonoPInvokeCallback(typeof(EntityOffsetsFn))]
+        private static int CopyEntityOffsets(int typeIndex, int* output) => EntityReferences.CopyOffsets(typeIndex, output);
 
         [AOT.MonoPInvokeCallback(typeof(CompleteOwnFn))]
         private static int CompleteOwnJobs(void* world, ComponentAccess* access)

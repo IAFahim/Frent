@@ -143,6 +143,9 @@ namespace Unity.Collections.LowLevel.Unsafe
     {
         public static void* Malloc(long size, int alignment, Allocator allocator) => throw new NotImplementedException();
         public static void Free(void* memory, Allocator allocator) => throw new NotImplementedException();
+        public static void MemCpy(void* destination, void* source, long size) => throw new NotImplementedException();
+        public static void MemClear(void* destination, long size) => throw new NotImplementedException();
+        public static void* AddressOf<T>(ref T output) where T : struct => throw new NotImplementedException();
         public static int SizeOf<T>() where T : struct => throw new NotImplementedException();
         public static int AlignOf<T>() where T : struct => throw new NotImplementedException();
     }
@@ -163,6 +166,8 @@ namespace Unity.Profiling
     public readonly struct ProfilerMarker
     {
         public ProfilerMarker(string name) { }
+        public void Begin() { }
+        public void End() { }
         public AutoScope Auto() => default;
         public readonly struct AutoScope : IDisposable { public void Dispose() { } }
     }

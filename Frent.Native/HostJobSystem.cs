@@ -36,10 +36,23 @@ namespace Frent.Native
 
         /// <summary>
         /// Gives the host a second entrance for callers without a managed runtime: in Unity, Burst code that touches a world
-        /// on the main thread. It does what <see cref="Complete"/> does. Call it right after <see cref="Connect"/>.
+        /// on the main thread. It does what <see cref="Complete"/> does. Call it right after <see cref="Connect"/>. It also
+        /// registers the component types that this library itself uses, because Burst code can only look them up.
         /// </summary>
         public static unsafe void SetNativeComplete(delegate* unmanaged[Cdecl]<NativeWorld*, ComponentAccess*, void> complete)
-            => SharedState.Data.HostComplete = complete;
+        {
+            SharedState.Data.HostComplete = complete;
+            _ = ComponentType<Prefab>.Value;
+            _ = ComponentType<LinkedEntityGroup>.Value;
+            _ = ComponentType<CleanupEntity>.Value;
+            _ = ComponentType<Transforms.LocalTransform>.Value;
+            _ = ComponentType<Transforms.LocalToWorld>.Value;
+            _ = ComponentType<Transforms.PostTransformMatrix>.Value;
+            _ = ComponentType<Transforms.Parent>.Value;
+            _ = ComponentType<Transforms.PreviousParent>.Value;
+            _ = ComponentType<Transforms.Child>.Value;
+            _ = ComponentType<Transforms.Static>.Value;
+        }
 
         /// <summary>
         /// What the host keeps with <paramref name="world"/>, or null: native memory of its own, which it frees in

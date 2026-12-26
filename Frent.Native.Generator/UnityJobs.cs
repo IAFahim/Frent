@@ -47,7 +47,8 @@ namespace Frent.Native.Generator
     internal enum UnityJobKind { Chunk, TypedChunk, ForEach, ForEachWithEntity }
 
     /// <summary>One job interface of one job struct.</summary>
-    internal sealed record UnityJobModel(string Job, string Namespace, string ClassName, UnityJobKind Kind, EquatableArray<string> Types, bool IsPublic, bool HasVerbs, UnityJobInfo Info);
+    /// <param name="Kernel">The row loop that <see cref="ForEachKernelGenerator"/> writes for it, or empty.</param>
+    internal sealed record UnityJobModel(string Job, string Namespace, string ClassName, UnityJobKind Kind, EquatableArray<string> Types, bool IsPublic, bool HasVerbs, UnityJobInfo Info, string Kernel);
 
     /// <summary>
     /// Makes Frent.Native's jobs plain Unity jobs, in projects that use the com.frent.native package. For every
@@ -140,7 +141,8 @@ namespace Frent.Native.Generator
                 IsPublic(job) && x.Interface.TypeArguments.All(IsPublic),
                 // with two job interfaces, job.ScheduleParallel(query) would not say which Execute to run
                 found.Length == 1 && (x.Kind is UnityJobKind.ForEach or UnityJobKind.ForEachWithEntity || x.Kind == UnityJobKind.Chunk && info.HasLookups),
-                info)).ToImmutableArray();
+                info,
+                x.Kind == UnityJobKind.ForEach ? ForEachKernelGenerator.BurstKernel(compilation, job, x.Interface, ct) : "")).ToImmutableArray();
         }
 
         private static bool IsPublic(ITypeSymbol type)
@@ -183,6 +185,7 @@ namespace Frent.Native.Generator
             foreach (UnityJobModel j in jobs)
                 foreach (string wrapper in Wrappers(j.Job, j.Kind, j.Types.ToArray()))
                     if (registered.Add(wrapper)) Line(0, $"[assembly: {Register}(typeof({wrapper}))]");
+            EmitComponentTypes(jobs, Line);
             foreach (UnityJobModel j in jobs.Where(j => j.HasVerbs))
             {
                 Line(0, "");
@@ -197,6 +200,25 @@ namespace Frent.Native.Generator
                 if (indent == 1) Line(0, "}");
             }
             return s.ToString();
+        }
+
+        /// <summary>Burst code that schedules a job looks its component types up, so they are registered when the project loads.</summary>
+        private static void EmitComponentTypes(ImmutableArray<UnityJobModel> jobs, Action<int, string> line)
+        {
+            string[] types = jobs.SelectMany(j => j.Types.Concat(j.Info.LookupReads).Concat(j.Info.LookupWrites)).Distinct().OrderBy(t => t, StringComparer.Ordinal).ToArray();
+            if (types.Length == 0) return;
+            line(0, "namespace Frent.Native.Generated");
+            line(0, "{");
+            line(1, "[global::System.Runtime.CompilerServices.CompilerGenerated]");
+            line(1, "internal static class FrentJobTypes_" + UnityLoad.Identifier(jobs[0].Job));
+            line(1, "{");
+            foreach (string a in UnityLoad.OnLoad) line(a[0] == '#' ? 0 : 2, a);
+            line(2, "private static void Register()");
+            line(2, "{");
+            foreach (string t in types) line(3, $"{Bridge}FrentComponentTypes.Register<{t}>();");
+            line(2, "}");
+            line(1, "}");
+            line(0, "}");
         }
 
         private static void EmitVerbs(UnityJobModel j, int indent, Action<int, string> line)
@@ -227,7 +249,9 @@ namespace Frent.Native.Generator
                     line(indent + 2, $"=> {Bridge}NativeQueryJobExtensions.{name}(job, query, {N}ComponentAccess.FromChunkJob(query.Desc){Lookups(j.Info, "And")}{(schedules ? ", dependsOn" : "")});");
                     continue;
                 }
-                string start = $"{Bridge}NativeQueryJobExtensions.Start{j.Kind}<{j.Job}, {string.Join(", ", j.Types)}>(query, in job, ";
+                // the loop is named here because Burst code cannot look it up by the job's type
+                (string method, string kernel) = j.Kernel.Length > 0 ? ("StartForEachKernel", j.Kernel + ", ") : ("Start" + j.Kind, "");
+                string start = $"{Bridge}NativeQueryJobExtensions.{method}<{j.Job}, {kernel}{string.Join(", ", j.Types)}>(query, in job, ";
                 line(indent + 1, $"public static {returns} {name}(this {j.Job} job, {N}NativeQuery query{depends})");
                 line(indent + 2, $"=> {start}default({N}SystemDesc){Lookups(j.Info, "")}, {Bridge}FrentJobMode.{mode}, {dependsOn});");
                 line(0, "");

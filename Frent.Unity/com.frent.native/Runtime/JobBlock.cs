@@ -116,26 +116,37 @@ namespace Frent.Native.UnityBridge
     /// values are read when a job is scheduled, never inside a job, and start from their defaults in every play session.
     /// </para>
     /// </summary>
-    [global::Unity.Scripting.LifecycleManagement.AutoStaticsCleanup]
-    public static partial class FrentJobBatching
+    public static class FrentJobBatching
     {
         const int DefaultBatchesPerWorker = 4;
 
-        static int batchesPerWorker; // 0 = the default
-        static int chunksPerBatch;
+        struct Settings
+        {
+            public int BatchesPerWorker; // 0 = the default
+            public int ChunksPerBatch;
+        }
+
+        static class Shared
+        {
+            struct Key { }
+            public static readonly SharedStatic<Settings> Settings = SharedStatic<Settings>.GetOrCreate<Key>();
+        }
+
+        [UnityEngine.RuntimeInitializeOnLoadMethod(UnityEngine.RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void Reset() => Shared.Settings.Data = default;
 
         /// <summary>Batches per job thread when <see cref="ChunksPerBatch"/> is 0. At least 1; default 4.</summary>
         public static int BatchesPerWorker
         {
-            get => batchesPerWorker == 0 ? DefaultBatchesPerWorker : batchesPerWorker;
-            set => batchesPerWorker = value < 1 ? 1 : value;
+            get => Shared.Settings.Data.BatchesPerWorker == 0 ? DefaultBatchesPerWorker : Shared.Settings.Data.BatchesPerWorker;
+            set => Shared.Settings.Data.BatchesPerWorker = value < 1 ? 1 : value;
         }
 
         /// <summary>Chunks per batch for every query; 0 (the default) derives it from <see cref="BatchesPerWorker"/>; 1 gives 0.1's one chunk per work item.</summary>
         public static int ChunksPerBatch
         {
-            get => chunksPerBatch;
-            set => chunksPerBatch = value < 0 ? 0 : value;
+            get => Shared.Settings.Data.ChunksPerBatch;
+            set => Shared.Settings.Data.ChunksPerBatch = value < 0 ? 0 : value;
         }
 
         /// <summary>The chunks per batch that a schedule of <paramref name="chunkCount"/> chunks uses now.</summary>
@@ -143,8 +154,8 @@ namespace Frent.Native.UnityBridge
         {
             if (chunkCount <= 1)
                 return 1;
-            if (chunksPerBatch > 0)
-                return chunksPerBatch;
+            if (ChunksPerBatch > 0)
+                return ChunksPerBatch;
             long threads = (long)JobsUtility.JobWorkerCount + 1;
             if (threads < 1)
                 threads = 1;

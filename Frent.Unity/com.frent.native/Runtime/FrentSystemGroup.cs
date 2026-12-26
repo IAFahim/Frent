@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Unity.Burst;
 using Unity.Jobs;
 using Unity.Profiling;
 
@@ -21,7 +22,8 @@ namespace Frent.Native.UnityBridge
         /// Main thread, once per frame: schedule jobs that depend on <see cref="FrentSystemContext.Dependency"/> and return
         /// the handle that completes when all of them are done (or <c>context.Dependency</c> when nothing was scheduled).
         /// Touch only what the system's <see cref="SystemDesc"/> declares; record structural changes in
-        /// <see cref="FrentSystemContext.CommandBuffer"/>.
+        /// <see cref="FrentSystemContext.CommandBuffer"/>. With <c>[BurstCompile]</c> on it, the group runs it as Burst code
+        /// (the struct must be internal or public and hold no managed field).
         /// </summary>
         JobHandle OnUpdate(ref FrentSystemContext context);
 
@@ -102,9 +104,11 @@ namespace Frent.Native.UnityBridge
         sealed class SystemBox<T> : SystemBox where T : struct, IFrentJobSystem
         {
             public T System;
+            readonly unsafe void* burstUpdate = FrentBurstSystems.Compile<T>();
             public override Type Type => typeof(T);
             public override void Create(ref FrentSystemContext context) => System.OnCreate(ref context);
-            public override JobHandle Update(ref FrentSystemContext context) => System.OnUpdate(ref context);
+            public override unsafe JobHandle Update(ref FrentSystemContext context)
+                => burstUpdate != null && BurstCompiler.IsEnabled ? FrentBurstSystems.Run(burstUpdate, ref System, ref context) : System.OnUpdate(ref context);
             public override void Destroy(ref FrentSystemContext context) => System.OnDestroy(ref context);
         }
 

@@ -11,8 +11,7 @@ namespace Frent.Native.Generator
 {
     /// <summary>
     /// Points out, in projects that use the com.frent.native package, code that compiles but would not run as Burst code on
-    /// Unity's job system: calls that use .NET threads, jobs that Unity cannot find, and job code that reads a managed
-    /// static. Silent everywhere else.
+    /// Unity's job system: calls that use .NET threads, and jobs that Unity cannot find. Silent everywhere else.
     /// </summary>
     [DiagnosticAnalyzer(LanguageNames.CSharp)]
     public sealed class UnityJobAnalyzer : DiagnosticAnalyzer
@@ -29,12 +28,7 @@ namespace Frent.Native.Generator
             "Unity's job system and Burst cannot find '{0}': {1}",
             Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
 
-        public static readonly DiagnosticDescriptor StaticInJob = new("FNU003",
-            "Burst cannot read a component type inside a job",
-            "'{0}' reads a managed static, which Burst code cannot: read ComponentType<{1}>.Value on the main thread, store it in a field of the job and {2}",
-            Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
-
-        public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = ImmutableArray.Create(DotNetThreads, Unregistered, StaticInJob);
+        public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = ImmutableArray.Create(DotNetThreads, Unregistered);
 
         public override void Initialize(AnalysisContext context)
         {
@@ -45,7 +39,6 @@ namespace Frent.Native.Generator
                 if (ForEachKernelGenerator.Target(start.Compilation) != LoopTarget.Burst || start.Compilation.AssemblyName == "Frent.Native.Unity") return;
                 var registered = new Lazy<HashSet<string>>(() => new HashSet<string>(UnityJobs.Registered(start.Compilation).Select(t => t.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat))));
                 start.RegisterOperationAction(c => Invocation(c, registered), OperationKind.Invocation);
-                start.RegisterOperationAction(PropertyRead, OperationKind.PropertyReference);
             });
         }
 
@@ -58,8 +51,6 @@ namespace Frent.Native.Generator
             {
                 if (Replacement(method) is { } instead)
                     c.ReportDiagnostic(Diagnostic.Create(DotNetThreads, call.Syntax.GetLocation(), method.ContainingType.Name + "." + method.Name, instead));
-                else if (method.ContainingType.Name == "ParallelWriter" && method.TypeArguments.Length == 1 && !method.Parameters.Any(p => p.Type.Name == "ComponentType") && InsideJob(c.ContainingSymbol))
-                    c.ReportDiagnostic(Diagnostic.Create(StaticInJob, call.Syntax.GetLocation(), $"{method.Name}<{method.TypeArguments[0].Name}>", method.TypeArguments[0].Name, $"pass it to {method.Name}"));
             }
             else if (ns == "Frent.Native.UnityBridge" && method.TypeArguments.Length > 0)
             {
@@ -86,27 +77,6 @@ namespace Frent.Native.Generator
                 default:
                     return null;
             }
-        }
-
-        private static void PropertyRead(OperationAnalysisContext c)
-        {
-            IPropertySymbol property = ((IPropertyReferenceOperation)c.Operation).Property;
-            if (property.Name != "Value" || !property.IsStatic || property.ContainingType is not { TypeArguments.Length: 1, Name: "ComponentType" or "SharedComponentType" or "ChunkComponentType" } type
-                || type.ContainingNamespace?.ToDisplayString() != "Frent.Native" || !InsideJob(c.ContainingSymbol)) return;
-            c.ReportDiagnostic(Diagnostic.Create(StaticInJob, c.Operation.Syntax.GetLocation(), $"{type.Name}<{type.TypeArguments[0].Name}>.Value", type.TypeArguments[0].Name, "use the field"));
-        }
-
-        /// <summary>True in the Execute method of a job struct, Frent's or Unity's.</summary>
-        private static bool InsideJob(ISymbol symbol)
-        {
-            if (symbol is not IMethodSymbol { Name: "Execute", IsStatic: false } method || method.ContainingType is not { TypeKind: TypeKind.Struct } type) return false;
-            foreach (INamedTypeSymbol i in type.AllInterfaces)
-            {
-                string? ns = i.ContainingNamespace?.ToDisplayString();
-                if (ns == "Frent.Native" && i.Name is "IChunkJob" or "IForEach" or "IForEachWithEntity" or "IJobEntity") return true;
-                if (ns == "Unity.Jobs" && i.Name.StartsWith("IJob", StringComparison.Ordinal)) return true;
-            }
-            return false;
         }
 
         private static void CheckRegistered(OperationAnalysisContext c, IInvocationOperation call, IMethodSymbol method, Lazy<HashSet<string>> registered)

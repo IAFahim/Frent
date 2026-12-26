@@ -54,10 +54,9 @@ namespace Frent.Native
         private static readonly object s_lock = new object();
         private static readonly Dictionary<int, int[]> s_registered = new Dictionary<int, int[]>();
         private static readonly Dictionary<int, int[]> s_resolved = new Dictionary<int, int[]>();
-        private static int s_version;
 
         /// <summary>Bumped by every registration; worlds rebuild their cached instantiate plans when it changes.</summary>
-        internal static int Version => Volatile.Read(ref s_version);
+        internal static int Version => Volatile.Read(ref SharedState.Data.EntityRefsVersion);
 
         /// <summary>Registers every <see cref="Entity"/> field of <typeparamref name="T"/> (found by reflection, nested structs included).</summary>
         public static void Register<T>() where T : unmanaged
@@ -100,8 +99,25 @@ namespace Frent.Native
             {
                 s_registered[type.TypeIndex] = offsets;
                 s_resolved.Clear();
-                Interlocked.Increment(ref s_version);
+                Interlocked.Increment(ref SharedState.Data.EntityRefsVersion);
             }
+        }
+
+        /// <summary>Writes the offsets of <see cref="Lookup"/> to <paramref name="output"/> (unless null) and returns how many there are.</summary>
+        internal static int CopyOffsets(int typeIndex, int* output)
+        {
+            int count = -1;
+            CopyManaged(typeIndex, output, ref count);
+            return count >= 0 ? count : SharedState.Data.EntityOffsets(typeIndex, output);
+        }
+
+        [BurstDiscard]
+        private static void CopyManaged(int typeIndex, int* output, ref int count)
+        {
+            int[] offsets = Lookup(typeIndex);
+            count = offsets.Length;
+            if (output == null) return;
+            for (int i = 0; i < offsets.Length; i++) output[i] = offsets[i];
         }
 
         /// <summary>Offsets for a type index: registered ones, else (buffer elements) discovered ones, else none. Cached.</summary>

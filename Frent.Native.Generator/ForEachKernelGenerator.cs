@@ -119,6 +119,17 @@ namespace Frent.Native.Generator
             }
         }
 
+        /// <summary>The struct with the row loop that this generator writes for Burst for <paramref name="job"/> as a <paramref name="loop"/>; empty when it writes none.</summary>
+        internal static string BurstKernel(Compilation compilation, INamedTypeSymbol job, INamedTypeSymbol loop, CancellationToken ct)
+        {
+            KernelModel model = Parse(compilation, LoopTarget.Burst, job, loop, ct);
+            return model.Body.Length == 0 ? "" : $"global::Frent.Native.Generated.{ClassName(compilation.AssemblyName ?? "")}.{BurstKernelName(model)}";
+        }
+
+        private static string BurstKernelName(KernelModel j) => "Kernel_" + UnityLoad.Identifier(j.Job + "_" + string.Join("_", j.Types));
+
+        private static string ClassName(string assembly) => "ForEachKernels_" + UnityLoad.Identifier(assembly);
+
         private static bool Reachable(Compilation compilation, ITypeSymbol type)
         {
             if (!compilation.IsSymbolAccessibleWithin(type, compilation.Assembly)) return false;
@@ -127,7 +138,7 @@ namespace Frent.Native.Generator
 
         private static string Emit(ImmutableArray<KernelModel> jobs, LoopTarget target, string assembly)
         {
-            string name = "ForEachKernels_" + new string(assembly.Select(ch => char.IsLetterOrDigit(ch) ? ch : '_').ToArray());
+            string name = ClassName(assembly);
             var s = new StringBuilder();
             void Line(int indent, string text) => s.Append(' ', indent * 4).Append(text).Append('\n');
 
@@ -191,7 +202,7 @@ namespace Frent.Native.Generator
         private static void EmitBurst(KernelModel[] kernels, string name, Action<int, string> line)
         {
             const string unity = "global::Frent.Native.UnityBridge.", noAlias = "[global::Unity.Burst.NoAlias] ";
-            string Arguments(int k) => $"{kernels[k].Job}, global::Frent.Native.Generated.{name}.Kernel{k}, {string.Join(", ", kernels[k].Types)}";
+            string Arguments(int k) => $"{kernels[k].Job}, global::Frent.Native.Generated.{name}.{BurstKernelName(kernels[k])}, {string.Join(", ", kernels[k].Types)}";
 
             line(0, "#nullable disable");
             line(0, "#pragma warning disable");
@@ -203,10 +214,7 @@ namespace Frent.Native.Generator
             line(1, "[global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]");
             line(1, "internal static unsafe class " + name);
             line(1, "{");
-            line(0, "#if UNITY_EDITOR");
-            line(2, "[global::UnityEditor.InitializeOnLoadMethod]");
-            line(0, "#endif");
-            line(2, "[global::UnityEngine.RuntimeInitializeOnLoadMethod(global::UnityEngine.RuntimeInitializeLoadType.SubsystemRegistration)]");
+            foreach (string a in UnityLoad.OnLoad) line(a[0] == '#' ? 0 : 2, a);
             line(2, "private static void Register()");
             line(2, "{");
             for (int k = 0; k < kernels.Length; k++) line(3, $"{unity}BurstForEachKernels.Register<{Arguments(k)}>();");
@@ -216,7 +224,7 @@ namespace Frent.Native.Generator
                 KernelModel j = kernels[k];
                 line(0, "");
                 line(2, "// " + Plain(j.Job));
-                line(2, $"internal struct Kernel{k} : {unity}IForEachKernel<{j.Job}, {string.Join(", ", j.Types)}>");
+                line(2, $"internal struct {BurstKernelName(j)} : {unity}IForEachKernel<{j.Job}, {string.Join(", ", j.Types)}>");
                 line(2, "{");
                 line(3, $"public int Rows({noAlias}ref {j.Job} job, {string.Join(", ", j.Types.Select((t, i) => $"{noAlias}{t}* c{i + 1}"))}, int count)");
                 line(3, "{");

@@ -55,7 +55,7 @@ namespace Frent.Native.UnityBridge
 
         internal static void Add(in NativeWorld world, string name)
         {
-            _ = FrentJobHost.Instance; // connected, so that it hears of the dispose
+            FrentJobHost.Connect(); // so that it hears of the dispose
             HostJobSystem.Watch(world);
             s_all.Add(new FrentWorldInfo(string.IsNullOrEmpty(name) ? "World" : name, in world, ++s_created));
         }

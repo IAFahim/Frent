@@ -59,7 +59,7 @@ public struct T : IBufferElementData { public Entity Value; }
             unity ? s_unity.Value : Harness.References,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true, optimizationLevel: OptimizationLevel.Release, nullableContextOptions: NullableContextOptions.Disable));
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
-            new[] { new JobEntityGenerator().AsSourceGenerator(), new ForEachKernelGenerator().AsSourceGenerator(), new UnityJobs().AsSourceGenerator() },
+            new[] { new JobEntityGenerator().AsSourceGenerator(), new ForEachKernelGenerator().AsSourceGenerator(), new UnityJobs().AsSourceGenerator(), new UnityLoad().AsSourceGenerator() },
             parseOptions: Harness.Parse(),
             driverOptions: new GeneratorDriverOptions(IncrementalGeneratorOutputKind.None, trackIncrementalGeneratorSteps: true));
         driver = driver.RunGeneratorsAndUpdateCompilation(input, out Compilation output, out ImmutableArray<Diagnostic> generator);
@@ -231,16 +231,59 @@ public struct Count : IParallelForJob { public void Execute(int start, int end, 
         Assert.That(message, Does.Contain("'" + name + "'").And.Contain(instead));
     }
 
+    // ---- what Burst code needs before it runs
+
+    private static string[] Types(Result r) => r.Text.Split('\n').Where(l => l.Contains("FrentComponentTypes.Register")).Select(l => l.Trim().Replace("global::", "").Replace("Frent.Native.UnityBridge.FrentComponentTypes.Register", "")).Distinct().OrderBy(l => l, StringComparer.Ordinal).ToArray();
+
     [Test]
-    public void AStaticReadInAJobIsPointedOut()
+    public void TheComponentTypesThatCodeNamesAreRegistered()
     {
-        Assert.That(Warning(Run(Prelude + "public struct Chunks : IChunkJob { public unsafe void Execute(in ChunkView chunk, int i) { chunk.GetComponents<P>(ComponentType<P>.Value); } }"), "FNU003"),
-            Does.Contain("ComponentType<P>.Value").And.Contain("field of the job"));
-        Assert.That(Warning(Run(Prelude + "public struct Add : IForEachWithEntity<P> { public EntityCommandBuffer.ParallelWriter Commands; public void Execute(Entity e, ref P p) { Commands.AddComponent(0, e, new V()); } }"), "FNU003"),
-            Does.Contain("AddComponent<V>").And.Contain("pass it to AddComponent"));
-        Assert.That(Run(Prelude + @"
-public struct Add : IForEachWithEntity<P> { public ComponentType V; public EntityCommandBuffer.ParallelWriter Commands; public void Execute(Entity e, ref P p) { Commands.AddComponent(0, e, V, new V()); } }
-public static class Setup { public static ComponentType Main() => ComponentType<P>.Value; }").Analyzer, Is.Empty);
+        Result r = Run(Prelude + @"
+public struct Team : ISharedComponentData { public int Id; }
+public struct Box { public int Id; }
+public struct Move : IForEach<P> { [ReadOnly] public ComponentLookup<W> Masses; public void Execute(ref P p) { } }
+public struct Add : IForEachWithEntity<P> { public EntityCommandBuffer.ParallelWriter Commands; public void Execute(Entity e, ref P p) { Commands.AddComponent(0, e, new V()); } }
+public static class Setup
+{
+    public static int Main(NativeWorld world, Entity e) => ComponentType<Entity>.Value.Size + world.GetChunkComponent<Box>(e).Id + world.GetSharedComponent<Team>(e).Id;
+    static ComponentType Of<C>() where C : unmanaged => ComponentType<C>.Value;
+    static void Start(NativeWorld world, NativeQuery query) { query.ScheduleForEach<Move, P>(new Move(), world); world.CreateEntity(new X1()); world.Query<X2>().Build(); ComponentAccess.Read<X3>(); }
+}
+public struct X1 { public int I; }
+public struct X2 { public int I; }
+public struct X3 { public int I; }");
+        Assert.That(Types(r), Is.EqualTo(new[] { "<Frent.Native.Entity>();", "<P>();", "<V>();", "<W>();", "<X1>();", "<X2>();", "<X3>();", "Chunk<Box>();", "Shared<Team>();" }));
+        Assert.That(r.Analyzer, Is.Empty);
+    }
+
+    [Test]
+    public void AnIJobEntityRegistersItsTypes()
+        => Assert.That(Run(Prelude + "namespace Game { public partial struct Each : IJobEntity { void Execute(ref P p, in V v) { } } }").Text,
+            Does.Contain("internal static class FrentJobTypes_Game_Each").And.Contain("try { global::Game.Each.GetSystemDesc(); }"));
+
+    [Test]
+    public void AJobWithARowLoopNamesItWhereItStarts()
+    {
+        Result r = Run(Prelude + "public struct Clamp : IForEach<P> { public void Execute(ref P p) { if (p.X < 0f) p.X = 0f; } }" + Main("new Clamp().ScheduleParallel(query);"));
+        Assert.That(r.Text, Does.Contain("internal struct Kernel_Clamp_P : "));
+        Assert.That(r.Text, Does.Contain("StartForEachKernel<global::Clamp, global::Frent.Native.Generated.ForEachKernels_Game.Kernel_Clamp_P, global::P>(query, in job, "));
+    }
+
+    [Test]
+    public void ABurstCompiledSystemUpdateGetsAStaticEntrance()
+    {
+        const string system = @"
+SCOPE struct Age : IFrentJobSystem
+{
+    NativeQuery query;
+    public void OnCreate(ref FrentSystemContext c) { }
+    ATTRIBUTE public JobHandle OnUpdate(ref FrentSystemContext c) => c.Dependency;
+    public void OnDestroy(ref FrentSystemContext c) { }
+}";
+        string text = Run(Prelude + system.Replace("SCOPE", "public").Replace("ATTRIBUTE", "[Unity.Burst.BurstCompile]")).Text;
+        Assert.That(text, Does.Contain("FrentBurstSystems.Register<global::Age>(Update0);").And.Contain("=> *jobs = ((global::Age*)system)->OnUpdate(ref *context);"));
+        Assert.That(Run(Prelude + system.Replace("SCOPE", "public").Replace("ATTRIBUTE", "")).Text, Does.Not.Contain("FrentBurstSystems"));
+        Assert.That(Run(Prelude + "public class Outer {" + system.Replace("SCOPE", "private").Replace("ATTRIBUTE", "[Unity.Burst.BurstCompile]") + "}").Text, Does.Not.Contain("FrentBurstSystems"));
     }
 
     // ---- outside Unity, and while typing
