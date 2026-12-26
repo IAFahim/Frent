@@ -136,6 +136,25 @@ internal class CommandBufferTests
     }
 
     [Test]
+    public void AddComponent_SameEntity_MovesOnceAndKeepsEventOrder()
+    {
+        using World world = new World();
+        CommandBuffer commandBuffer = new CommandBuffer(world);
+        Entity e = world.Create(new Class1());
+
+        List<(ComponentID, int)> added = [];
+        world.ComponentAdded += (entity, id) => added.Add((id, entity.ComponentTypes.Length));
+
+        commandBuffer.AddComponent(e, new Struct1(1));
+        commandBuffer.AddComponent(e, new Struct2(2));
+        commandBuffer.AddComponent(e, new Struct3(3));
+        commandBuffer.Playback();
+
+        That(added, Is.EqualTo(new[] { (Component<Struct3>.ID, 4), (Component<Struct2>.ID, 4), (Component<Struct1>.ID, 4) }));
+        That((e.Get<Struct1>().Value, e.Get<Struct2>().Value, e.Get<Struct3>().Value), Is.EqualTo((1, 2, 3)));
+    }
+
+    [Test]
     public void AddComponentAs_AddsComponentOnPlayback()
     {
         using World world = new World();

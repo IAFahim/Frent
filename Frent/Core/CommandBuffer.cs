@@ -429,6 +429,20 @@ public class CommandBuffer
                     record.GetBitset().Set(sparseIndex);
                     record.Flags |= EntityFlags.HasHadSparseComponents;
                 }
+                else if (command.IsPlaced || (_addComponentBuffer.HasElements && _addComponentBuffer.Top.Entity == concrete))
+                {
+                    if (!command.IsPlaced)
+                        PlaceQueuedAdds(concrete, componentHandle, ref record);
+
+                    int index = record.Archetype.GetComponentIndex(componentHandle.ComponentID);
+                    if (index == 0)
+                        continue; // an initer or event removed it
+
+                    runner = record.Archetype.Components[index];
+                    archIndex = record.Index;
+
+                    runner.Value.CallIniter(concrete, archIndex);
+                }
                 else
                 {
                     _world.AddArchetypicalComponent(concrete, ref record, componentHandle.ComponentID, out var location, out var destination);
@@ -542,6 +556,33 @@ public class CommandBuffer
     }
     static void Throw_NoEntityBeingCreated() => throw new InvalidOperationException("Use CommandBuffer.Entity() to begin creating an entity!");
     static void Throw_EntityFromDifferentWorld() => throw new InvalidOperationException("This entity belongs to another world!");
+
+    // moves the entity once for this add and the adds queued right before it on the same entity
+    private void PlaceQueuedAdds(Entity entity, ComponentHandle handle, ref EntityLocation record)
+    {
+        ArchetypeID destination = _world.AddComponentLookup.FindAdjacentArchetypeID(handle.ComponentID, record.ArchetypeID, _world, ArchetypeEdgeType.AddComponent);
+
+        Span<AddComponent> queued = _addComponentBuffer.AsSpan();
+        int start = queued.Length;
+        for (; start > 0 && queued[start - 1].Entity == entity; start--)
+        {
+            ComponentID id = queued[start - 1].ComponentHandle.ComponentID;
+            if (id.IsSparseComponent || destination.HasComponent(id))
+                break;
+            destination = _world.AddComponentLookup.FindAdjacentArchetypeID(id, destination, _world, ArchetypeEdgeType.AddComponent);
+        }
+
+        Archetype archetype = destination.Archetype(_world);
+        _world.MoveEntityToArchetypeAdd(entity, ref record, out var location, archetype);
+        archetype.GetComponentStorage(handle.ComponentID).PullComponentFrom(handle.ParentTable, location.Index, handle.Index);
+
+        foreach (ref AddComponent add in queued.Slice(start))
+        {
+            handle = add.ComponentHandle;
+            archetype.GetComponentStorage(handle.ComponentID).PullComponentFrom(handle.ParentTable, location.Index, handle.Index);
+            add.IsPlaced = true;
+        }
+    }
 
     private void SetIsActive()
     {
