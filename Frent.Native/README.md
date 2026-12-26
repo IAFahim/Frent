@@ -909,8 +909,9 @@ Some behaviour differs from Unity:
 
 ## Generated per-entity jobs (`IJobEntity`)
 
-`Frent.Native.Generator` is a Roslyn source generator (in `../Frent.Native.Generator`, a separate DLL) that turns a
-`partial struct` with one `Execute` method into a chunk job, the way Unity's IJobEntity does. It is not limited to six
+`Frent.Native.Generator` is a Roslyn source generator (in `../Frent.Native.Generator`, a separate DLL). It writes faster
+loops for `IForEach` jobs, without a change to them (see [Performance](../docs/native/performance.md#foreach-loops)). It also
+turns a `partial struct` with one `Execute` method into a chunk job, the way Unity's IJobEntity does. It is not limited to six
 component types like `IForEach`, and it knows from the signature which columns the job reads and which it writes.
 
 ```xml

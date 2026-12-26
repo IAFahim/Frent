@@ -40,10 +40,11 @@ The checks are compiled into Frent.Native itself, so they follow the configurati
 
 `JobSafety.Enabled` tells you at run time which one you have. Develop against Debug and ship Release.
 
-### The IJobEntity source generator (optional)
+### The source generator
 
-`Frent.Native.Generator` writes the chunk loop for `partial struct X : IJobEntity` ([Jobs](jobs.md#generated-per-entity-jobs)).
-Add it as an analyzer:
+`Frent.Native.Generator` makes the loops of your `IForEach` jobs [up to several times as fast](performance.md#foreach-loops)
+in Release builds, without a change to the jobs, and writes the chunk loop for `partial struct X : IJobEntity`
+([Jobs](jobs.md#generated-per-entity-jobs)). Everything except `IJobEntity` works without it. Add it as an analyzer:
 
 ```xml
 <ItemGroup>
@@ -53,20 +54,22 @@ Add it as an analyzer:
 ```
 
 It targets `netstandard2.0` and Microsoft.CodeAnalysis 4.3.0. The assembly that declares the jobs needs
-`AllowUnsafeBlocks`; without it the generator reports FNJE015 instead of generating.
+`AllowUnsafeBlocks` and C# 9 or newer; without them `IForEach` jobs keep their plain loop, and an `IJobEntity` job gets
+the error FNJE015.
 
 ## Unity
 
 The package `com.frent.native` lives in `Frent.Unity/com.frent.native`. It needs Unity 2022.3 or newer,
 `com.unity.burst` 1.8.12 or newer and `com.unity.collections` 2.1.4 or newer.
 
-1. Build Frent.Native for `netstandard2.1` and put the DLL into the package:
+1. Build Frent.Native for `netstandard2.1` and the source generator, and put both DLLs into the package:
 
    ```sh
    Frent.Unity/build-plugins.sh native
    ```
 
-   This builds `Frent.Native.dll` into `Frent.Unity/com.frent.native/Runtime/Plugins/`. `CONFIG=Debug` builds it with
+   This builds `Frent.Native.dll` into `Frent.Unity/com.frent.native/Runtime/Plugins/`, and `Frent.Native.Generator.dll`
+   with its `.meta` into `Runtime/Analyzers/`. `CONFIG=Debug` builds it with
    `FRENT_NATIVE_CHECKS`. Only the `netstandard2.1` build goes to Unity.
 
 2. Add the package to your project's `Packages/manifest.json` as a local path:
@@ -89,7 +92,7 @@ The package `com.frent.native` lives in `Frent.Unity/com.frent.native`. It needs
    https://github.com/IAFahim/Frent.git?path=/Frent.Unity/com.frent.native#unmanaged-core
    ```
 
-The IJobEntity generator can run in Unity too; [Unity](unity.md#the-ijobentity-generator-in-unity) has the steps.
+[Unity](unity.md#the-source-generator-in-unity) says what the source generator does there.
 
 `Frent.Unity/com.frent.views` is a different package, for Burst jobs over a managed Frent `World`. You do not need it
 for Frent.Native.

@@ -112,31 +112,23 @@ Frent library, so that a project that uses only Frent.Native never needs `Frent.
    https://github.com/<your-fork>/Frent.git?path=/Frent.Unity/com.frent.native#unmanaged-core
    ```
 
-### Optional: the IJobEntity source generator
+### The source generator
 
-`Frent.Native.Generator` (see "Generated per-entity jobs" in `../Frent.Native/README.md`) writes the chunk loop for
-`partial struct X : IJobEntity`. Unity runs Roslyn source generators from DLLs that carry the `RoslynAnalyzer` asset
-label. To ship it with the package:
+`build-plugins.sh native` also builds `Frent.Native.Generator` into `com.frent.native/Runtime/Analyzers`. It makes
+`ScheduleForEach` jobs that use `float3` or have an `if` 1.7 to 5 times as fast on one thread, and writes the chunk loop for
+`partial struct X : IJobEntity` (see "Generated per-entity jobs" in `../Frent.Native/README.md`).
 
-1. Build it (netstandard2.0, no dependencies besides the compiler's own Roslyn) and copy the one DLL:
-
-   ```sh
-   dotnet build Frent.Native.Generator/Frent.Native.Generator.csproj -c Release
-   mkdir -p Frent.Unity/com.frent.native/Runtime/Analyzers
-   cp Frent.Native.Generator/bin/Release/netstandard2.0/Frent.Native.Generator.dll Frent.Unity/com.frent.native/Runtime/Analyzers/
-   ```
-
-   Keep it out of `Runtime/Plugins/`, which holds only the runtime DLL.
-2. Select the DLL in the Editor. In its import settings clear every platform (Any Platform, Editor and the players) and
-   Auto Reference, so that it is never loaded as a runtime or editor assembly. Add the asset label `RoslynAnalyzer`
-   (exactly that) and apply. The label and the settings live in the DLL's `.meta`; commit it with the DLL, as in step 3.
-3. Scope: an analyzer inside a folder with an assembly definition applies to that assembly and to every assembly that
+1. Unity runs a DLL as a source generator when its `.meta` has the asset label `RoslynAnalyzer` and no platform. The
+   script writes that `.meta`; commit it with the DLL, as in step 3 above. Keep the DLL out of `Runtime/Plugins/`, which
+   holds only the runtime DLL.
+2. Scope: an analyzer inside a folder with an assembly definition applies to that assembly and to every assembly that
    references it. Under `Runtime/` the generator therefore runs for `Frent.Native.Unity` and for each assembly that
    references it, including `Assembly-CSharp` (the asmdef is auto-referenced). A project that does not use the glue can
    put the DLL in `Assets/` outside any asmdef folder instead, where it applies to the scripts without an asmdef.
-4. Assemblies that declare jobs need Allow unsafe code (`"allowUnsafeCode": true`); otherwise the generator reports
-   FNJE015 instead of generating.
-5. The DLL references Microsoft.CodeAnalysis 4.3.0, the same version as `Frent.Generator`. An editor whose compiler ships
+3. Assemblies that declare jobs need Allow unsafe code (`"allowUnsafeCode": true`); otherwise an `IJobEntity` gets the
+   error FNJE015 and an `IForEach` job keeps its plain loop. For the faster loops they also reference `Unity.Burst`, and
+   the job's fields are public.
+4. The DLL references Microsoft.CodeAnalysis 4.3.0, the same version as `Frent.Generator`. An editor whose compiler ships
    an older Roslyn cannot load it.
 
 Schedule a generated job through the glue with its chunk job (Prepare captures the component types and the world

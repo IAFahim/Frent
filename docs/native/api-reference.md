@@ -65,6 +65,7 @@ how the pieces fit together; this page is for looking up a signature.
   - [EntityIndexInChunkAttribute](#class-entityindexinchunkattribute)
   - [EntityIndexInQueryAttribute](#class-entityindexinqueryattribute)
   - [EntityReferences](#static-class-entityreferences)
+  - [ForEachKernels](#static-class-foreachkernels)
   - [IBufferElementData](#interface-ibufferelementdata)
   - [IChunkJob](#interface-ichunkjob)
   - [IChunkJob&lt;T1, T2, T3, T4, T5, T6&gt;](#interface-ichunkjobt1-t2-t3-t4-t5-t6)
@@ -1094,6 +1095,23 @@ Declares where `Entity` values sit inside component types, so `NativeWorld.Insta
 | `static void Register<T>() where T : unmanaged` | Registers every `Entity` field of `T` (found by reflection, nested structs included). |
 | `static void Register<T>(params int[] byteOffsets) where T : unmanaged` | Registers explicit byte offsets of `Entity` fields inside `T` (or inside one buffer element). |
 
+### static class ForEachKernels
+
+```csharp
+public static class ForEachKernels
+```
+
+Called by code that Frent.Native.Generator writes. The .NET compiler runs a per-row `Execute` one row at a time; for jobs whose arithmetic allows it the generator writes a kernel that handles a vector of rows at once, with the same results bit for bit. Every ForEach row loop asks for the job's kernel first and runs the rows it leaves over through `Execute`. Not in the netstandard2.1 build: Burst vectorizes the row loop itself.
+
+| Member | Description |
+|---|---|
+| `const int MaxStride = 16` | Most values per row (floats of one component) a kernel handles. |
+| `static Vector<T> Max<T>(Vector<T> a, Vector<T> b)` | Math.Max for every value: NaN wins, and +0 is greater than -0. |
+| `static Vector<T> Min<T>(Vector<T> a, Vector<T> b)` | Math.Min for every value: NaN wins, and -0 is less than +0 (Vector.Min differs per CPU before .NET 9). |
+| `static Vector<int> LaneMask32(int stride, int lane, int vector)` | For rows of `stride` packed 4-byte values: all bits set where vector number `vector` holds value number `lane` of a row. |
+| `static Vector<long> LaneMask64(int stride, int lane, int vector)` | `ForEachKernels.LaneMask32` for 8-byte values. |
+| `static void Register(Assembly assembly, delegate*<Type, Type, void*> find)` |  |
+
 ### interface IBufferElementData
 
 ```csharp
@@ -1579,11 +1597,13 @@ public static class NativeJobs
 
 | Member | Description |
 |---|---|
+| `static bool IsMultithreaded { get; }` | True when jobs and parallel loops can use worker threads. False on single-threaded WebAssembly (Unity WebGL without threading support) or after `NativeJobs.UseSingleThread`; then everything runs on the calling thread and a scheduled job runs as soon as it is scheduled (its dependencies first). |
 | `static int CurrentThreadIndex { get; }` | The calling thread's index (see `ChunkView.ThreadIndex`); -1 when none is free. .NET only. |
 | `static JobHandle Schedule<TJob>(TJob job, int count, JobHandle dependsOn = default) where TJob : struct, IParallelForJob` | Schedules `job` over [0, `count`) to run asynchronously after `dependsOn`, fanned out over thread-pool threads like `NativeJobs.ParallelFor`. No world tracks it: complete it before any structural change of a world it touches (or use `NativeWorld.ScheduleParallelFor`). |
 | `static JobHandle Schedule<TJob>(TJob job, int count, JobHandle dependsOn, in ScheduleOptions options) where TJob : struct, IParallelForJob` | `NativeJobs.Schedule` with explicit split options. |
 | `static void ParallelFor<TJob>(ref TJob job, int count) where TJob : struct, IParallelForJob` | `NativeJobs.ParallelFor` with default options. |
 | `static void ParallelFor<TJob>(ref TJob job, int count, in ScheduleOptions options) where TJob : struct, IParallelForJob` | Runs `job` over [0, `count`) on the calling thread plus thread-pool threads and blocks until done. Each thread works on its own copy of the job. Exceptions are rethrown in an `System.AggregateException`. |
+| `static void UseSingleThread()` | Runs every job, parallel loop and system on the calling thread from now on. Frent detects runtimes that cannot start threads by itself; call this at startup (before scheduling anything) where threads start but never run, or to debug with one thread. |
 
 ### struct NativeQuery
 

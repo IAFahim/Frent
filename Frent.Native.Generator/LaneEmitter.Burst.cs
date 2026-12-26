@@ -67,7 +67,7 @@ namespace Frent.Native.Generator
                 loops.Add(indent + "{");
                 var body = new List<string>();
                 var names = new Dictionary<int, string>();
-                var stores = strand.Value.Select(s => $"{Pointer(s.Component)}[i] = {Scalar(s.Root, lanes, block, names, body)};").ToList();
+                var stores = strand.Value.Select(s => $"{Pointer(s.Component)}[i] = {Stored(s.Root, s.Component, Scalar(s.Root, lanes, block, names, body), body)};").ToList();
                 loops.AddRange(body.Concat(stores).Select(b => indent + "    " + b));
                 loops.Add(indent + "}");
                 loops.Add("}");
@@ -77,6 +77,21 @@ namespace Frent.Native.Generator
             lines.AddRange(loops);
             lines.Add($"return {rows};");
             return lines.ToArray();
+        }
+
+        /// <summary>
+        /// "Write x where the condition holds, else what was there": Burst makes that a masked store, which AMD processors run
+        /// ten times slower than writing whole vectors. An exclusive or with 0 (<c>count >> 31</c>) hides the pattern.
+        /// </summary>
+        private string Stored(Node root, int component, string name, List<string> body)
+        {
+            bool KeepsOld(Node n) => n.Kind is "select" or "blend" && n.Args.Skip(n.Args.Length - 2).Any(a => a.Kind == "load" && a.Component == component || KeepsOld(a));
+            if (!KeepsOld(root)) return name;
+            string zero = ShareScalar("int", "count >> 31");
+            if (root.Type == SpecialType.System_Int32) return name + " ^ " + zero;
+            string bits = root.Type == SpecialType.System_Double ? "long" : "int", kept = "b" + (component + 1);
+            body.Add($"{bits} {kept} = *({bits}*)&{name} ^ {zero};");
+            return $"*({LaneEvaluator.Keyword(root.Type)}*)&{kept}";
         }
 
         private static bool Alike(Node n, HashSet<int> seen)
@@ -102,7 +117,7 @@ namespace Frent.Native.Generator
                     if ((set & (1 << i % lanes)) != 0) bits |= 1ul << i;
                 // `count >> 31` is 0. It hides the bits from Burst, which would otherwise write out the 24 places of a small
                 // block one by one, each with its own branch, before it looks for vectors.
-                string places = block * lanes > 32 ? ShareScalar("ulong", $"0x{bits:x}ul | (ulong)(count >> 31)") : ShareScalar("uint", $"0x{bits:x}u | (uint)(count >> 31)");
+                string places = block * lanes > 32 ? ShareScalar("ulong", $"0x{bits:x}ul | (uint)(count >> 31)") : ShareScalar("uint", $"0x{bits:x}u | (uint)(count >> 31)");
                 return Local("bool", $"(({places} >> i) & 1) != 0", "at" + set.ToString("x"), body);
             }
 

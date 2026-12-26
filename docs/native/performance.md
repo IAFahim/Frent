@@ -4,6 +4,7 @@
 **On this page:**
 
 - [Core operations](#core-operations)
+- [ForEach loops](#foreach-loops)
 - [Threads](#threads)
 - [Async jobs](#async-jobs)
 - [Enableable components and buffers](#enableable-components-and-buffers)
@@ -59,6 +60,37 @@ the BenchmarkDotNet suites.
 Memory for 1,000,000 entities created one by one, measured as resident memory of a fresh process: 40.8 bytes per entity
 for a 24-byte payload (two components), and 57.0 bytes per entity for 40 bytes (three components). Nothing is on the GC
 heap. The hot paths allocate 0 bytes on the GC heap.
+
+## ForEach loops
+
+The .NET compiler does not turn a loop that calls `Execute` once per row into vector code, and Unity's Burst compiler does
+not when `Execute` has an `if` or uses `float3`. [`Frent.Native.Generator`](installation.md#the-source-generator) writes
+that loop for you, from your unchanged job. Your code and its results stay the same.
+
+On .NET it needs a Release build. `ForEach`, `ScheduleForEach`, `ScheduleParallelForEach` and a generated `IJobEntity` use
+it. Position and velocity of three floats each, `p += v`, on a 4-core Intel Xeon virtual machine
+(`Frent.HeadToHead/RESULTS.md`):
+
+| Entities | One thread, before | One thread, now | All 4 cores, before | All 4 cores, now |
+|---:|---:|---:|---:|---:|
+| 10,000 | 0.76 ns per entity | 0.23 | 0.55 | 0.34 |
+| 100,000 | 0.97 | 0.56 | 0.23 | 0.10 |
+| 1,000,000 | 1.00 | 0.85 | 0.28 | 0.20 |
+
+The more entities, the smaller the gain: 1,000,000 entities do not fit in the cache, and the loop waits for memory.
+
+Which jobs get a faster loop on .NET:
+
+- Each value of a row uses only the same value of the row's other components, the job's fields and constants:
+  `p.Y += v.Y * Dt`, with `+ - * /`, comparisons, `if`, `?:`, early `return`, `Math` and `MathF` `Abs`, `Sqrt`, `Floor`,
+  `Ceiling`, `Min`, `Max` and `Clamp`, and the vector types of `System.Numerics` and `Frent.Native.Mathematics`.
+  `if (p.Y < 0) v.Y = -v.Y;` is fine; `p.X += v.Y` is not.
+- A component is all `float`, all `double` or all `int`, up to 16 values.
+- A job that adds up into its own fields (`Sum += p.X;`) keeps the row loop, but with its fields in registers: 0.57 instead
+  of 2.11 ns per entity at 10,000.
+
+Any other job, and `ForEachWithEntity`, runs row by row as before. The generated file `ForEachKernels.g.cs` says for every
+job which loop it got, and why it did not get a vector loop. [In Unity](#in-unity) the list is longer.
 
 ## Threads
 

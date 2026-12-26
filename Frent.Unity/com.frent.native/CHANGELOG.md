@@ -9,6 +9,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `ScheduleForEach` runs a loop that Burst vectorizes for jobs that use `float3` or have an `if`, when
+  `Frent.Native.Generator` is in the package (`build-plugins.sh native` puts it into `Runtime/Analyzers`). The job and its
+  results stay the same: 1.7 to 5 times as fast on one thread at 10,000 entities in a Unity 7 IL2CPP player. Generated
+  code registers the loops (`BurstForEachKernels`, `IForEachKernel`, `ForEachKernelJob`). With Burst off, `Execute` runs.
 - `.meta` files for the package's assets, written by Unity 7000.0.0a23 (the DLLs and their `.meta` files stay out of git).
 - `FrentJobBatching` (`BatchesPerWorker`, default 4; `ChunksPerBatch`, default 0 = derived): the parallel wrappers
   (`ChunkJobParallel`, `ForEachJob`, `ForEachWithEntityJob`) run one batch of consecutive chunks per parallel-for index,
