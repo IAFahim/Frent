@@ -59,6 +59,7 @@ world.Dispose();                                     // frees every chunk, query
 - **A transform hierarchy** (`LocalTransform`, `Parent`, `Child`, `LocalToWorld`) with its own small math library.
 - **Save and load** of a whole world or part of it, with entity references remapped.
 - **A source generator** that writes the chunk loop for `partial struct X : IJobEntity`.
+- **A Unity 7 ECS compatibility layer and generator** (`Frent.Native.Entities` and `Frent.Native.Entities.Generator`) so you can write modern unmanaged Unity 7 ECS code once and run it unchanged on Unity 7 Burst and standalone `.NET 10`.
 - **A Unity package**, `com.frent.native`, that schedules the same jobs on Unity's job system with Burst.
 
 ## Frent.Native or managed Frent?
@@ -81,12 +82,9 @@ other.
 
 ## Status
 
-- Frent.Native targets `netstandard2.1`, `net8.0` and `net10.0` with no package dependencies. Its test suite passes on
-  .NET.
-- The Unity package compiles against Unity's API shape, and its tests run on .NET against fakes of that API. Version 0.1
-  has run in a Unity 7 Editor and an IL2CPP player with Burst. The later changes (chunk batches, the
-  inline job payload, huge pages) and the `IJobEntity` generator have not yet run in Unity. [Unity](unity.md) lists what
-  still needs a Unity run.
+- Frent.Native targets `netstandard2.1`, `net8.0` and `net10.0` with no package dependencies (`608 passed, 0 failed, 24 skipped` in Release; `43/43` generator tests).
+- `Frent.Native.Entities` + `Frent.Native.Entities.Generator` target `.NET 10` (`21/21` compat tests with 0 B warm GC allocations) and share an unmodified UPM benchmark package (`Frent.Native.Entities.Benchmarks`) with Unity `7000.0.0b2` Burst 2.0.0 (**28/28 bit-exact checksums**, **20/28 rows faster on `.NET 10`**; see [The Unity Way](unity-entities.md)).
+- `com.frent.native` has been compiled and tested inside Unity `7000.0.0b2` Linux CoreCLR Editor alongside `com.unity.entities` `7.0.0` (`0` errors, `0` warnings, `0` `CS0433`, `29/29` EditMode, `5/5` PlayMode including `[BurstDiscard]` witnesses, offline `bcl.dll` AVX2/Strict/High `exit=0`, and `--burst-disable-compilation` negative control). Windows, ARM64, and IL2CPP standalone player builds, `com.frent.views`, and the `RoslynAnalyzer` import of `Frent.Native.Generator` remain unverified in Unity. See [Unity](unity.md).
 
 ## Pages
 
@@ -115,6 +113,7 @@ Read them in this order, or jump to what you need.
 
 **Unity**
 
+- [The Unity Way: One Source on Unity 7 and .NET 10](unity-entities.md): write once in modern unmanaged Unity 7 ECS syntax and run unchanged on Unity 7 Burst and .NET 10
 - [Unity](unity.md): the com.frent.native package: scheduling, systems, Burst rules, Editor safety
 
 **Reference**

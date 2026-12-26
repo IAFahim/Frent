@@ -31,6 +31,8 @@
     href: serialization.md
 - name: Unity
   items:
+  - name: The Unity Way: One Source on Unity 7 and .NET 10
+    href: unity-entities.md
   - name: Unity
     href: unity.md
 - name: Reference

@@ -58,16 +58,19 @@ It targets `netstandard2.0` and Microsoft.CodeAnalysis 4.3.0. The assembly that 
 ## Unity
 
 The package `com.frent.native` lives in `Frent.Unity/com.frent.native`. It needs Unity 2022.3 or newer,
-`com.unity.burst` 1.8.12 or newer and `com.unity.collections` 2.1.4 or newer.
+`com.unity.burst` 1.8.12 or newer and `com.unity.collections` 2.1.4 or newer. It has been verified on Unity `7000.0.0b2`
+alongside `com.unity.entities` `7.0.0` with zero `CS0433` collisions and zero own-code warnings.
 
-1. Build Frent.Native for `netstandard2.1` and put the DLL into the package:
+1. Build Frent.Native for `netstandard2.1` and put the DLL and source-hash stamp into the package:
 
    ```sh
    Frent.Unity/build-plugins.sh native
+   Frent.Unity/build-plugins.sh --check native
    ```
 
-   This builds `Frent.Native.dll` into `Frent.Unity/com.frent.native/Runtime/Plugins/`. `CONFIG=Debug` builds it with
-   `FRENT_NATIVE_CHECKS`. Only the `netstandard2.1` build goes to Unity.
+   This builds `Frent.Native.dll` into `Frent.Unity/com.frent.native/Runtime/Plugins/` and writes `Frent.Native.stamp`
+   (CR-stripped source hash + DLL SHA-256). `--check` verifies the DLL still matches the sources without comparing
+   rebuilt bytes. `CONFIG=Debug` builds it with `FRENT_NATIVE_CHECKS`. Only the `netstandard2.1` build goes to Unity.
 
 2. Add the package to your project's `Packages/manifest.json` as a local path:
 
@@ -82,12 +85,28 @@ The package `com.frent.native` lives in `Frent.Unity/com.frent.native`. It needs
 
    `testables` makes the package's tests show up in the Test Runner (the project needs `com.unity.test-framework`).
 
-3. To install from Git instead, first commit the DLL and the `.meta` files Unity writes for it to the fork you install
-   from, because a Git install ignores files without `.meta` files. Then use:
+3. To install from Git instead, first commit the DLL, stamp, and the `.meta` files Unity writes for them to the fork
+   you install from, because a Git install ignores files without `.meta` files. Then use:
 
    ```
    https://github.com/IAFahim/Frent.git?path=/Frent.Unity/com.frent.native#unmanaged-core
    ```
+
+### Unity 7 ECS compatibility (`Frent.Native.Entities`)
+
+To write modern unmanaged Unity 7 ECS code once as a UPM package and run the exact same files standalone in `.NET 10`,
+reference `Frent.Native.Entities` and its Roslyn source generator from your `.NET 10` host project (never import
+`Frent.Native.Entities` into Unity — Unity uses its real `com.unity.entities` package):
+
+```xml
+<ItemGroup>
+  <ProjectReference Include="path/to/Frent/Frent.Native.Entities/Frent.Native.Entities.csproj" />
+  <ProjectReference Include="path/to/Frent/Frent.Native.Entities.Generator/Frent.Native.Entities.Generator.csproj"
+                    OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+</ItemGroup>
+```
+
+See [The Unity Way](unity-entities.md) for the complete package layout and runnable samples.
 
 The IJobEntity generator can run in Unity too; [Unity](unity.md#the-ijobentity-generator-in-unity) has the steps.
 

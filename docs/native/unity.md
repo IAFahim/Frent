@@ -24,11 +24,11 @@ Frent.Native worlds into the Editor's job safety checks. Everything is in the na
 [Installation](installation.md#unity) has the install steps. The package ships two samples that the Package Manager
 imports (Frent Native for Unity > Samples): Burst Movement and Job Systems.
 
-> **Status.** Version 0.1 of the package has run in a Unity 7 Editor and an IL2CPP player with Burst
-> ([Performance](performance.md#in-unity) has the numbers). The changes since (chunk batches, the inline job payload,
-> huge pages) and the `IJobEntity` generator have been compiled against the shape of Unity's public API, with and
-> without collections checks, and run on .NET against fakes of that API, but not yet in Unity.
-> [What still needs a Unity run](#what-still-needs-a-unity-run) lists what is unverified.
+> **Status.** Verified in Unity `7000.0.0b2` Linux CoreCLR Editor alongside `com.unity.entities` `7.0.0` (`0` errors,
+> `0` warnings, `0` `CS0433`, `29/29` EditMode, `5/5` PlayMode including `[BurstDiscard]` witnesses, offline `bcl.dll`
+> AVX2/Strict/High `exit=0`, and `--burst-disable-compilation` negative control). Windows, ARM64, and IL2CPP standalone
+> player builds, `com.frent.views`, and importing `Frent.Native.Generator` as a `RoslynAnalyzer` in Unity still need
+> verification. See [What still needs a Unity run](#what-still-needs-a-unity-run) and [The Unity Way](unity-entities.md).
 
 ## The pieces
 
@@ -427,23 +427,22 @@ A job with an `[EntityIndexInQuery]` parameter needs `Prepare(query, int* bases)
 
 ## What still needs a Unity run
 
-The compile check proves the package is valid C# 9 against Unity's API shape and against Frent.Native. These need a
-real Unity editor and player:
+Verified on Unity `7000.0.0b2` (Linux x64 CoreCLR Editor, Burst 2.0.0, alongside `com.unity.entities` `7.0.0`):
 
-1. Burst compiles Frent.Native's code from the prebuilt DLL, including the allocator's function-pointer calls, and
-   Burst code reads the huge-page allocator (a `SharedStatic`) and calls into `NativeAllocator.Default`.
-2. Burst accepts the generic wrappers with your job types from another assembly, once registered.
-3. Unity's job reflection accepts the wrapper structs with the inline payload (a fixed-size buffer) and the nested
-   safety tokens, and reports exactly the conflicts the package's EditMode tests expect.
-4. `UnsafeUtility.Malloc` honours the alignments the core asks for: up to 64 bytes, and 2 MiB with huge pages off.
-5. `madvise` resolves on Linux in the Editor and in IL2CPP players.
-6. IL2CPP and CoreCLR players contain the registered generic jobs.
-7. No `TempJob` or native leaks after Play mode ends.
-8. The cost of the 0.2 changes: batch sizes, no per-schedule allocation, `[NoAlias]` row loops and huge pages.
-9. The end-of-frame player-loop step runs once per frame, also without domain reload, and is removed cleanly.
-10. The IJobEntity generator loads in the Editor and its generated jobs compile under Burst.
+- Offline `bcl.dll` compilation of `Frent.Native.dll` (`netstandard2.1`, AVX2, Strict/High): `exit=0`.
+- Clean batch compile: `errorCS=0`, `errorBurst=0`, `warnings=0`, `CS0433=0` (with `#if UNITY_7000_0_OR_NEWER` static-lifecycle attributes on `FrentPlayerLoop`, `FrentJobBatching`, and `FrentJobSafety`).
+- EditMode: `29/29` passed (`Burst is disabled for` count = `0`).
+- PlayMode: `5/5` passed, including `ChunkJobRunsAsBurstCodeAndManagedControlIsDetected` and `SingleThreadedChunkJobRunsAsBurstCode` (`Burst is disabled for` count = `0`).
+- Negative control (`--burst-disable-compilation`): all 12 witnessed benchmark jobs flipped to managed (`exit=3`, `witness_failures=12`).
 
-`Frent.Unity/README.md` has the full list and a verification checklist for a Unity project.
+Still unverified in Unity:
+
+1. Standalone Windows, ARM64, and IL2CPP / CoreCLR player builds (including `madvise` resolution on Linux IL2CPP).
+2. `com.frent.native` EditMode tests with Burst safety checks disabled in the Editor.
+3. Importing `Frent.Native.Generator` as a `RoslynAnalyzer` asset inside Unity (for direct `Frent.Native` jobs; Unity 7 `IJobEntity` code uses Unity's own `JobEntityGenerator` instead).
+4. `com.frent.views` inside Unity.
+
+`Frent.Unity/README.md` has the full verification checklist for a Unity project.
 
 ## Managed Frent in Unity
 
@@ -454,4 +453,4 @@ if you use managed Frent. It has no safety integration yet.
 
 ---
 
-Previous: [Saving and loading](serialization.md) · [All pages](index.md) · Next: [Performance](performance.md)
+Previous: [The Unity Way: One Source on Unity 7 and .NET 10](unity-entities.md) · [All pages](index.md) · Next: [Performance](performance.md)

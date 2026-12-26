@@ -15,6 +15,7 @@
 - [Saving and loading](#saving-and-loading)
 - [Hardware-level speedups](#hardware-level-speedups)
 - [In Unity](#in-unity)
+- [Unity 7 Burst vs .NET 10 (single source)](#unity-7-burst-vs-net-10-single-source)
 <!-- /on-this-page -->
 
 Every number on this page comes from the result files in the repository; the file is named under each table. Unless a
@@ -224,8 +225,36 @@ Command buffer record and playback, nanoseconds per command:
 | One `CreateEntity` under IL2CPP | 32 ns (13 ns on .NET) |
 
 Version 0.2 batches chunks per work item, drops the per-schedule allocation for job structs up to 224 bytes, passes
-ForEach columns as `[NoAlias]` pointers and puts chunk slabs on huge pages on Linux by default. Those changes have not
-been measured in Unity yet; [Unity](unity.md#what-still-needs-a-unity-run) lists what to measure.
+ForEach columns as `[NoAlias]` pointers and puts chunk slabs on huge pages on Linux by default. `com.frent.native`
+0.2 has passed EditMode (`29/29`) and PlayMode (`5/5`, `[BurstDiscard]` witnesses verified) in Unity `7000.0.0b2`
+Linux CoreCLR Editor alongside `com.unity.entities` `7.0.0`; the 0.2 micro-benchmarks have not yet been re-measured in
+an IL2CPP player.
+
+## Unity 7 Burst vs .NET 10 (single source)
+
+`Frent.Native.Entities.Benchmarks` compiles the exact same unmodified UPM package (`Package/Runtime/*.cs`) in Unity
+`7000.0.0b2` (Burst 2.0.0, safety/debugger off) and in standalone `.NET 10` (`Frent.Native.Entities`,
+`DOTNET_TieredCompilation=0`), pinned to P-cores `0,2,4,6,8,10,12,14` (Linux x64, i9-14900K). **28/28 checksums match
+bit-for-bit**, and `.NET 10` beats Unity Burst on **20/28 rows**:
+
+| Benchmark | N | T | .NET 10 (ms) | Unity 7 Burst (ms) |
+|---|---:|---:|---:|---:|
+| `IJobEntity_PosVel` | 1M | 1 | **0.8934** | 1.5180 |
+| `IJobChunk_PosVel` | 1M | 1 | **1.1535** | 1.5568 |
+| `IJobChunk_Mask50` | 1M | 1 | **0.5569** | 0.7366 |
+| `ComponentLookup_Random` | 1M | 1 | **11.3948** | 20.0995 |
+| `ComponentLookup_Random` | 1M | 8 | **1.4668** | 2.5869 |
+| `SystemAPI_Query_PosVel` | 1M | 1 | **1.4794** | 1.8326 |
+| `ECB_Parallel_AddPlay` | 100k | 8 | **7.2426** | 11.4912 |
+| `Transforms_Roots_Chg` | 100k | 8 | **0.0290** | 0.0564 |
+| `Transforms_10kx10_Chg` | 100k | 1 | **1.4585** | 1.8672 |
+| `Transforms_10kx10_Chg` | 100k | 8 | **0.2800** | 0.5554 |
+| `Transforms_Roots_NoChg` | 100k | 8 | **0.0042** | 0.0084 |
+| `Transforms_Roots_Chg` | 100k | 1 | 0.1786 | 0.1139 |
+| `SystemAPI_Query_PosVel` | 100k | 1 | 0.1490 | 0.1049 |
+
+See [The Unity Way](unity-entities.md#head-to-head-performance-unity-7-burst-200-vs-net-10) for all 28 rows, exact
+checksums, and the `--burst-disable-compilation` negative control proof.
 
 <!-- pager -->
 

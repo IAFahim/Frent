@@ -26,6 +26,7 @@ correct. The pages, in reading order:
 
 **Unity**
 
+- [The Unity Way: One Source on Unity 7 and .NET 10](../docs/native/unity-entities.md): write once in modern unmanaged Unity 7 ECS syntax and run unchanged on Unity 7 Burst and .NET 10
 - [Unity](../docs/native/unity.md): the com.frent.native package: scheduling, systems, Burst rules, Editor safety
 
 **Reference**
@@ -44,6 +45,7 @@ these projects, and the projects build and run.
 | Project | What it holds | Run it |
 |---|---|---|
 | `Samples` | the Frent.Native samples, plus `DocSnippetTests`, which checks that every block on the pages equals its region, and `DocNavigationTests`, which keeps the menu, page lists and previous and next links in step | `dotnet test Frent.Native.Docs/Samples` |
+| `EntitiesSamples` | C# 9 Unity 7 ECS samples compiled and run on `.NET 10` against `Frent.Native.Entities` and `Frent.Native.Entities.Generator` (backs `docs/native/unity-entities.md`) | `dotnet test Frent.Native.Docs/EntitiesSamples` |
 | `ManagedSamples` | the managed Frent side of the migration guide | `dotnet test Frent.Native.Docs/ManagedSamples` |
 | `UnitySamples` | the `com.frent.native` samples, run on .NET against the Unity fakes of `Frent.Unity/CompileCheck/Smoke` | `dotnet run -c Release --project Frent.Native.Docs/UnitySamples -p:UnityCollectionsChecks=true` (and `=false`) |
 | `ApiReference` | writes `docs/native/api-reference.md` from the public types and XML doc comments (refresh the pages afterwards to put back its previous and next links) | `dotnet run -c Release --project Frent.Native.Docs/ApiReference -- docs/native/api-reference.md` |
