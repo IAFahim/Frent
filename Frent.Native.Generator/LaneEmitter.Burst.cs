@@ -8,7 +8,8 @@ namespace Frent.Native.Generator
     /// <summary>
     /// The loop of a <see cref="LaneProgram"/> for Unity's Burst compiler: plain numbers read through number pointers, one
     /// statement per operation and no branches. Burst makes vectors of that by itself, which it does not when Execute goes
-    /// through Unity's <c>float3</c> or has an <c>if</c> (measured in Unity 7: 2.3 to 3.4 times as fast at 10,000 rows).
+    /// through Unity's <c>float3</c> or has an <c>if</c>. Mostly 2 to 4 times as fast at 10,000 rows, see
+    /// Frent.Unity/results/foreach-loops.md.
     /// </summary>
     internal sealed partial class LaneEmitter
     {

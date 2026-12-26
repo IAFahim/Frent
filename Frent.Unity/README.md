@@ -115,8 +115,9 @@ Frent library, so that a project that uses only Frent.Native never needs `Frent.
 ### The source generator
 
 `build-plugins.sh native` also builds `Frent.Native.Generator` into `com.frent.native/Runtime/Analyzers`. It makes
-`ScheduleForEach` jobs that use `float3` or have an `if` 1.7 to 5 times as fast on one thread, and writes the chunk loop for
-`partial struct X : IJobEntity` (see "Generated per-entity jobs" in `../Frent.Native/README.md`).
+`ScheduleForEach` jobs that use `float3` or have an `if` mostly 2 to 4 times as fast on one thread
+([results](results/foreach-loops.md)), and writes the chunk loop for `partial struct X : IJobEntity` (see "Generated
+per-entity jobs" in `../Frent.Native/README.md`).
 
 1. Unity runs a DLL as a source generator when its `.meta` has the asset label `RoslynAnalyzer` and no platform. The
    script writes that `.meta`; commit it with the DLL, as in step 3 above. Keep the DLL out of `Runtime/Plugins/`, which
@@ -491,15 +492,15 @@ The commands use `scripts/unity-batch.sh` from the owner's unity-cli-skill repo
    unity-batch.sh /abs/scratch EditMode
    ```
 
-   Expect `total="29" passed="29"`: 9 chunk-job tests (ForEach movement over 5000 entities, parallel destroy through a
+   Expect `total="30" passed="30"`: 9 chunk-job tests (ForEach movement over 5000 entities, parallel destroy through a
    command buffer, every chunk index visited, empty query, every batch size visits every chunk once across archetypes,
    the default batch count, a job struct too large for the inline payload, a ForEach with a repeated type refused,
    `FrentHugePages.On` puts slabs on the default allocator and frees them), 4 single-threaded chunk-job tests (one job copy numbers
    every row, chunks in order with the state copied back, empty query, the same safety registration as the parallel
-   path), 12 job-safety tests and 4 system-group tests. The 14 safety tests (12, plus one single-threaded and one
-   system-group test) need Jobs > Burst > Safety Checks on; with it off they report as ignored, not passed. Then switch
-   Safety Checks off and run EditMode again: expect `passed="15"` and 14 skipped, which proves the no-checks build
-   schedules and runs the same jobs.
+   path), 12 job-safety tests, 4 system-group tests and one test of a loop like those the source generator registers.
+   The 14 safety tests (12, plus one single-threaded and one system-group test) need Jobs > Burst > Safety Checks on;
+   with it off they report as ignored, not passed. Then switch Safety Checks off and run EditMode again: expect
+   `passed="16"` and 14 skipped, which proves the no-checks build schedules and runs the same jobs.
 
 5. PlayMode tests:
 

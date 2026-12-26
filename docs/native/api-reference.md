@@ -1101,7 +1101,7 @@ Declares where `Entity` values sit inside component types, so `NativeWorld.Insta
 public static class ForEachKernels
 ```
 
-Called by code that Frent.Native.Generator writes. The .NET compiler runs a per-row `Execute` one row at a time; for jobs whose arithmetic allows it the generator writes a kernel that handles a vector of rows at once, with the same results bit for bit. Every ForEach row loop asks for the job's kernel first and runs the rows it leaves over through `Execute`. Not in the netstandard2.1 build: Burst vectorizes the row loop itself.
+Called by code that Frent.Native.Generator writes. The .NET compiler runs a per-row `Execute` one row at a time; for jobs whose arithmetic allows it the generator writes a kernel that handles a vector of rows at once, with the same results bit for bit. Every ForEach row loop asks for the job's kernel first and runs the rows it leaves over through `Execute`. Not in the netstandard2.1 build: for Burst, com.frent.native has its own.
 
 | Member | Description |
 |---|---|

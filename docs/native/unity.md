@@ -25,9 +25,9 @@ Frent.Native worlds into the Editor's job safety checks. Everything is in the na
 imports (Frent Native for Unity > Samples): Burst Movement and Job Systems.
 
 > **Status.** Version 0.1 of the package has run in a Unity 7 Editor and an IL2CPP player with Burst
-> ([Performance](performance.md#in-unity) has the numbers). The changes since (chunk batches, the inline job payload,
-> huge pages) and the `IJobEntity` generator have been compiled against the shape of Unity's public API, with and
-> without collections checks, and run on .NET against fakes of that API, but not yet in Unity.
+> ([Performance](performance.md#in-unity) has the numbers). The source generator and its faster loops have run in Unity
+> 7000.0.0a22: the package's EditMode tests, and IL2CPP and CoreCLR players on Linux x64, with Burst. The other changes
+> since 0.1 (chunk batches, the inline job payload, huge pages) have not been measured there.
 > [What still needs a Unity run](#what-still-needs-a-unity-run) lists what is unverified.
 
 ## The pieces
@@ -436,7 +436,7 @@ real Unity editor and player:
 7. No `TempJob` or native leaks after Play mode ends.
 8. The cost of the 0.2 changes: batch sizes, no per-schedule allocation, `[NoAlias]` row loops and huge pages.
 9. The end-of-frame player-loop step runs once per frame, also without domain reload, and is removed cleanly.
-10. The IJobEntity generator loads in the Editor and its generated jobs compile under Burst.
+10. The generator's loops on an ARM processor, and on Windows and macOS: they have run on Linux x64 (AMD) only.
 
 `Frent.Unity/README.md` has the full list and a verification checklist for a Unity project.
 

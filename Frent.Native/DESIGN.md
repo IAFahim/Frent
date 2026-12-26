@@ -461,7 +461,9 @@ This section records the choices made while implementing the contract above. See
   itself unless `Execute` has a branch or a component holds a `float3` (which Burst reads as one value). For those jobs the
   generator writes plain number loops without branches over `float*` columns, and `ScheduleForEach` schedules
   `ForEachKernelJob<TJob, TKernel, ...>` instead of `ForEachJob<TJob, ...>`; an `IJobEntity` calls its kernel from its
-  chunk job. Unrolling the row loop by hand was measured in Unity 7 and gained nothing.
+  chunk job. Unrolling the row loop by hand was measured in Unity 7 and gained nothing. Burst makes a masked store of
+  `p = c ? x : p`, which AMD processors run up to ten times slower than a whole one, so the loop hides that pattern or
+  chooses on the bits, whichever measured faster (`Stored`, `OnBits`).
 * **Command buffer layout**: 193 byte buffers (slots), each one contiguous native block that doubles from 4 KiB: slot 0
   is the direct (main-thread) writer, slots 1..64 are lanes picked by a hash of the sort key (a writer takes the lane's
   spin lock with one CAS and releases it with a volatile store), slots 65..192 are per-thread buffers used by
