@@ -1,0 +1,35 @@
+{
+    "name": "Frent.Native.Unity.Entities.Editor",
+    "rootNamespace": "Frent.Native.UnityBridge.EntitiesEditor",
+    "references": [
+        "Frent.Native.Unity",
+        "Frent.Native.Unity.Entities",
+        "Unity.Collections",
+        "Unity.Entities",
+        "Unity.Entities.Hybrid",
+        "Unity.Mathematics",
+        "Unity.Scenes",
+        "Unity.Transforms"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": true,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "Frent.Native.dll"
+    ],
+    "autoReferenced": true,
+    "defineConstraints": [
+        "FRENT_UNITY_ENTITIES"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.unity.entities",
+            "expression": "",
+            "define": "FRENT_UNITY_ENTITIES"
+        }
+    ],
+    "noEngineReferences": false
+}

@@ -194,6 +194,8 @@ namespace Unity.Mathematics
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static float distancesq(float3 a, float3 b) => lengthsq(b - a);
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float distance(float2 a, float2 b) => length(b - a);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static float distance(float3 a, float3 b) => length(b - a);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

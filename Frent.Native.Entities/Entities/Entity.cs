@@ -4,10 +4,14 @@ using System.Runtime.InteropServices;
 
 namespace Unity.Entities
 {
-    [StructLayout(LayoutKind.Sequential, Size = 8)]
+    [StructLayout(LayoutKind.Explicit, Size = 8)]
     public readonly struct Entity : IEquatable<Entity>, IComparable<Entity>
     {
+        [FieldOffset(0)]
+        private readonly ulong _align;
+        [FieldOffset(0)]
         public readonly int Index;
+        [FieldOffset(4)]
         public readonly int Version;
 
         static Entity()

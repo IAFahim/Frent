@@ -296,21 +296,35 @@ namespace Unity.Collections
     internal static unsafe class FixedListHelper
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static int CalcCapacity<T>(int bufferBytes) where T : unmanaged => bufferBytes / sizeof(T);
+        public static int PaddingBytes<T>() where T : unmanaged
+        {
+            int tz = System.Numerics.BitOperations.TrailingZeroCount((uint)sizeof(T));
+            int pad = (1 << tz) - 2;
+            if (pad < 0) return 0;
+            return pad > 6 ? 6 : pad;
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Add<T>(byte* buf, int bufBytes, ref ushort length, in T item) where T : unmanaged
+        public static int StorageBytes<T>(int totalSize) where T : unmanaged
+            => totalSize - 2 - PaddingBytes<T>();
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int CalcCapacity<T>(int totalSize) where T : unmanaged
+            => StorageBytes<T>(totalSize) / sizeof(T);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Add<T>(byte* buf, int totalSize, ref ushort length, in T item) where T : unmanaged
         {
-            int cap = CalcCapacity<T>(bufBytes);
+            int cap = CalcCapacity<T>(totalSize);
             if (length >= cap) throw new IndexOutOfRangeException("FixedList capacity exceeded.");
-            ((T*)buf)[length++] = item;
+            ((T*)(buf + PaddingBytes<T>()))[length++] = item;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void RemoveAt<T>(byte* buf, ref ushort length, int index) where T : unmanaged
         {
             if ((uint)index >= length) throw new ArgumentOutOfRangeException(nameof(index));
-            T* p = (T*)buf;
+            T* p = (T*)(buf + PaddingBytes<T>());
             int tail = length - index - 1;
             if (tail > 0) UnsafeUtility.MemMove(p + index, p + index + 1, (long)tail * sizeof(T));
             length--;
@@ -320,14 +334,14 @@ namespace Unity.Collections
         public static void RemoveAtSwapBack<T>(byte* buf, ref ushort length, int index) where T : unmanaged
         {
             if ((uint)index >= length) throw new ArgumentOutOfRangeException(nameof(index));
-            T* p = (T*)buf;
+            T* p = (T*)(buf + PaddingBytes<T>());
             int last = --length;
             if (index < last) p[index] = p[last];
         }
 
         public static int IndexOf<T>(byte* buf, int length, in T item) where T : unmanaged
         {
-            T* p = (T*)buf;
+            T* p = (T*)(buf + PaddingBytes<T>());
             var cmp = EqualityComparer<T>.Default;
             for (int i = 0; i < length; i++)
                 if (cmp.Equals(p[i], item)) return i;
@@ -355,26 +369,65 @@ namespace Unity.Collections
         public void Dispose() { }
     }
 
+    [StructLayout(LayoutKind.Explicit, Size = 32)]
+    internal unsafe struct FixedBytes32Align8
+    {
+        [FieldOffset(0)] public ulong Align;
+        [FieldOffset(0)] public ushort Length;
+        [FieldOffset(2)] public fixed byte Buffer[30];
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 64)]
+    internal unsafe struct FixedBytes64Align8
+    {
+        [FieldOffset(0)] public ulong Align;
+        [FieldOffset(0)] public ushort Length;
+        [FieldOffset(2)] public fixed byte Buffer[62];
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 128)]
+    internal unsafe struct FixedBytes128Align8
+    {
+        [FieldOffset(0)] public ulong Align;
+        [FieldOffset(0)] public ushort Length;
+        [FieldOffset(2)] public fixed byte Buffer[126];
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 512)]
+    internal unsafe struct FixedBytes512Align8
+    {
+        [FieldOffset(0)] public ulong Align;
+        [FieldOffset(0)] public ushort Length;
+        [FieldOffset(2)] public fixed byte Buffer[510];
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 4096)]
+    internal unsafe struct FixedBytes4096Align8
+    {
+        [FieldOffset(0)] public ulong Align;
+        [FieldOffset(0)] public ushort Length;
+        [FieldOffset(2)] public fixed byte Buffer[4094];
+    }
+
     [StructLayout(LayoutKind.Sequential, Size = 32)]
     public unsafe struct FixedList32Bytes<T> : IEnumerable<T>, INativeList<T> where T : unmanaged
     {
-        private const int BufferBytes = 30;
-        internal ushort _length;
-        internal fixed byte _buffer[BufferBytes];
+        private const int TotalBytes = 32;
+        internal FixedBytes32Align8 _data;
 
-        public int Length { readonly get => _length; set => _length = (ushort)value; }
-        public int Capacity { readonly get => BufferBytes / sizeof(T); set { } }
-        public readonly bool IsEmpty => _length == 0;
-        public readonly T this[int index] { get { fixed (byte* p = _buffer) return ((T*)p)[index]; } set { fixed (byte* p = _buffer) ((T*)p)[index] = value; } }
-        public ref T ElementAt(int index) { fixed (byte* p = _buffer) return ref ((T*)p)[index]; }
-        public void Add(in T item) { fixed (byte* p = _buffer) FixedListHelper.Add(p, BufferBytes, ref _length, in item); }
-        public void AddNoResize(in T item) { fixed (byte* p = _buffer) FixedListHelper.Add(p, BufferBytes, ref _length, in item); }
-        public void RemoveAt(int index) { fixed (byte* p = _buffer) FixedListHelper.RemoveAt<T>(p, ref _length, index); }
-        public void RemoveAtSwapBack(int index) { fixed (byte* p = _buffer) FixedListHelper.RemoveAtSwapBack<T>(p, ref _length, index); }
-        public void Clear() => _length = 0;
-        public readonly int IndexOf(T item) { fixed (byte* p = _buffer) return FixedListHelper.IndexOf(p, _length, in item); }
+        public int Length { readonly get => _data.Length; set => _data.Length = (ushort)value; }
+        public int Capacity { readonly get => FixedListHelper.CalcCapacity<T>(TotalBytes); set { } }
+        public readonly bool IsEmpty => _data.Length == 0;
+        public readonly T this[int index] { get { fixed (byte* p = _data.Buffer) return ((T*)(p + FixedListHelper.PaddingBytes<T>()))[index]; } set { fixed (byte* p = _data.Buffer) ((T*)(p + FixedListHelper.PaddingBytes<T>()))[index] = value; } }
+        public ref T ElementAt(int index) { fixed (byte* p = _data.Buffer) return ref ((T*)(p + FixedListHelper.PaddingBytes<T>()))[index]; }
+        public void Add(in T item) { fixed (byte* p = _data.Buffer) FixedListHelper.Add(p, TotalBytes, ref _data.Length, in item); }
+        public void AddNoResize(in T item) { fixed (byte* p = _data.Buffer) FixedListHelper.Add(p, TotalBytes, ref _data.Length, in item); }
+        public void RemoveAt(int index) { fixed (byte* p = _data.Buffer) FixedListHelper.RemoveAt<T>(p, ref _data.Length, index); }
+        public void RemoveAtSwapBack(int index) { fixed (byte* p = _data.Buffer) FixedListHelper.RemoveAtSwapBack<T>(p, ref _data.Length, index); }
+        public void Clear() => _data.Length = 0;
+        public readonly int IndexOf(T item) { fixed (byte* p = _data.Buffer) return FixedListHelper.IndexOf(p, _data.Length, in item); }
         public readonly bool Contains(T item) => IndexOf(item) >= 0;
-        public readonly FixedListEnumerator<T> GetEnumerator() { fixed (byte* p = _buffer) return new FixedListEnumerator<T>((T*)p, _length); }
+        public readonly FixedListEnumerator<T> GetEnumerator() { fixed (byte* p = _data.Buffer) return new FixedListEnumerator<T>((T*)(p + FixedListHelper.PaddingBytes<T>()), _data.Length); }
         readonly IEnumerator<T> IEnumerable<T>.GetEnumerator() => GetEnumerator();
         readonly IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
@@ -382,23 +435,22 @@ namespace Unity.Collections
     [StructLayout(LayoutKind.Sequential, Size = 64)]
     public unsafe struct FixedList64Bytes<T> : IEnumerable<T>, INativeList<T> where T : unmanaged
     {
-        private const int BufferBytes = 62;
-        internal ushort _length;
-        internal fixed byte _buffer[BufferBytes];
+        private const int TotalBytes = 64;
+        internal FixedBytes64Align8 _data;
 
-        public int Length { readonly get => _length; set => _length = (ushort)value; }
-        public int Capacity { readonly get => BufferBytes / sizeof(T); set { } }
-        public readonly bool IsEmpty => _length == 0;
-        public readonly T this[int index] { get { fixed (byte* p = _buffer) return ((T*)p)[index]; } set { fixed (byte* p = _buffer) ((T*)p)[index] = value; } }
-        public ref T ElementAt(int index) { fixed (byte* p = _buffer) return ref ((T*)p)[index]; }
-        public void Add(in T item) { fixed (byte* p = _buffer) FixedListHelper.Add(p, BufferBytes, ref _length, in item); }
-        public void AddNoResize(in T item) { fixed (byte* p = _buffer) FixedListHelper.Add(p, BufferBytes, ref _length, in item); }
-        public void RemoveAt(int index) { fixed (byte* p = _buffer) FixedListHelper.RemoveAt<T>(p, ref _length, index); }
-        public void RemoveAtSwapBack(int index) { fixed (byte* p = _buffer) FixedListHelper.RemoveAtSwapBack<T>(p, ref _length, index); }
-        public void Clear() => _length = 0;
-        public readonly int IndexOf(T item) { fixed (byte* p = _buffer) return FixedListHelper.IndexOf(p, _length, in item); }
+        public int Length { readonly get => _data.Length; set => _data.Length = (ushort)value; }
+        public int Capacity { readonly get => FixedListHelper.CalcCapacity<T>(TotalBytes); set { } }
+        public readonly bool IsEmpty => _data.Length == 0;
+        public readonly T this[int index] { get { fixed (byte* p = _data.Buffer) return ((T*)(p + FixedListHelper.PaddingBytes<T>()))[index]; } set { fixed (byte* p = _data.Buffer) ((T*)(p + FixedListHelper.PaddingBytes<T>()))[index] = value; } }
+        public ref T ElementAt(int index) { fixed (byte* p = _data.Buffer) return ref ((T*)(p + FixedListHelper.PaddingBytes<T>()))[index]; }
+        public void Add(in T item) { fixed (byte* p = _data.Buffer) FixedListHelper.Add(p, TotalBytes, ref _data.Length, in item); }
+        public void AddNoResize(in T item) { fixed (byte* p = _data.Buffer) FixedListHelper.Add(p, TotalBytes, ref _data.Length, in item); }
+        public void RemoveAt(int index) { fixed (byte* p = _data.Buffer) FixedListHelper.RemoveAt<T>(p, ref _data.Length, index); }
+        public void RemoveAtSwapBack(int index) { fixed (byte* p = _data.Buffer) FixedListHelper.RemoveAtSwapBack<T>(p, ref _data.Length, index); }
+        public void Clear() => _data.Length = 0;
+        public readonly int IndexOf(T item) { fixed (byte* p = _data.Buffer) return FixedListHelper.IndexOf(p, _data.Length, in item); }
         public readonly bool Contains(T item) => IndexOf(item) >= 0;
-        public readonly FixedListEnumerator<T> GetEnumerator() { fixed (byte* p = _buffer) return new FixedListEnumerator<T>((T*)p, _length); }
+        public readonly FixedListEnumerator<T> GetEnumerator() { fixed (byte* p = _data.Buffer) return new FixedListEnumerator<T>((T*)(p + FixedListHelper.PaddingBytes<T>()), _data.Length); }
         readonly IEnumerator<T> IEnumerable<T>.GetEnumerator() => GetEnumerator();
         readonly IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
@@ -406,23 +458,22 @@ namespace Unity.Collections
     [StructLayout(LayoutKind.Sequential, Size = 128)]
     public unsafe struct FixedList128Bytes<T> : IEnumerable<T>, INativeList<T> where T : unmanaged
     {
-        private const int BufferBytes = 126;
-        internal ushort _length;
-        internal fixed byte _buffer[BufferBytes];
+        private const int TotalBytes = 128;
+        internal FixedBytes128Align8 _data;
 
-        public int Length { readonly get => _length; set => _length = (ushort)value; }
-        public int Capacity { readonly get => BufferBytes / sizeof(T); set { } }
-        public readonly bool IsEmpty => _length == 0;
-        public readonly T this[int index] { get { fixed (byte* p = _buffer) return ((T*)p)[index]; } set { fixed (byte* p = _buffer) ((T*)p)[index] = value; } }
-        public ref T ElementAt(int index) { fixed (byte* p = _buffer) return ref ((T*)p)[index]; }
-        public void Add(in T item) { fixed (byte* p = _buffer) FixedListHelper.Add(p, BufferBytes, ref _length, in item); }
-        public void AddNoResize(in T item) { fixed (byte* p = _buffer) FixedListHelper.Add(p, BufferBytes, ref _length, in item); }
-        public void RemoveAt(int index) { fixed (byte* p = _buffer) FixedListHelper.RemoveAt<T>(p, ref _length, index); }
-        public void RemoveAtSwapBack(int index) { fixed (byte* p = _buffer) FixedListHelper.RemoveAtSwapBack<T>(p, ref _length, index); }
-        public void Clear() => _length = 0;
-        public readonly int IndexOf(T item) { fixed (byte* p = _buffer) return FixedListHelper.IndexOf(p, _length, in item); }
+        public int Length { readonly get => _data.Length; set => _data.Length = (ushort)value; }
+        public int Capacity { readonly get => FixedListHelper.CalcCapacity<T>(TotalBytes); set { } }
+        public readonly bool IsEmpty => _data.Length == 0;
+        public readonly T this[int index] { get { fixed (byte* p = _data.Buffer) return ((T*)(p + FixedListHelper.PaddingBytes<T>()))[index]; } set { fixed (byte* p = _data.Buffer) ((T*)(p + FixedListHelper.PaddingBytes<T>()))[index] = value; } }
+        public ref T ElementAt(int index) { fixed (byte* p = _data.Buffer) return ref ((T*)(p + FixedListHelper.PaddingBytes<T>()))[index]; }
+        public void Add(in T item) { fixed (byte* p = _data.Buffer) FixedListHelper.Add(p, TotalBytes, ref _data.Length, in item); }
+        public void AddNoResize(in T item) { fixed (byte* p = _data.Buffer) FixedListHelper.Add(p, TotalBytes, ref _data.Length, in item); }
+        public void RemoveAt(int index) { fixed (byte* p = _data.Buffer) FixedListHelper.RemoveAt<T>(p, ref _data.Length, index); }
+        public void RemoveAtSwapBack(int index) { fixed (byte* p = _data.Buffer) FixedListHelper.RemoveAtSwapBack<T>(p, ref _data.Length, index); }
+        public void Clear() => _data.Length = 0;
+        public readonly int IndexOf(T item) { fixed (byte* p = _data.Buffer) return FixedListHelper.IndexOf(p, _data.Length, in item); }
         public readonly bool Contains(T item) => IndexOf(item) >= 0;
-        public readonly FixedListEnumerator<T> GetEnumerator() { fixed (byte* p = _buffer) return new FixedListEnumerator<T>((T*)p, _length); }
+        public readonly FixedListEnumerator<T> GetEnumerator() { fixed (byte* p = _data.Buffer) return new FixedListEnumerator<T>((T*)(p + FixedListHelper.PaddingBytes<T>()), _data.Length); }
         readonly IEnumerator<T> IEnumerable<T>.GetEnumerator() => GetEnumerator();
         readonly IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
@@ -430,23 +481,22 @@ namespace Unity.Collections
     [StructLayout(LayoutKind.Sequential, Size = 512)]
     public unsafe struct FixedList512Bytes<T> : IEnumerable<T>, INativeList<T> where T : unmanaged
     {
-        private const int BufferBytes = 510;
-        internal ushort _length;
-        internal fixed byte _buffer[BufferBytes];
+        private const int TotalBytes = 512;
+        internal FixedBytes512Align8 _data;
 
-        public int Length { readonly get => _length; set => _length = (ushort)value; }
-        public int Capacity { readonly get => BufferBytes / sizeof(T); set { } }
-        public readonly bool IsEmpty => _length == 0;
-        public readonly T this[int index] { get { fixed (byte* p = _buffer) return ((T*)p)[index]; } set { fixed (byte* p = _buffer) ((T*)p)[index] = value; } }
-        public ref T ElementAt(int index) { fixed (byte* p = _buffer) return ref ((T*)p)[index]; }
-        public void Add(in T item) { fixed (byte* p = _buffer) FixedListHelper.Add(p, BufferBytes, ref _length, in item); }
-        public void AddNoResize(in T item) { fixed (byte* p = _buffer) FixedListHelper.Add(p, BufferBytes, ref _length, in item); }
-        public void RemoveAt(int index) { fixed (byte* p = _buffer) FixedListHelper.RemoveAt<T>(p, ref _length, index); }
-        public void RemoveAtSwapBack(int index) { fixed (byte* p = _buffer) FixedListHelper.RemoveAtSwapBack<T>(p, ref _length, index); }
-        public void Clear() => _length = 0;
-        public readonly int IndexOf(T item) { fixed (byte* p = _buffer) return FixedListHelper.IndexOf(p, _length, in item); }
+        public int Length { readonly get => _data.Length; set => _data.Length = (ushort)value; }
+        public int Capacity { readonly get => FixedListHelper.CalcCapacity<T>(TotalBytes); set { } }
+        public readonly bool IsEmpty => _data.Length == 0;
+        public readonly T this[int index] { get { fixed (byte* p = _data.Buffer) return ((T*)(p + FixedListHelper.PaddingBytes<T>()))[index]; } set { fixed (byte* p = _data.Buffer) ((T*)(p + FixedListHelper.PaddingBytes<T>()))[index] = value; } }
+        public ref T ElementAt(int index) { fixed (byte* p = _data.Buffer) return ref ((T*)(p + FixedListHelper.PaddingBytes<T>()))[index]; }
+        public void Add(in T item) { fixed (byte* p = _data.Buffer) FixedListHelper.Add(p, TotalBytes, ref _data.Length, in item); }
+        public void AddNoResize(in T item) { fixed (byte* p = _data.Buffer) FixedListHelper.Add(p, TotalBytes, ref _data.Length, in item); }
+        public void RemoveAt(int index) { fixed (byte* p = _data.Buffer) FixedListHelper.RemoveAt<T>(p, ref _data.Length, index); }
+        public void RemoveAtSwapBack(int index) { fixed (byte* p = _data.Buffer) FixedListHelper.RemoveAtSwapBack<T>(p, ref _data.Length, index); }
+        public void Clear() => _data.Length = 0;
+        public readonly int IndexOf(T item) { fixed (byte* p = _data.Buffer) return FixedListHelper.IndexOf(p, _data.Length, in item); }
         public readonly bool Contains(T item) => IndexOf(item) >= 0;
-        public readonly FixedListEnumerator<T> GetEnumerator() { fixed (byte* p = _buffer) return new FixedListEnumerator<T>((T*)p, _length); }
+        public readonly FixedListEnumerator<T> GetEnumerator() { fixed (byte* p = _data.Buffer) return new FixedListEnumerator<T>((T*)(p + FixedListHelper.PaddingBytes<T>()), _data.Length); }
         readonly IEnumerator<T> IEnumerable<T>.GetEnumerator() => GetEnumerator();
         readonly IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
@@ -454,23 +504,22 @@ namespace Unity.Collections
     [StructLayout(LayoutKind.Sequential, Size = 4096)]
     public unsafe struct FixedList4096Bytes<T> : IEnumerable<T>, INativeList<T> where T : unmanaged
     {
-        private const int BufferBytes = 4094;
-        internal ushort _length;
-        internal fixed byte _buffer[BufferBytes];
+        private const int TotalBytes = 4096;
+        internal FixedBytes4096Align8 _data;
 
-        public int Length { readonly get => _length; set => _length = (ushort)value; }
-        public int Capacity { readonly get => BufferBytes / sizeof(T); set { } }
-        public readonly bool IsEmpty => _length == 0;
-        public readonly T this[int index] { get { fixed (byte* p = _buffer) return ((T*)p)[index]; } set { fixed (byte* p = _buffer) ((T*)p)[index] = value; } }
-        public ref T ElementAt(int index) { fixed (byte* p = _buffer) return ref ((T*)p)[index]; }
-        public void Add(in T item) { fixed (byte* p = _buffer) FixedListHelper.Add(p, BufferBytes, ref _length, in item); }
-        public void AddNoResize(in T item) { fixed (byte* p = _buffer) FixedListHelper.Add(p, BufferBytes, ref _length, in item); }
-        public void RemoveAt(int index) { fixed (byte* p = _buffer) FixedListHelper.RemoveAt<T>(p, ref _length, index); }
-        public void RemoveAtSwapBack(int index) { fixed (byte* p = _buffer) FixedListHelper.RemoveAtSwapBack<T>(p, ref _length, index); }
-        public void Clear() => _length = 0;
-        public readonly int IndexOf(T item) { fixed (byte* p = _buffer) return FixedListHelper.IndexOf(p, _length, in item); }
+        public int Length { readonly get => _data.Length; set => _data.Length = (ushort)value; }
+        public int Capacity { readonly get => FixedListHelper.CalcCapacity<T>(TotalBytes); set { } }
+        public readonly bool IsEmpty => _data.Length == 0;
+        public readonly T this[int index] { get { fixed (byte* p = _data.Buffer) return ((T*)(p + FixedListHelper.PaddingBytes<T>()))[index]; } set { fixed (byte* p = _data.Buffer) ((T*)(p + FixedListHelper.PaddingBytes<T>()))[index] = value; } }
+        public ref T ElementAt(int index) { fixed (byte* p = _data.Buffer) return ref ((T*)(p + FixedListHelper.PaddingBytes<T>()))[index]; }
+        public void Add(in T item) { fixed (byte* p = _data.Buffer) FixedListHelper.Add(p, TotalBytes, ref _data.Length, in item); }
+        public void AddNoResize(in T item) { fixed (byte* p = _data.Buffer) FixedListHelper.Add(p, TotalBytes, ref _data.Length, in item); }
+        public void RemoveAt(int index) { fixed (byte* p = _data.Buffer) FixedListHelper.RemoveAt<T>(p, ref _data.Length, index); }
+        public void RemoveAtSwapBack(int index) { fixed (byte* p = _data.Buffer) FixedListHelper.RemoveAtSwapBack<T>(p, ref _data.Length, index); }
+        public void Clear() => _data.Length = 0;
+        public readonly int IndexOf(T item) { fixed (byte* p = _data.Buffer) return FixedListHelper.IndexOf(p, _data.Length, in item); }
         public readonly bool Contains(T item) => IndexOf(item) >= 0;
-        public readonly FixedListEnumerator<T> GetEnumerator() { fixed (byte* p = _buffer) return new FixedListEnumerator<T>((T*)p, _length); }
+        public readonly FixedListEnumerator<T> GetEnumerator() { fixed (byte* p = _data.Buffer) return new FixedListEnumerator<T>((T*)(p + FixedListHelper.PaddingBytes<T>()), _data.Length); }
         readonly IEnumerator<T> IEnumerable<T>.GetEnumerator() => GetEnumerator();
         readonly IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }

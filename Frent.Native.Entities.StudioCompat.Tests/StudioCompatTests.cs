@@ -188,6 +188,59 @@ namespace Frent.Native.Entities.StudioCompat.Tests
             var world = new Tl.TimelineWorld();
             Assert.That(world, Is.Not.Null);
         }
+
+        [Test]
+        public void LoadedUnitySvColumnsSceneDecodesRealPackBlobAndEntityOverrides()
+        {
+            string scenePath = Environment.GetEnvironmentVariable("FRENT_SV_SCENE")
+                ?? "/home/i/GitHub/_work/frent-unity7-probe/sv-columns.frentscene";
+            string packPath = "/home/i/GitHub/studio-new/eng/Binding.Tests/pack.json";
+            if (!File.Exists(scenePath))
+                Assert.Ignore("Unity-exported sv-columns.frentscene not present.");
+
+            long liveBefore = Unity.Collections.LowLevel.Unsafe.UnsafeUtility.LiveBlocks;
+            byte[] expectedJson = File.ReadAllBytes(packPath);
+            using var world = new World("SvColumnsFromUnity");
+            using FrentSceneInstance scene = FrentSceneLoader.Load(world, scenePath);
+            EntityManager em = world.EntityManager;
+
+            using EntityQuery wq = em.CreateEntityQuery(global::Unity.Entities.ComponentType.ReadOnly<Sv.Columns.Entities.ColumnsWorldConfig>());
+            Assert.That(wq.CalculateEntityCount(), Is.EqualTo(1));
+            Sv.Columns.Entities.ColumnsWorldConfig cfg = wq.GetSingleton<Sv.Columns.Entities.ColumnsWorldConfig>();
+            Assert.That(cfg.Capacity, Is.EqualTo(64));
+            Assert.That(cfg.Pack.IsCreated, Is.True);
+            Assert.That(cfg.Pack.Value.Json.ToArray(), Is.EqualTo(expectedJson));
+
+            string json = System.Text.Encoding.UTF8.GetString(cfg.Pack.Value.Json.ToArray());
+            using var compiled = Sv.Columns.PackJson.Read(json).Compile();
+            using var colWorld = new Sv.Columns.ColumnWorld(compiled, cfg.Capacity);
+
+            global::Unity.Entities.Entity player = scene.GetEntity("Player");
+            global::Unity.Entities.Entity ally = scene.GetEntity("Ally");
+            var playerTpl = em.GetComponentData<Sv.Columns.Entities.ColumnsTemplate>(player);
+            var allyTpl = em.GetComponentData<Sv.Columns.Entities.ColumnsTemplate>(ally);
+            int pSlot = colWorld.Spawn(playerTpl.Value);
+            int aSlot = colWorld.Spawn(allyTpl.Value);
+            var pLanes = em.GetBuffer<Sv.Columns.Entities.ColumnsLaneValue>(player, true);
+            for (int i = 0; i < pLanes.Length; i++)
+                colWorld.Set(pSlot, pLanes[i].Lane, pLanes[i].Value);
+            var aLanes = em.GetBuffer<Sv.Columns.Entities.ColumnsLaneValue>(ally, true);
+            for (int i = 0; i < aLanes.Length; i++)
+                colWorld.Set(aSlot, aLanes[i].Lane, aLanes[i].Value);
+
+            colWorld.OpenFrame();
+            colWorld.CloseFrame();
+            int healthLane = compiled.FindLane("Health".AsSpan());
+            int pHp = colWorld.Get(pSlot, healthLane);
+            int aHp = colWorld.Get(aSlot, healthLane);
+            TestContext.Out.WriteLine($"SV_FROM_UNITY_PLAYER_HP={pHp} ALLY_HP={aHp} BLOB_LEN={cfg.Pack.Value.Json.Length}");
+            Assert.That(pHp, Is.EqualTo(80));
+            Assert.That(aHp, Is.EqualTo(100));
+
+            scene.Dispose();
+            world.Dispose();
+            Assert.That(Unity.Collections.LowLevel.Unsafe.UnsafeUtility.LiveBlocks, Is.EqualTo(liveBefore));
+        }
 #endif
     }
 }
