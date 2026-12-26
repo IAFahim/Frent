@@ -721,7 +721,7 @@ namespace Frent.Native.Transforms
             return true;
         }
 
-        /// <summary>Main thread: finishes an update started with <see cref="BeginUpdate"/> (clears the dirty marks, records the version).</summary>
+        /// <summary>Main thread: finishes an update started with <see cref="BeginUpdate(NativeWorld)"/> (clears the dirty marks, records the version).</summary>
         public readonly void EndUpdate(in LocalToWorldPass pass)
         {
             State* s = _state;

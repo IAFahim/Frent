@@ -325,12 +325,12 @@ public unsafe class CommandBufferPlaybackTests : WorldTest
     {
         var es = new Entity[masks.Count];
         var buf = stackalloc ComponentType[5];
+        byte* tmp = stackalloc byte[64];
         for (int i = 0; i < masks.Count; i++)
         {
             int n = 0;
             for (int t = 0; t < 5; t++) if ((masks[i] & (1 << t)) != 0) buf[n++] = FuzzTypes[t];
             es[i] = w.CreateEntity(w.GetOrCreateArchetype(buf, n));
-            byte* tmp = stackalloc byte[64];
             for (int t = 0; t < 5; t++)
                 if ((masks[i] & (1 << t)) != 0 && FuzzTypes[t].Size > 0)
                 {

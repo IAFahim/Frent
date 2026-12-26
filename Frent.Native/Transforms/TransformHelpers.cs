@@ -4,7 +4,7 @@ using Frent.Native.Mathematics;
 namespace Frent.Native.Transforms
 {
     /// <summary>
-    /// Helpers for moving entities in the transform hierarchy. The pure functions (<see cref="ComputeLocalTransform"/>)
+    /// Helpers for moving entities in the transform hierarchy. The pure functions (<c>ComputeLocalTransform</c>)
     /// are job-callable; the <see cref="NativeWorld"/> overloads run on the main thread.
     /// </summary>
     public static unsafe class TransformHelpers

@@ -114,7 +114,7 @@ namespace Frent.Native
                 {
                     r = Array.Empty<int>();
                     Type? t = TypeRegistry.GetManagedType(typeIndex);
-                    if (t != null && typeof(IBufferElementData).IsAssignableFrom(t))
+                    if (t != null && (typeof(IBufferElementData).IsAssignableFrom(t) || ImplementsUnityComponent(t)))
                     {
                         r = TypeRegistry.Ops(t).DiscoverEntityOffsets();
                     }
@@ -158,7 +158,7 @@ namespace Frent.Native
             foreach (FieldInfo f in type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
             {
                 Type ft = f.FieldType;
-                if (ft == typeof(Entity))
+                if (ft == typeof(Entity) || ft.FullName == "Unity.Entities.Entity")
                 {
                     prefix.Add(f);
                     paths.Add(prefix.ToArray());
@@ -173,11 +173,22 @@ namespace Frent.Native
             }
         }
 
+        internal static Func<int, int, object>? BoxUnityEntity;
+        internal static Type? UnityComponentInterface;
+
+        private static bool ImplementsUnityComponent(Type t)
+            => UnityComponentInterface != null && UnityComponentInterface.IsAssignableFrom(t);
+
         private static void SetPath(object target, FieldInfo[] path, int i, object value)
         {
             if (i == path.Length - 1)
             {
-                path[i].SetValue(target, value);
+                if (path[i].FieldType == typeof(Entity))
+                    path[i].SetValue(target, value);
+                else if (BoxUnityEntity != null && value is Entity e)
+                    path[i].SetValue(target, BoxUnityEntity(e.Index, e.Version));
+                else
+                    throw new InvalidOperationException($"Cannot discover entity offset for {path[i].FieldType.FullName}.");
                 return;
             }
             object inner = path[i].GetValue(target)!; // boxed copy of the nested struct

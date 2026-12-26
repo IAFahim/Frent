@@ -203,8 +203,8 @@ namespace Frent.Native
         /// </summary>
         public readonly partial struct ParallelWriter : IEcbMarkable
         {
-            private readonly EcbData* _data;
-            private readonly int _slot; // 0 = unbound (lane picked by sort key); otherwise a thread slot
+            internal readonly EcbData* _data;
+            internal readonly int _slot; // 0 = unbound (lane picked by sort key); otherwise a thread slot
 
             internal ParallelWriter(EcbData* data, int slot)
             {
@@ -227,7 +227,7 @@ namespace Frent.Native
                 => new ParallelWriter(_data, (uint)threadIndex < (uint)EcbOps.ThreadSlots ? EcbOps.FirstThreadSlot + threadIndex : 0);
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            private int Slot(int sortKey) => _slot != 0 ? _slot : EcbOps.Lane(sortKey);
+            internal int Slot(int sortKey) => _slot != 0 ? _slot : EcbOps.Lane(sortKey);
 
             /// <summary>Records creating an entity; returns a deferred entity.</summary>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -651,6 +651,25 @@ namespace Frent.Native
 
         [System.Diagnostics.CodeAnalysis.DoesNotReturn]
         private static void ThrowInvalidArchetype() => throw new ArgumentException("Invalid archetype.");
+
+        internal static Entity WriteCreateEmpty(EcbData* d, int slot, int sortKey)
+        {
+            byte* p = Begin(d, slot, sortKey, 17, out EcbSlot* s);
+            int n = s->Deferred;
+            if (n >= 1 << DeferredBits)
+            {
+                s->Used -= 17;
+                if (IsLane(slot)) Interlocked.Exchange(ref s->Lock, 0);
+                ThrowTooManyDeferred();
+            }
+            s->Deferred = n + 1;
+            var e = new Entity(-(((slot << DeferredBits) | n) + 1), 1);
+            *p = OpCreate;
+            *(Entity*)(p + 1) = e;
+            *(ArchetypeData**)(p + 9) = null;
+            End(s, slot, OpCreate);
+            return e;
+        }
 
         public static Entity WriteCreate(EcbData* d, int slot, int sortKey, ArchetypeData* archetype)
         {
@@ -1149,6 +1168,7 @@ namespace Frent.Native
             {
                 if (Op(p0) != OpCreate) ThrowDeferredBeforeCreate();
                 cur = *(ArchetypeData**)(p0 + 9);
+                if (cur == null) cur = w->Archetypes[0];
                 first = next[first];
             }
             else

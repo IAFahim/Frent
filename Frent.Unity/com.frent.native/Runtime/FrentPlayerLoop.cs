@@ -12,23 +12,29 @@ namespace Frent.Native.UnityBridge
     /// play the command buffers back. The entry is removed again when the last behaviour unregisters, so the player loop is
     /// left as it was found. Main thread only.
     /// </summary>
-    public static class FrentPlayerLoop
+#if UNITY_7000_0_OR_NEWER
+    [Unity.Scripting.LifecycleManagement.AutoStaticsCleanup]
+#endif
+    public static partial class FrentPlayerLoop
     {
         /// <summary>The marker type of the player-loop entry (it shows under this name in the Profiler).</summary>
         public struct FrentEndOfFrameSync { }
 
-        static readonly List<FrentWorldBehaviour> endOfFrame = new List<FrentWorldBehaviour>();
-        static readonly List<FrentWorldBehaviour> runningCopy = new List<FrentWorldBehaviour>();
+        static List<FrentWorldBehaviour> endOfFrame;
+        static List<FrentWorldBehaviour> runningCopy;
 
         /// <summary>True while the end-of-frame entry is in the current player loop.</summary>
         public static bool IsInstalled => Contains(PlayerLoop.GetCurrentPlayerLoop(), typeof(FrentEndOfFrameSync));
 
         /// <summary>Number of behaviours synced at the end of the frame.</summary>
-        public static int RegisteredCount => endOfFrame.Count;
+        public static int RegisteredCount => endOfFrame != null ? endOfFrame.Count : 0;
 
         internal static void RegisterEndOfFrame(FrentWorldBehaviour behaviour)
         {
-            if (behaviour == null || endOfFrame.Contains(behaviour))
+            if (behaviour == null)
+                return;
+            endOfFrame ??= new List<FrentWorldBehaviour>();
+            if (endOfFrame.Contains(behaviour))
                 return;
             endOfFrame.Add(behaviour);
             if (endOfFrame.Count == 1)
@@ -37,7 +43,7 @@ namespace Frent.Native.UnityBridge
 
         internal static void Unregister(FrentWorldBehaviour behaviour)
         {
-            if (!endOfFrame.Remove(behaviour))
+            if (endOfFrame == null || !endOfFrame.Remove(behaviour))
                 return;
             if (endOfFrame.Count == 0)
                 Uninstall();
@@ -45,6 +51,9 @@ namespace Frent.Native.UnityBridge
 
         static void RunEndOfFrame()
         {
+            if (endOfFrame == null || endOfFrame.Count == 0)
+                return;
+            runningCopy ??= new List<FrentWorldBehaviour>();
             runningCopy.Clear();
             runningCopy.AddRange(endOfFrame);
             for (int i = 0; i < runningCopy.Count; i++)
@@ -86,13 +95,14 @@ namespace Frent.Native.UnityBridge
                 PlayerLoop.SetPlayerLoop(loop);
         }
 
-        // With "Enter Play Mode Options" (no domain reload) statics survive between play sessions: start clean.
+#if !UNITY_7000_0_OR_NEWER
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetOnEnterPlayMode()
         {
-            endOfFrame.Clear();
+            endOfFrame?.Clear();
             Uninstall();
         }
+#endif
 
         static bool Contains(PlayerLoopSystem system, Type type)
         {

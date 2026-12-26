@@ -365,7 +365,7 @@ namespace Frent.Native
 
     /// <summary>
     /// The process-wide ready queue: a native ring of (record, generation) under a spin lock, drained by "pump" work items
-    /// on the .NET thread pool (netstandard2.1: on <see cref="BackgroundThreads"/>). At most max(2, <see cref="Environment.ProcessorCount"/>) pumps run at once; each loops until
+    /// on the .NET thread pool (netstandard2.1: on <c>BackgroundThreads</c>). At most max(2, <see cref="Environment.ProcessorCount"/>) pumps run at once; each loops until
     /// the queue is empty, so one queue entry per ready job costs no allocation and an entry whose job already ran inline
     /// (or on another pump) is skipped by its generation. On .NET Core 3+ the one pump object is an
     /// <c>IThreadPoolWorkItem</c> queued as many times as pumps run; netstandard2.1 posts it to
@@ -984,8 +984,8 @@ namespace Frent.Native
                         error = ex;
                     }
                 }
-                JobRecord* next = Finish(r, error, inlineContinuation);
                 item?.Release();
+                JobRecord* next = Finish(r, error, inlineContinuation);
                 r = next;
             }
         }

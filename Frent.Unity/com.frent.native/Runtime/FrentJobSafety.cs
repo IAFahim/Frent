@@ -87,6 +87,9 @@ namespace Frent.Native.UnityBridge
     /// Without the define every method here is a no-op (the <c>Check*</c> methods are not even called) and the wrapper jobs
     /// carry no safety fields. All members are main-thread only.
     /// </summary>
+#if UNITY_7000_0_OR_NEWER
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
+#endif
     public static class FrentJobSafety
     {
         /// <summary>Most component types a job may read (beyond those it writes) before it is treated as exclusive.</summary>
@@ -325,6 +328,9 @@ namespace Frent.Native.UnityBridge
         }
 
         /// <summary>Type names Unity prints in its safety errors.</summary>
+#if UNITY_7000_0_OR_NEWER
+        [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
+#endif
         static class StaticIds
         {
             static int structure;

@@ -405,7 +405,7 @@ namespace Frent.Native
         private int _parts;
         private int _maxHelpers;
         private Exception? _error;
-        private int[] _counters = new int[(FirstCursor + 4) * Stride];
+        private int[] _counters = new int[(FirstCursor + Math.Max(4, Environment.ProcessorCount)) * Stride];
         private readonly ManualResetEventSlim _done = new ManualResetEventSlim(false, spinCount: 1);
 
         private ParallelRunner()

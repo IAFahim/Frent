@@ -116,15 +116,18 @@ namespace Frent.Native.UnityBridge
     /// values are read when a job is scheduled, never inside a job.
     /// </para>
     /// </summary>
-    public static class FrentJobBatching
+#if UNITY_7000_0_OR_NEWER
+    [Unity.Scripting.LifecycleManagement.AutoStaticsCleanup]
+#endif
+    public static partial class FrentJobBatching
     {
-        static int batchesPerWorker = 4;
+        static int batchesPerWorker;
         static int chunksPerBatch;
 
         /// <summary>Batches per job thread when <see cref="ChunksPerBatch"/> is 0. At least 1; default 4.</summary>
         public static int BatchesPerWorker
         {
-            get => batchesPerWorker;
+            get => batchesPerWorker > 0 ? batchesPerWorker : 4;
             set => batchesPerWorker = value < 1 ? 1 : value;
         }
 
@@ -145,7 +148,8 @@ namespace Frent.Native.UnityBridge
             long threads = (long)JobsUtility.JobWorkerCount + 1;
             if (threads < 1)
                 threads = 1;
-            long batches = threads * batchesPerWorker;
+            int bpw = batchesPerWorker > 0 ? batchesPerWorker : 4;
+            long batches = threads * bpw;
             long perBatch = (chunkCount + batches - 1) / batches;
             return perBatch < 1 ? 1 : (int)perBatch;
         }

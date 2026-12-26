@@ -28,6 +28,8 @@
   <ItemGroup>
     <None Remove="DESIGN.md;README.md" />
     <InternalsVisibleTo Include="Frent.Native.Tests" />
+    <InternalsVisibleTo Include="Frent.Native.Entities" />
+    <InternalsVisibleTo Include="Frent.Native.Entities.Tests" />
   </ItemGroup>
 
 </Project>
