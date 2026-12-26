@@ -14,10 +14,8 @@ namespace Frent.Native.UnityBridge
         /// </summary>
         public static NativeWorld GetOrCreateFrentWorld(this World world)
         {
-            FrentWorldSystem system = world.GetExistingSystemManaged<FrentWorldSystem>();
-            if (system == null)
-                system = Add<FrentWorldSystem, InitializationSystemGroup>(world);
-            return system.FrentWorld;
+            SystemHandle system = GetOrAdd<FrentWorldSystem, InitializationSystemGroup>(world);
+            return world.EntityManager.GetComponentData<FrentWorldSingleton>(system).World;
         }
 
         /// <summary>
@@ -26,20 +24,23 @@ namespace Frent.Native.UnityBridge
         /// </summary>
         public static EntityCommandBuffer CreateEndSimulationFrentCommandBuffer(this World world)
         {
-            EndSimulationFrentCommandBufferSystem system = world.GetExistingSystemManaged<EndSimulationFrentCommandBufferSystem>();
-            if (system == null)
-            {
-                world.GetOrCreateFrentWorld();
-                system = Add<EndSimulationFrentCommandBufferSystem, SimulationSystemGroup>(world);
-            }
-            return system.CreateCommandBuffer();
+            SystemHandle system = GetOrAdd<EndSimulationFrentCommandBufferSystem, SimulationSystemGroup>(world);
+            EntityCommandBuffer commands = world.GetOrCreateFrentWorld().CreateCommandBuffer();
+            world.EntityManager.GetComponentData<EndSimulationFrentCommandBufferSystem.Pending>(system).Buffers.Add(commands);
+            return commands;
         }
 
-        static TSystem Add<TSystem, TGroup>(World world) where TSystem : ComponentSystemBase where TGroup : ComponentSystemGroup
+        static SystemHandle GetOrAdd<TSystem, TGroup>(World world)
+            where TSystem : unmanaged, global::Unity.Entities.ISystem where TGroup : ComponentSystemGroup
         {
-            TSystem system = world.CreateSystemManaged<TSystem>();
+            SystemHandle system = world.GetExistingSystem<TSystem>();
+            if (system != SystemHandle.Null)
+                return system;
+            system = world.CreateSystem<TSystem>();
             // a world without the standard groups (a test's, for example) updates the system itself
-            world.GetExistingSystemManaged<TGroup>()?.AddSystemToUpdateList(system);
+            TGroup group = world.GetExistingSystemManaged<TGroup>();
+            if (group != null)
+                group.AddSystemToUpdateList(system);
             return system;
         }
 

@@ -25,26 +25,23 @@ namespace Frent.Native.UnityBridge
     /// </summary>
     [DisableAutoCreation]
     [global::Unity.Entities.UpdateInGroup(typeof(InitializationSystemGroup), OrderFirst = true)]
-    public sealed partial class FrentWorldSystem : SystemBase
+    public partial struct FrentWorldSystem : global::Unity.Entities.ISystem
     {
         NativeWorld frentWorld;
 
-        /// <summary>The Frent world.</summary>
-        public NativeWorld FrentWorld => frentWorld;
-
-        protected override void OnCreate()
+        public void OnCreate(ref SystemState state)
         {
-            frentWorld = FrentWorlds.Create(World.Name);
-            EntityManager.AddComponentData(SystemHandle, new FrentWorldSingleton { World = frentWorld });
+            frentWorld = FrentWorlds.Create(state.WorldUnmanaged.Name.ToString());
+            state.EntityManager.AddComponentData(state.SystemHandle, new FrentWorldSingleton { World = frentWorld });
         }
 
-        protected override void OnUpdate()
+        public void OnUpdate(ref SystemState state)
         {
             frentWorld.CompleteAllJobs();
             frentWorld.IncrementVersion();
         }
 
-        protected override void OnDestroy()
+        public void OnDestroy(ref SystemState state)
         {
             if (frentWorld.IsCreated)
                 frentWorld.Dispose();

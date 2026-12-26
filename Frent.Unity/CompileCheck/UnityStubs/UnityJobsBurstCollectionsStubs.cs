@@ -78,9 +78,12 @@ namespace Unity.Burst
         public T Invoke => throw new NotImplementedException();
     }
 
+    public sealed class BurstCompilerOptions { public bool EnableBurstCompileSynchronously { get => throw new NotImplementedException(); set => throw new NotImplementedException(); } }
+
     public static class BurstCompiler
     {
         public static bool IsEnabled => throw new NotImplementedException();
+        public static BurstCompilerOptions Options => throw new NotImplementedException();
         public static FunctionPointer<T> CompileFunctionPointer<T>(T delegateMethod) where T : class => throw new NotImplementedException();
     }
 }

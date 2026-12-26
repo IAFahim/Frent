@@ -255,9 +255,12 @@ namespace Unity.Burst
         public T Invoke => throw new NotSupportedException();
     }
 
+    public sealed class BurstCompilerOptions { public bool EnableBurstCompileSynchronously { get; set; } }
+
     public static class BurstCompiler
     {
         public static bool IsEnabled => false;
+        public static BurstCompilerOptions Options { get; } = new BurstCompilerOptions();
 
         public static FunctionPointer<T> CompileFunctionPointer<T>(T delegateMethod) where T : class
             => new FunctionPointer<T> { pointer = Marshal.GetFunctionPointerForDelegate((Delegate)(object)delegateMethod) };
