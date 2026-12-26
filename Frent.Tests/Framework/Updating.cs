@@ -184,6 +184,27 @@ internal class Updating
     }
 
     [Test]
+    public void Update_SparseEntityCreatedDuringQuery_UpdatesOnce()
+    {
+        int count = 0;
+        using World world = new(null, true);
+
+        world.Create(0);
+        foreach (ref int _ in world.Query<int>())
+        {
+            world.Create(new DeferredSparseBehavior(() =>
+            {
+                count++;
+                world.Create(0f);
+            }));
+        }
+
+        world.Update();
+
+        That(count, Is.EqualTo(1));
+    }
+
+    [Test]
     public void Update_MultithreadedUpdate_WaitsForWorkers()
     {
         using World world = new();
