@@ -317,6 +317,19 @@ internal class Updating
     }
 
     [Test]
+    public void UpdateComponent_MixedFilteredMethods_UpdatesUnfilteredOnce()
+    {
+        using World world = new();
+
+        InheritanceChild c;
+        world.Create(c = new InheritanceChild());
+
+        world.UpdateComponent(Component<InheritanceChild>.ID);
+
+        That(c.Count, Is.EqualTo(1));
+    }
+
+    [Test]
     public void ExculsiveUpdate_DoesntUpdateMethodsWithAttribute()
     {
         using World world = new();
