@@ -322,21 +322,21 @@ namespace Frent.Native.UnityBridge.EditorTools
         /// <summary>A line of the entity's data. A value that names an entity can be clicked.</summary>
         sealed class DataRow : VisualElement
         {
-            readonly Label name = new Label(), value = new Label();
+            readonly Label fieldName = new Label(), fieldValue = new Label();
             Entity target;
 
             public DataRow(FrentWorldsWindow window)
             {
                 style.flexDirection = FlexDirection.Row;
-                name.style.width = Length.Percent(45f);
-                name.style.textOverflow = TextOverflow.Ellipsis;
-                name.style.overflow = Overflow.Hidden;
-                value.style.flexGrow = 1f;
-                value.style.flexShrink = 1f;
-                value.selection.isSelectable = true;
-                Add(name);
-                Add(value);
-                value.RegisterCallback<ClickEvent>(_ =>
+                fieldName.style.width = Length.Percent(45f);
+                fieldName.style.textOverflow = TextOverflow.Ellipsis;
+                fieldName.style.overflow = Overflow.Hidden;
+                fieldValue.style.flexGrow = 1f;
+                fieldValue.style.flexShrink = 1f;
+                fieldValue.selection.isSelectable = true;
+                Add(fieldName);
+                Add(fieldValue);
+                fieldValue.RegisterCallback<ClickEvent>(_ =>
                 {
                     if (target != Entity.Null)
                         window.SelectEntity(target);
@@ -346,13 +346,13 @@ namespace Frent.Native.UnityBridge.EditorTools
             public void Show(in DataLine line)
             {
                 bool component = line.Depth == 0;
-                name.text = line.Name;
-                name.style.paddingLeft = line.Depth * 12f;
-                name.style.unityFontStyleAndWeight = component ? FontStyle.Bold : FontStyle.Normal;
+                fieldName.text = line.Name;
+                fieldName.style.paddingLeft = line.Depth * 12f;
+                fieldName.style.unityFontStyleAndWeight = component ? FontStyle.Bold : FontStyle.Normal;
                 style.marginTop = component ? 6f : 0f;
-                value.text = line.Value;
+                fieldValue.text = line.Value;
                 target = line.Entity;
-                value.tooltip = target == Entity.Null ? "" : "Show this entity";
+                fieldValue.tooltip = target == Entity.Null ? "" : "Show this entity";
             }
         }
 
