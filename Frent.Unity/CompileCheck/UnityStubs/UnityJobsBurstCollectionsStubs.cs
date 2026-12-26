@@ -164,3 +164,13 @@ namespace Unity.Profiling
         public readonly struct AutoScope : IDisposable { public void Dispose() { } }
     }
 }
+
+namespace Unity.Mathematics
+{
+#pragma warning disable CS8981
+    public struct float3 { public float x, y, z; public float3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; } }
+    public struct float4 { public float x, y, z, w; public float4(float x, float y, float z, float w) { this.x = x; this.y = y; this.z = z; this.w = w; } }
+    public struct quaternion { public float4 value; public quaternion(float x, float y, float z, float w) { value = new float4(x, y, z, w); } }
+    public struct float4x4 { public float4 c0, c1, c2, c3; public float4x4(float4 c0, float4 c1, float4 c2, float4 c3) { this.c0 = c0; this.c1 = c1; this.c2 = c2; this.c3 = c3; } }
+#pragma warning restore CS8981
+}
