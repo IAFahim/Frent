@@ -5,14 +5,14 @@ using Unity.Entities;
 using Unity.Jobs;
 using Unity.Mathematics;
 using Unity.Transforms;
-#region ecs-usings
+//#region ecs-usings
 // Unity's names stay plain. Frent's get an alias where both libraries have one.
 using Frent.Native.UnityBridge;
 using FrentEntity = Frent.Native.Entity;
 using IFrentJobEntity = Frent.Native.IJobEntity;
 using NativeQuery = Frent.Native.NativeQuery;
 using NativeWorld = Frent.Native.NativeWorld;
-#endregion
+//#endregion
 
 namespace FrentWithEntities
 {
@@ -55,7 +55,7 @@ namespace FrentWithEntities
         }
     }
 
-    #region ecs-system
+    //#region ecs-system
     [DisableAutoCreation]
     public partial struct SpinUpSystem : ISystem
     {
@@ -69,7 +69,7 @@ namespace FrentWithEntities
             state.Dependency = new SpinUp { By = 1f }.ScheduleParallel(spinning, state.Dependency);
         }
     }
-    #endregion
+    //#endregion
 
     [DisableAutoCreation]
     public partial struct TakeHeatSystem : ISystem
