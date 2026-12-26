@@ -127,11 +127,42 @@ namespace Frent.Native
             public int Done;      // read: rows of the archetype block before this run
         }
 
-        private sealed class Selection
+        private struct Selection
         {
             public ArchetypeData* A;
-            public readonly List<Run> Runs = new List<Run>();
+            public int RunStart;
+            public int RunCount;
             public int Count;
+        }
+
+        private ref struct SaveScratch<T> where T : unmanaged
+        {
+            private Span<T> _values;
+            private T* _native;
+            public int Count { get; private set; }
+            public readonly ReadOnlySpan<T> Values => _values[..Count];
+
+            public SaveScratch(Span<T> values) => _values = values;
+
+            public void Add(in T value)
+            {
+                if (Count == _values.Length) Grow();
+                _values[Count++] = value;
+            }
+
+            private void Grow()
+            {
+                int length = checked(_values.Length * 2);
+                var a = NativeAllocator.Default;
+                var p = (T*)Mem.Alloc(a, (long)length * sizeof(T));
+                var values = new Span<T>(p, length);
+                _values.CopyTo(values);
+                Mem.Free(a, _native, (long)_values.Length * sizeof(T));
+                _values = values;
+                _native = p;
+            }
+
+            public readonly void Dispose() => Mem.Free(NativeAllocator.Default, _native, (long)_values.Length * sizeof(T));
         }
 
         // ================================================================== write
@@ -139,7 +170,23 @@ namespace Frent.Native
         public static void Write(WorldData* w, QueryData* q, NativeByteWriter writer, bool checksum)
         {
             if (w->Jobs != null && w->Jobs->InFlight != 0) JobSync.CompleteAll(w); // a running job could change rows while they are copied
-            List<Selection> sels = Select(w, q);
+            var selections = new SaveScratch<Selection>(stackalloc Selection[16]);
+            var runs = new SaveScratch<Run>(stackalloc Run[64]);
+            try
+            {
+                Select(w, q, ref selections, ref runs);
+                WriteSelected(w, writer, checksum, selections.Values, runs.Values);
+            }
+            finally
+            {
+                runs.Dispose();
+                selections.Dispose();
+            }
+        }
+
+        private static void WriteSelected(WorldData* w, NativeByteWriter writer, bool checksum,
+            ReadOnlySpan<Selection> sels, ReadOnlySpan<Run> runs)
+        {
 #if FRENT_SAFETY
             // the world waited for its own jobs; a job it does not track (NativeJobs with a lookup) must not write what is copied
             foreach (Selection s in sels)
@@ -164,7 +211,7 @@ namespace Frent.Native
                     }
                     TypeIdentity id = types[fid];
                     if ((id.Kind & TypeIdentity.KindShared) != 0) estimate += id.Size + 8;
-                    else if ((id.Kind & TypeIdentity.KindChunk) != 0) estimate += (long)(s.Runs.Count + 1) * (id.Size + 16);
+                    else if ((id.Kind & TypeIdentity.KindChunk) != 0) estimate += (long)(s.RunCount + 1) * (id.Size + 16);
                     else estimate += (long)s.Count * ((id.Kind & TypeIdentity.KindBuffer) != 0 ? sizeof(int) : id.Size);
                 }
             }
@@ -184,10 +231,10 @@ namespace Frent.Native
                     }
                     else if ((id.Kind & TypeIdentity.KindChunk) != 0)
                     {
-                        foreach (Run run in s.Runs)
+                        foreach (Run run in runs.Slice(s.RunStart, s.RunCount))
                             foreach (int o in id.BlobOffsets) blobs.Add(*(byte**)((byte*)run.Chunk + a->Offsets[col] + o));
                     }
-                    else ScanBlobs(s, col, id, blobs);
+                    else ScanBlobs(a, runs.Slice(s.RunStart, s.RunCount), col, id, blobs);
                 }
             }
             estimate += types.Count * 160L + blobs.Bytes;
@@ -226,7 +273,7 @@ namespace Frent.Native
             long entities = 0;
             foreach (Selection s in sels)
             {
-                WriteArchetype(w, writer, start, s, types, typeIds, blobs);
+                WriteArchetype(w, writer, start, s, runs.Slice(s.RunStart, s.RunCount), types, typeIds, blobs);
                 entities += s.Count;
             }
 
@@ -239,27 +286,27 @@ namespace Frent.Native
             hdr->Flags = checksum ? FlagChecksum : 0;
             hdr->TotalLength = total;
             hdr->TypeCount = types.Count;
-            hdr->ArchetypeCount = sels.Count;
+            hdr->ArchetypeCount = sels.Length;
             hdr->BlobCount = blobs.Roots.Count;
             hdr->EntityCount = entities;
             if (checksum) hdr->Checksum = Checksum((byte*)hdr + HeaderSize, total - HeaderSize);
         }
 
-        private static List<Selection> Select(WorldData* w, QueryData* q)
+        private static void Select(WorldData* w, QueryData* q, scoped ref SaveScratch<Selection> result, scoped ref SaveScratch<Run> runs)
         {
-            var result = new List<Selection>();
             if (q == null)
             {
                 for (int i = 0; i < w->ArchetypeCount; i++)
                 {
                     ArchetypeData* a = w->Archetypes[i];
                     if (a->EntityCount == 0) continue;
-                    var s = new Selection { A = a, Count = a->EntityCount };
+                    var s = new Selection { A = a, RunStart = runs.Count, Count = a->EntityCount };
                     for (int ci = 0; ci < a->ChunkCount; ci++)
-                        s.Runs.Add(new Run { Chunk = a->Chunks[ci], Start = 0, Count = a->Chunks[ci]->Count });
+                        runs.Add(new Run { Chunk = a->Chunks[ci], Start = 0, Count = a->Chunks[ci]->Count });
+                    s.RunCount = runs.Count - s.RunStart;
                     result.Add(s);
                 }
-                return result;
+                return;
             }
 
             WorldOps.UpdateMatches(w, q);
@@ -270,7 +317,7 @@ namespace Frent.Native
             {
                 ArchetypeData* a = q->Matches[i];
                 if (a->EntityCount == 0) continue;
-                var s = new Selection { A = a };
+                var s = new Selection { A = a, RunStart = runs.Count };
                 bool filtered = WorldOps.HasFilter(q, a);
                 if (filtered) EnableOps.Resolve(q, a, filter);
                 for (int ci = 0; ci < a->ChunkCount; ci++)
@@ -280,20 +327,20 @@ namespace Frent.Native
                     if (r == 0) continue;
                     if (r < 0)
                     {
-                        s.Runs.Add(new Run { Chunk = c, Start = 0, Count = c->Count });
+                        runs.Add(new Run { Chunk = c, Start = 0, Count = c->Count });
                         s.Count += c->Count;
                         continue;
                     }
                     int pos = 0;
                     while (EnableOps.NextRun(mask, ref pos, c->Count, out int rs, out int re))
                     {
-                        s.Runs.Add(new Run { Chunk = c, Start = rs, Count = re - rs });
+                        runs.Add(new Run { Chunk = c, Start = rs, Count = re - rs });
                         s.Count += re - rs;
                     }
                 }
+                s.RunCount = runs.Count - s.RunStart;
                 if (s.Count > 0) result.Add(s);
             }
-            return result;
         }
 
         /// <summary>Distinct blobs referenced by the saved components: deduplicated by pointer, then by content.</summary>
@@ -339,14 +386,13 @@ namespace Frent.Native
             public int IdOf(byte* root) => root == null ? -1 : _byPointer[(IntPtr)root];
         }
 
-        private static void ScanBlobs(Selection s, int col, TypeIdentity id, BlobTable blobs)
+        private static void ScanBlobs(ArchetypeData* a, ReadOnlySpan<Run> runs, int col, TypeIdentity id, BlobTable blobs)
         {
-            ArchetypeData* a = s.A;
             int off = a->Offsets[col], stride = a->Sizes[col];
             bool buffer = (id.Kind & TypeIdentity.KindBuffer) != 0;
             int elem = id.Size;
             int[] offsets = id.BlobOffsets;
-            foreach (Run run in s.Runs)
+            foreach (Run run in runs)
             {
                 byte* p = (byte*)run.Chunk + off + (long)run.Start * stride;
                 for (int r = 0; r < run.Count; r++, p += stride)
@@ -372,7 +418,7 @@ namespace Frent.Native
                     *(nuint*)(p + o) = (nuint)(blobs.IdOf(*(byte**)(p + o)) + 1); // pointer-sized: an 8-byte store would overwrite the next field on 32-bit
         }
 
-        private static void WriteArchetype(WorldData* w, NativeByteWriter writer, long start, Selection s,
+        private static void WriteArchetype(WorldData* w, NativeByteWriter writer, long start, Selection s, ReadOnlySpan<Run> runs,
             List<TypeIdentity> types, Dictionary<int, int> typeIds, BlobTable blobs)
         {
             ArchetypeData* a = s.A;
@@ -401,12 +447,12 @@ namespace Frent.Native
                     Align8(writer, start);
                 }
             }
-            if (a->ChunkColumnCount != 0) WriteChunkValues(writer, start, s, types, typeIds, blobs);
+            if (a->ChunkColumnCount != 0) WriteChunkValues(writer, start, a, runs, types, typeIds, blobs);
 
             // entity ids as saved (index and version); references inside components are remapped against them on load
             var ep = (Entity*)writer.Allocate((long)n * sizeof(Entity));
             EntityRecord* table = w->Entities;
-            foreach (Run run in s.Runs)
+            foreach (Run run in runs)
             {
                 int* ents = (int*)((byte*)run.Chunk + a->EntityOffset) + run.Start;
                 for (int r = 0; r < run.Count; r++)
@@ -426,7 +472,7 @@ namespace Frent.Native
                     int elem = id.Size;
                     var lens = (int*)writer.Allocate((long)n * sizeof(int));
                     long totalElems = 0;
-                    foreach (Run run in s.Runs)
+                    foreach (Run run in runs)
                     {
                         byte* p = (byte*)run.Chunk + off + (long)run.Start * stride;
                         for (int r = 0; r < run.Count; r++, p += stride)
@@ -439,7 +485,7 @@ namespace Frent.Native
                     Align8(writer, start);
                     writer.Write(totalElems);
                     byte* dst = writer.Allocate(totalElems * elem);
-                    foreach (Run run in s.Runs)
+                    foreach (Run run in runs)
                     {
                         byte* p = (byte*)run.Chunk + off + (long)run.Start * stride;
                         for (int r = 0; r < run.Count; r++, p += stride)
@@ -456,7 +502,7 @@ namespace Frent.Native
                 else if (stride > 0)
                 {
                     byte* dst = writer.Allocate((long)n * stride);
-                    foreach (Run run in s.Runs)
+                    foreach (Run run in runs)
                     {
                         long bytes = (long)run.Count * stride;
                         Mem.Copy(dst, (byte*)run.Chunk + off + (long)run.Start * stride, bytes);
@@ -475,7 +521,7 @@ namespace Frent.Native
                 var bits = (ulong*)writer.Allocate((long)words * sizeof(ulong));
                 Mem.Clear(bits, (long)words * sizeof(ulong));
                 long pos = 0;
-                foreach (Run run in s.Runs)
+                foreach (Run run in runs)
                 {
                     CopyBits(bits, pos, EnableOps.BitsOf(a, run.Chunk, slot), run.Start, run.Count);
                     pos += run.Count;
@@ -486,12 +532,11 @@ namespace Frent.Native
         }
 
         /// <summary>The chunk component values of a block: one segment per saved chunk (runs of one chunk are consecutive).</summary>
-        private static void WriteChunkValues(NativeByteWriter writer, long start, Selection s, List<TypeIdentity> types, Dictionary<int, int> typeIds, BlobTable blobs)
+        private static void WriteChunkValues(NativeByteWriter writer, long start, ArchetypeData* a, ReadOnlySpan<Run> runs, List<TypeIdentity> types, Dictionary<int, int> typeIds, BlobTable blobs)
         {
-            ArchetypeData* a = s.A;
             int segments = 0;
             ChunkHeader* prev = null;
-            foreach (Run run in s.Runs)
+            foreach (Run run in runs)
             {
                 if (run.Chunk != prev) segments++;
                 prev = run.Chunk;
@@ -501,7 +546,7 @@ namespace Frent.Native
             var starts = (int*)writer.Allocate((long)segments * sizeof(int));
             int rows = 0, k = 0;
             prev = null;
-            foreach (Run run in s.Runs)
+            foreach (Run run in runs)
             {
                 if (run.Chunk != prev) starts[k++] = rows;
                 prev = run.Chunk;
@@ -509,7 +554,7 @@ namespace Frent.Native
             }
             Align8(writer, start);
             prev = null;
-            foreach (Run run in s.Runs)
+            foreach (Run run in runs)
             {
                 if (run.Chunk == prev) continue;
                 prev = run.Chunk;

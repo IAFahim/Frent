@@ -487,6 +487,49 @@ public unsafe class SerializationTests : WorldTest
     }
 
     [Test]
+    public void SaveSubsetPreservesFragmentedRunsAcrossSharedArchetypes()
+    {
+        const int groups = 40;
+        const int rows = 96;
+        for (int group = 0; group < groups; group++)
+        for (int row = 0; row < rows; row++)
+        {
+            var id = group * rows + row;
+            var entity = World.CreateEntity(new SerId(id), new SerHp { Value = id + 1 });
+            World.AddSharedComponent(entity, new SerTeam(group + 1));
+            if ((row & 1) != 0) World.SetComponentEnabled<SerHp>(entity, false);
+        }
+
+        var query = World.Query().With<SerHp>().Build();
+        using var writer = NativeByteWriter.Create(1024 * 1024);
+        WorldSerializer.Write(World, query, writer);
+        long before = NativeAllocator.DefaultLiveBytes;
+        long blocks = NativeAllocator.DefaultLiveBlocks;
+        var bytes = writer.ToArray();
+        writer.Clear();
+        WorldSerializer.Write(World, query, writer);
+        Assert.That(writer.ToArray(), Is.EqualTo(bytes));
+        Assert.That(NativeAllocator.DefaultLiveBytes, Is.EqualTo(before));
+        Assert.That(NativeAllocator.DefaultLiveBlocks, Is.EqualTo(blocks));
+
+        var target = NativeWorld.Create();
+        try
+        {
+            var result = WorldSerializer.Read(target, bytes, new WorldReadOptions { CollectEntities = true });
+            Assert.That(result.ArchetypeCount, Is.EqualTo(groups));
+            Assert.That(result.EntityCount, Is.EqualTo(groups * rows / 2));
+            var entities = ById(target, result.Entities!);
+            for (int id = 0; id < groups * rows; id += 2)
+            {
+                var entity = entities[id];
+                Assert.That(target.GetComponent<SerHp>(entity).Value, Is.EqualTo(id + 1));
+                Assert.That(target.GetSharedComponent<SerTeam>(entity).Id, Is.EqualTo(id / rows + 1));
+            }
+        }
+        finally { target.Dispose(); }
+    }
+
+    [Test]
     public void SparseSavedIdsAndEntitiesWithoutComponents()
     {
         // saved indices far above the saved entity count take the sparse remap table
