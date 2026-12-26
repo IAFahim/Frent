@@ -12,7 +12,7 @@
 - [Job safety in the Editor](#job-safety-in-the-editor)
 - [Work items](#work-items)
 - [Memory](#memory)
-- [The IJobEntity generator in Unity](#the-ijobentity-generator-in-unity)
+- [The source generator in Unity](#the-source-generator-in-unity)
 - [What still needs a Unity run](#what-still-needs-a-unity-run)
 - [Managed Frent in Unity](#managed-frent-in-unity)
 <!-- /on-this-page -->
@@ -25,9 +25,9 @@ Frent.Native worlds into the Editor's job safety checks. Everything is in the na
 imports (Frent Native for Unity > Samples): Burst Movement and Job Systems.
 
 > **Status.** Version 0.1 of the package has run in a Unity 7 Editor and an IL2CPP player with Burst
-> ([Performance](performance.md#in-unity) has the numbers). The changes since (chunk batches, the inline job payload,
-> huge pages) and the `IJobEntity` generator have been compiled against the shape of Unity's public API, with and
-> without collections checks, and run on .NET against fakes of that API, but not yet in Unity.
+> ([Performance](performance.md#in-unity) has the numbers). The source generator and its faster loops have run in Unity
+> 7000.0.0a22: the package's EditMode tests, and IL2CPP and CoreCLR players on Linux x64, with Burst. The other changes
+> since 0.1 (chunk batches, the inline job payload, huge pages) have not been measured there.
 > [What still needs a Unity run](#what-still-needs-a-unity-run) lists what is unverified.
 
 ## The pieces
@@ -390,23 +390,18 @@ The math types in `Frent.Native.Mathematics` (`float3`, `quaternion`, `float4x4`
 sizes as the types of the same names in Unity's math package, so you can reinterpret one as the other with a pointer
 cast. Use an alias rather than importing both namespaces in one file.
 
-## The IJobEntity generator in Unity
+## The source generator in Unity
 
-Unity runs Roslyn source generators from DLLs labelled `RoslynAnalyzer`. To use `Frent.Native.Generator` in a project:
+`Frent.Unity/build-plugins.sh native` also builds `Frent.Native.Generator.dll` and puts it into the package's
+`Runtime/Analyzers`, with a `.meta` that has the asset label `RoslynAnalyzer` and no platform. That is how Unity knows a
+source generator. It then runs for every assembly that references `Frent.Native.Unity`, including `Assembly-CSharp`.
 
-1. Build it and copy the one DLL into the package, outside `Runtime/Plugins`:
+- Assemblies that declare jobs need Allow unsafe code, and an assembly definition needs `Unity.Burst` in its references.
+- The DLL uses Microsoft.CodeAnalysis 4.3.0. An editor whose compiler ships an older Roslyn cannot load it.
 
-   ```sh
-   dotnet build Frent.Native.Generator/Frent.Native.Generator.csproj -c Release
-   mkdir -p Frent.Unity/com.frent.native/Runtime/Analyzers
-   cp Frent.Native.Generator/bin/Release/netstandard2.0/Frent.Native.Generator.dll Frent.Unity/com.frent.native/Runtime/Analyzers/
-   ```
-
-2. In the Editor, select the DLL. In its import settings clear every platform and Auto Reference, add the asset label
-   `RoslynAnalyzer` and apply. Commit the DLL with its `.meta`.
-3. The generator then runs for `Frent.Native.Unity` and every assembly that references it, including
-   `Assembly-CSharp`. Assemblies that declare jobs need Allow unsafe code.
-4. The DLL uses Microsoft.CodeAnalysis 4.3.0. An editor whose compiler ships an older Roslyn cannot load it.
+It does two things: `ScheduleForEach` runs [a faster loop](performance.md#in-unity) for jobs that use `float3` or have an
+`if`, and `partial struct X : IJobEntity` gets its chunk loop. The faster loop needs no change to a job, but its fields must
+be public. With Burst switched off your own `Execute` runs, so breakpoints in it work.
 
 Schedule a generated job through its chunk job, and register that wrapper:
 
@@ -441,7 +436,7 @@ real Unity editor and player:
 7. No `TempJob` or native leaks after Play mode ends.
 8. The cost of the 0.2 changes: batch sizes, no per-schedule allocation, `[NoAlias]` row loops and huge pages.
 9. The end-of-frame player-loop step runs once per frame, also without domain reload, and is removed cleanly.
-10. The IJobEntity generator loads in the Editor and its generated jobs compile under Burst.
+10. The generator's loops on an ARM processor, and on Windows and macOS: they have run on Linux x64 (AMD) only.
 
 `Frent.Unity/README.md` has the full list and a verification checklist for a Unity project.
 

@@ -87,6 +87,50 @@ namespace Frent.Native
         void Execute(Entity entity, ref T1 c1, ref T2 c2, ref T3 c3, ref T4 c4, ref T5 c5, ref T6 c6);
     }
 
+#if NET8_0_OR_GREATER
+    /// <summary>The generated kernel of a job over 1 component(s), or null (see <see cref="ForEachKernels"/>).</summary>
+    internal static unsafe class ForEachKernel<TJob, T1> where TJob : struct, IForEach<T1> where T1 : unmanaged
+    {
+        /// <summary>Handles the first rows of a run and returns how many.</summary>
+        public static readonly delegate*<ref TJob, T1*, int, int> Rows = (delegate*<ref TJob, T1*, int, int>)ForEachKernels.Find(typeof(TJob), typeof(IForEach<T1>));
+    }
+
+    /// <summary>The generated kernel of a job over 2 component(s), or null (see <see cref="ForEachKernels"/>).</summary>
+    internal static unsafe class ForEachKernel<TJob, T1, T2> where TJob : struct, IForEach<T1, T2> where T1 : unmanaged where T2 : unmanaged
+    {
+        /// <summary>Handles the first rows of a run and returns how many.</summary>
+        public static readonly delegate*<ref TJob, T1*, T2*, int, int> Rows = (delegate*<ref TJob, T1*, T2*, int, int>)ForEachKernels.Find(typeof(TJob), typeof(IForEach<T1, T2>));
+    }
+
+    /// <summary>The generated kernel of a job over 3 component(s), or null (see <see cref="ForEachKernels"/>).</summary>
+    internal static unsafe class ForEachKernel<TJob, T1, T2, T3> where TJob : struct, IForEach<T1, T2, T3> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged
+    {
+        /// <summary>Handles the first rows of a run and returns how many.</summary>
+        public static readonly delegate*<ref TJob, T1*, T2*, T3*, int, int> Rows = (delegate*<ref TJob, T1*, T2*, T3*, int, int>)ForEachKernels.Find(typeof(TJob), typeof(IForEach<T1, T2, T3>));
+    }
+
+    /// <summary>The generated kernel of a job over 4 component(s), or null (see <see cref="ForEachKernels"/>).</summary>
+    internal static unsafe class ForEachKernel<TJob, T1, T2, T3, T4> where TJob : struct, IForEach<T1, T2, T3, T4> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged
+    {
+        /// <summary>Handles the first rows of a run and returns how many.</summary>
+        public static readonly delegate*<ref TJob, T1*, T2*, T3*, T4*, int, int> Rows = (delegate*<ref TJob, T1*, T2*, T3*, T4*, int, int>)ForEachKernels.Find(typeof(TJob), typeof(IForEach<T1, T2, T3, T4>));
+    }
+
+    /// <summary>The generated kernel of a job over 5 component(s), or null (see <see cref="ForEachKernels"/>).</summary>
+    internal static unsafe class ForEachKernel<TJob, T1, T2, T3, T4, T5> where TJob : struct, IForEach<T1, T2, T3, T4, T5> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged
+    {
+        /// <summary>Handles the first rows of a run and returns how many.</summary>
+        public static readonly delegate*<ref TJob, T1*, T2*, T3*, T4*, T5*, int, int> Rows = (delegate*<ref TJob, T1*, T2*, T3*, T4*, T5*, int, int>)ForEachKernels.Find(typeof(TJob), typeof(IForEach<T1, T2, T3, T4, T5>));
+    }
+
+    /// <summary>The generated kernel of a job over 6 component(s), or null (see <see cref="ForEachKernels"/>).</summary>
+    internal static unsafe class ForEachKernel<TJob, T1, T2, T3, T4, T5, T6> where TJob : struct, IForEach<T1, T2, T3, T4, T5, T6> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged where T6 : unmanaged
+    {
+        /// <summary>Handles the first rows of a run and returns how many.</summary>
+        public static readonly delegate*<ref TJob, T1*, T2*, T3*, T4*, T5*, T6*, int, int> Rows = (delegate*<ref TJob, T1*, T2*, T3*, T4*, T5*, T6*, int, int>)ForEachKernels.Find(typeof(TJob), typeof(IForEach<T1, T2, T3, T4, T5, T6>));
+    }
+
+#endif
     /// <summary>Row loops of the generated ForEach and ScheduleParallelForEach bodies: rows [first, last) of one chunk.</summary>
     internal static unsafe class ForEachRows
     {
@@ -97,6 +141,14 @@ namespace Frent.Native
             if (!ParamKind<T1>.IsBuffer)
             {
                 T1* r1 = (T1*)p1 + first;
+#if NET8_0_OR_GREATER
+                if (ForEachKernel<TJob, T1>.Rows != null)
+                {
+                    int done = ForEachKernel<TJob, T1>.Rows(ref job, r1, last - first);
+                    first += done;
+                    r1 += done;
+                }
+#endif
                 T1* end = (T1*)p1 + last;
                 T1* end4 = r1 + ((last - first) & ~3);
                 for (; r1 < end4; r1 += 4)
@@ -171,6 +223,14 @@ namespace Frent.Native
             {
                 T1* r1 = (T1*)p1 + first;
                 T2* r2 = (T2*)p2 + first;
+#if NET8_0_OR_GREATER
+                if (ForEachKernel<TJob, T1, T2>.Rows != null)
+                {
+                    int done = ForEachKernel<TJob, T1, T2>.Rows(ref job, r1, r2, last - first);
+                    first += done;
+                    r1 += done; r2 += done;
+                }
+#endif
                 T1* end = (T1*)p1 + last;
                 T1* end4 = r1 + ((last - first) & ~3);
                 for (; r1 < end4; r1 += 4, r2 += 4)
@@ -248,6 +308,14 @@ namespace Frent.Native
                 T1* r1 = (T1*)p1 + first;
                 T2* r2 = (T2*)p2 + first;
                 T3* r3 = (T3*)p3 + first;
+#if NET8_0_OR_GREATER
+                if (ForEachKernel<TJob, T1, T2, T3>.Rows != null)
+                {
+                    int done = ForEachKernel<TJob, T1, T2, T3>.Rows(ref job, r1, r2, r3, last - first);
+                    first += done;
+                    r1 += done; r2 += done; r3 += done;
+                }
+#endif
                 T1* end = (T1*)p1 + last;
                 T1* end4 = r1 + ((last - first) & ~3);
                 for (; r1 < end4; r1 += 4, r2 += 4, r3 += 4)
@@ -328,6 +396,14 @@ namespace Frent.Native
                 T2* r2 = (T2*)p2 + first;
                 T3* r3 = (T3*)p3 + first;
                 T4* r4 = (T4*)p4 + first;
+#if NET8_0_OR_GREATER
+                if (ForEachKernel<TJob, T1, T2, T3, T4>.Rows != null)
+                {
+                    int done = ForEachKernel<TJob, T1, T2, T3, T4>.Rows(ref job, r1, r2, r3, r4, last - first);
+                    first += done;
+                    r1 += done; r2 += done; r3 += done; r4 += done;
+                }
+#endif
                 T1* end = (T1*)p1 + last;
                 T1* end4 = r1 + ((last - first) & ~3);
                 for (; r1 < end4; r1 += 4, r2 += 4, r3 += 4, r4 += 4)
@@ -411,6 +487,14 @@ namespace Frent.Native
                 T3* r3 = (T3*)p3 + first;
                 T4* r4 = (T4*)p4 + first;
                 T5* r5 = (T5*)p5 + first;
+#if NET8_0_OR_GREATER
+                if (ForEachKernel<TJob, T1, T2, T3, T4, T5>.Rows != null)
+                {
+                    int done = ForEachKernel<TJob, T1, T2, T3, T4, T5>.Rows(ref job, r1, r2, r3, r4, r5, last - first);
+                    first += done;
+                    r1 += done; r2 += done; r3 += done; r4 += done; r5 += done;
+                }
+#endif
                 T1* end = (T1*)p1 + last;
                 T1* end4 = r1 + ((last - first) & ~3);
                 for (; r1 < end4; r1 += 4, r2 += 4, r3 += 4, r4 += 4, r5 += 4)
@@ -497,6 +581,14 @@ namespace Frent.Native
                 T4* r4 = (T4*)p4 + first;
                 T5* r5 = (T5*)p5 + first;
                 T6* r6 = (T6*)p6 + first;
+#if NET8_0_OR_GREATER
+                if (ForEachKernel<TJob, T1, T2, T3, T4, T5, T6>.Rows != null)
+                {
+                    int done = ForEachKernel<TJob, T1, T2, T3, T4, T5, T6>.Rows(ref job, r1, r2, r3, r4, r5, r6, last - first);
+                    first += done;
+                    r1 += done; r2 += done; r3 += done; r4 += done; r5 += done; r6 += done;
+                }
+#endif
                 T1* end = (T1*)p1 + last;
                 T1* end4 = r1 + ((last - first) & ~3);
                 for (; r1 < end4; r1 += 4, r2 += 4, r3 += 4, r4 += 4, r5 += 4, r6 += 4)

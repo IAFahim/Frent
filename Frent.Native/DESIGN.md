@@ -448,6 +448,22 @@ This section records the choices made while implementing the contract above. See
   site per chunk (or per enabled run of a masked chunk) into an aggressively inlined loop that walks typed column pointers,
   unrolled 4x, with `job.Execute(ref r1[0], ...)`; buffer parameters (`ParamKind<T>.IsBuffer`, a JIT-time constant) take
   the indexed `ForEachArg.Get` path instead.
+* **ForEach kernels** (`Frent.Native.Generator`, `ForEachKernels.cs`): RyuJIT never vectorizes that loop, so the source
+  generator writes a kernel per `IForEach` job, `int Kernel(ref TJob, T1*, ..., int rows)`, which handles whole vectors of
+  rows and returns how many; `Execute` does the rest. `LaneEvaluator` runs `Execute` on symbols (through Roslyn's
+  IOperation tree) and refuses anything whose result, order or side effect a vector could change; `LaneEmitter` then reads
+  the columns as flat arrays of numbers and writes one `Vector<T>` operation per operation. With 3 values per row and 8 per
+  vector, lane masks repeat every 3 vectors, so no value moves inside a vector. A module initializer registers the
+  kernels per assembly (`ForEachKernels.Register`), and `ForEachKernel<TJob, ...>.Rows` holds the pointer in a static
+  readonly field, so a job without a kernel costs nothing. Same bits as `Execute`, except which NaN a NaN is. The kernels
+  exist in the net8.0 and net10.0 builds only.
+* **The same in Unity** (`LaneEmitter.Burst.cs`, `ForEachKernels.cs` of `com.frent.native`): Burst vectorizes the row loop
+  itself unless `Execute` has a branch or a component holds a `float3` (which Burst reads as one value). For those jobs the
+  generator writes plain number loops without branches over `float*` columns, and `ScheduleForEach` schedules
+  `ForEachKernelJob<TJob, TKernel, ...>` instead of `ForEachJob<TJob, ...>`; an `IJobEntity` calls its kernel from its
+  chunk job. Unrolling the row loop by hand was measured in Unity 7 and gained nothing. Burst makes a masked store of
+  `p = c ? x : p`, which AMD processors run up to ten times slower than a whole one, so the loop hides that pattern or
+  chooses on the bits, whichever measured faster (`Stored`, `OnBits`).
 * **Command buffer layout**: 193 byte buffers (slots), each one contiguous native block that doubles from 4 KiB: slot 0
   is the direct (main-thread) writer, slots 1..64 are lanes picked by a hash of the sort key (a writer takes the lane's
   spin lock with one CAS and releases it with a volatile store), slots 65..192 are per-thread buffers used by

@@ -334,3 +334,43 @@ SD of 0.2–0.6 for every library, so read those rows as ties.
 
 Frent.Native is now the fastest multithreaded iterator at 100k and 1M (Friflo still wins at 10k, where Frent.Native's
 helpers usually sleep), and the three slow spots from the earlier run are closed.
+
+## Vector loops for ForEach jobs (2026-12-26, branch `perf/native-loops`)
+
+`Frent.Native.Generator` now writes a loop that handles several rows at a time for the `IForEach` jobs that allow it
+(`NativeMove` here), and this project references the generator. "Before" is `44211a6`, "after" is the branch. Same machine,
+nothing else running, one after the other: means in µs, raw reports in [results/vector-loops/](results/vector-loops/).
+
+| Scenario | N | Frent.Native before | after | faster | master | branch | Arch | Friflo |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Iterate | 10k | 7.63 | 2.37 | **3.2×** | 8.68 | 8.09 | 8.69 | 7.86 |
+| Iterate | 100k | 98.2 | 54.1 | **1.8×** | 99.6 | 92.6 | 122 | 94.0 |
+| Iterate | 1M | 1012 | 847 | **1.2×** | 1075 | 974 | 1331 | 1015 |
+| MultithreadIterate | 10k | 6.11 | 3.10 | **2.0×** | 10.1 | 10.4 | 8.93 | 4.05 |
+| MultithreadIterate | 100k | 22.6 | 9.56 | **2.4×** | 42.7 | 43.7 | 56.4 | 24.5 |
+| MultithreadIterate | 1M | 276 | 200 | **1.4×** | 432 | 353 | 439 | 277 |
+
+Frent.Native is now the fastest in all six rows. It allocates nothing in any of them.
+
+- **Memory sets the limit at 1M.** The columns are 24 MB. The loop itself is done long before the next cache line arrives.
+- **The comparison is fair to what a user writes, not to what the libraries could do.** The other libraries run the same
+  one-row-at-a-time `p += v`. All of them hand out spans of components, and vector code written by hand over those spans
+  would be faster than their rows here. Frent.Native gets its loop from the unchanged job.
+
+The other scenarios don't run this code. They ran twice on each side (after, before, before, after), and the two sides are
+within each other's spread:
+
+| Scenario | N | before (2 runs) | after (2 runs) |
+|---|---:|---:|---:|
+| CreateDestroy (µs) | 10k | 201 / 197 | 258 / 196 |
+| CreateDestroy (µs) | 100k | 2223 / 2173 | 2194 / 2200 |
+| CreateDestroy (ms) | 1M | 30.6 / 25.2 | 28.0 / 30.0 |
+| CreateDestroyBulk (µs) | 10k | 39.8 / 40.1 | 42.2 / 44.1 |
+| CreateDestroyBulk (µs) | 100k | 364 / 354 | 372 / 343 |
+| CreateDestroyBulk (ms) | 1M | 7.42 / 4.93 | 6.11 / 5.27 |
+| AddRemove (µs) | 10k | 351 / 354 | 347 / 347 |
+| AddRemove (µs) | 100k | 3509 / 3499 | 3490 / 3500 |
+| AddRemove (ms) | 1M | 54.6 / 46.9 | 53.7 / 53.7 |
+| QueryWide (µs) | 10k | 3.00 / 3.09 | 3.49 / 2.96 |
+| QueryWide (µs) | 100k | 8.18 / 7.25 | 8.14 / 7.33 |
+| QueryWide (µs) | 1M | 43.8 / 48.6 | 63.6 / 43.4 |

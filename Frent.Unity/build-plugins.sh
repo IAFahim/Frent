@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds the precompiled DLLs the two Unity packages need and copies them into their Runtime/Plugins folders:
 #   native  Frent.Native (netstandard2.1)              -> com.frent.native/Runtime/Plugins/Frent.Native.dll
+#           Frent.Native.Generator (source generator)  -> com.frent.native/Runtime/Analyzers/Frent.Native.Generator.dll
 #   views   Frent (netstandard2.1) and its dependencies -> com.frent.views/Runtime/Plugins/*.dll
 #   all     both (default); the two builds run at the same time
 #   clean   deletes the DLLs this script copies (keeps README.md and any .meta files)
@@ -14,6 +15,7 @@ repo="$(cd "$here/.." && pwd)"
 what="${1:-all}"
 config="${CONFIG:-Release}"
 native_plugins="$here/com.frent.native/Runtime/Plugins"
+analyzers="$here/com.frent.native/Runtime/Analyzers"
 views_plugins="$here/com.frent.views/Runtime/Plugins"
 # Keep in step with com.frent.views/Runtime/Plugins/README.md; the views build fails when the publish output differs.
 views_dlls=(Frent.dll CommunityToolkit.HighPerformance.dll Microsoft.Bcl.AsyncInterfaces.dll Microsoft.Bcl.HashCode.dll
@@ -23,9 +25,9 @@ views_dlls=(Frent.dll CommunityToolkit.HighPerformance.dll Microsoft.Bcl.AsyncIn
 case "$what" in
   native|views|all) ;;
   clean)
-    rm -f "$native_plugins/Frent.Native.dll"
+    rm -f "$native_plugins/Frent.Native.dll" "$analyzers/Frent.Native.Generator.dll"
     for dll in "${views_dlls[@]}"; do rm -f "$views_plugins/$dll"; done
-    echo "removed the copied DLLs from both Runtime/Plugins folders"
+    echo "removed the copied DLLs from both packages"
     exit 0
     ;;
   *) echo "usage: build-plugins.sh [native|views|all|clean]   (CONFIG=Debug for a checked Frent.Native)" >&2; exit 1 ;;
@@ -47,6 +49,48 @@ build_native() {
   dotnet build "$work/Frent.Native/Frent.Native.csproj" -c "$config" -f netstandard2.1 -o "$work/out-native" -nologo -v:q
   cp "$work/out-native/Frent.Native.dll" "$native_plugins/"
   echo "copied Frent.Native.dll ($config, netstandard2.1) to com.frent.native/Runtime/Plugins"
+
+  copy_project Frent.Native.Generator
+  dotnet build "$work/Frent.Native.Generator/Frent.Native.Generator.csproj" -c Release -o "$work/out-generator" -nologo -v:q
+  mkdir -p "$analyzers"
+  cp "$work/out-generator/Frent.Native.Generator.dll" "$analyzers/"
+  write_analyzer_meta "$analyzers/Frent.Native.Generator.dll.meta"
+  echo "copied Frent.Native.Generator.dll to com.frent.native/Runtime/Analyzers"
+}
+
+# Unity runs a DLL as a source generator when no platform loads it and it has the label RoslynAnalyzer.
+write_analyzer_meta() {
+  [ -f "$1" ] || cat > "$1" <<'META'
+fileFormatVersion: 2
+guid: f11cc5a53e7b48f584154a5927dea658
+labels:
+- RoslynAnalyzer
+PluginImporter:
+  externalObjects: {}
+  serializedVersion: 2
+  iconMap: {}
+  executionOrder: {}
+  defineConstraints: []
+  isPreloaded: 0
+  isOverridable: 0
+  isExplicitlyReferenced: 1
+  validateReferences: 1
+  platformData:
+  - first:
+      Any: 
+    second:
+      enabled: 0
+      settings: {}
+  - first:
+      Editor: Editor
+    second:
+      enabled: 0
+      settings:
+        DefaultValueInitialized: true
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+META
 }
 
 build_views() {

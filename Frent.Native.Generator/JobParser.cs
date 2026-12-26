@@ -155,6 +155,10 @@ namespace Frent.Native.Generator
                 ParseParameters(compilation, exec, parameters, diags, withNone, withAny, withDisabled, withPresent);
             }
 
+            string[] vectorLoop = System.Array.Empty<string>();
+            LoopTarget loops = ForEachKernelGenerator.Target(compilation);
+            if (diags.Count == 0 && loops != LoopTarget.None) vectorLoop = VectorLoop(compilation, loops, executes[0], parameters, ct);
+
             // QueryDesc capacity
             var all = new HashSet<string>(withAll);
             foreach (ParamModel p in parameters)
@@ -176,7 +180,28 @@ namespace Frent.Native.Generator
                 withAll.ToEquatable(), withNone.ToEquatable(), withAny.ToEquatable(), withDisabled.ToEquatable(), withPresent.ToEquatable(),
                 options, hasOptions,
                 diags.ToEquatable(),
-                unsafeDiag);
+                unsafeDiag,
+                new EquatableArray<string>(vectorLoop),
+                loops == LoopTarget.Burst);
+        }
+
+        private static string[] VectorLoop(Compilation compilation, LoopTarget target, IMethodSymbol execute, List<ParamModel> parameters, CancellationToken ct)
+        {
+            var columns = new List<IParameterSymbol>();
+            for (int i = 0; i < parameters.Count; i++)
+                if (parameters[i].Kind == ParamKind.Component) columns.Add(execute.Parameters[i]);
+            if (columns.Count == 0) return System.Array.Empty<string>();
+            try
+            {
+                LaneProgram program = LaneEvaluator.Evaluate(compilation, execute, columns, insideJob: true, target == LoopTarget.Burst, ct);
+                string[] types = columns.Select(c => c.Type.ToDisplayString(TypeFormat)).ToArray();
+                if (target == LoopTarget.DotNet) return LaneEmitter.Emit(program, types);
+                return program.StopsBurst ? LaneEmitter.EmitBurst(program, types) : System.Array.Empty<string>();
+            }
+            catch (NotVectorizable)
+            {
+                return System.Array.Empty<string>();
+            }
         }
 
         private static void CheckCount(int n, string list, string display, Location loc, List<DiagnosticInfo> diags)

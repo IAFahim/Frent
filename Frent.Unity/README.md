@@ -112,31 +112,24 @@ Frent library, so that a project that uses only Frent.Native never needs `Frent.
    https://github.com/<your-fork>/Frent.git?path=/Frent.Unity/com.frent.native#unmanaged-core
    ```
 
-### Optional: the IJobEntity source generator
+### The source generator
 
-`Frent.Native.Generator` (see "Generated per-entity jobs" in `../Frent.Native/README.md`) writes the chunk loop for
-`partial struct X : IJobEntity`. Unity runs Roslyn source generators from DLLs that carry the `RoslynAnalyzer` asset
-label. To ship it with the package:
+`build-plugins.sh native` also builds `Frent.Native.Generator` into `com.frent.native/Runtime/Analyzers`. It makes
+`ScheduleForEach` jobs that use `float3` or have an `if` mostly 2 to 4 times as fast on one thread
+([results](results/foreach-loops.md)), and writes the chunk loop for `partial struct X : IJobEntity` (see "Generated
+per-entity jobs" in `../Frent.Native/README.md`).
 
-1. Build it (netstandard2.0, no dependencies besides the compiler's own Roslyn) and copy the one DLL:
-
-   ```sh
-   dotnet build Frent.Native.Generator/Frent.Native.Generator.csproj -c Release
-   mkdir -p Frent.Unity/com.frent.native/Runtime/Analyzers
-   cp Frent.Native.Generator/bin/Release/netstandard2.0/Frent.Native.Generator.dll Frent.Unity/com.frent.native/Runtime/Analyzers/
-   ```
-
-   Keep it out of `Runtime/Plugins/`, which holds only the runtime DLL.
-2. Select the DLL in the Editor. In its import settings clear every platform (Any Platform, Editor and the players) and
-   Auto Reference, so that it is never loaded as a runtime or editor assembly. Add the asset label `RoslynAnalyzer`
-   (exactly that) and apply. The label and the settings live in the DLL's `.meta`; commit it with the DLL, as in step 3.
-3. Scope: an analyzer inside a folder with an assembly definition applies to that assembly and to every assembly that
+1. Unity runs a DLL as a source generator when its `.meta` has the asset label `RoslynAnalyzer` and no platform. The
+   script writes that `.meta`; commit it with the DLL, as in step 3 above. Keep the DLL out of `Runtime/Plugins/`, which
+   holds only the runtime DLL.
+2. Scope: an analyzer inside a folder with an assembly definition applies to that assembly and to every assembly that
    references it. Under `Runtime/` the generator therefore runs for `Frent.Native.Unity` and for each assembly that
    references it, including `Assembly-CSharp` (the asmdef is auto-referenced). A project that does not use the glue can
    put the DLL in `Assets/` outside any asmdef folder instead, where it applies to the scripts without an asmdef.
-4. Assemblies that declare jobs need Allow unsafe code (`"allowUnsafeCode": true`); otherwise the generator reports
-   FNJE015 instead of generating.
-5. The DLL references Microsoft.CodeAnalysis 4.3.0, the same version as `Frent.Generator`. An editor whose compiler ships
+3. Assemblies that declare jobs need Allow unsafe code (`"allowUnsafeCode": true`); otherwise an `IJobEntity` gets the
+   error FNJE015 and an `IForEach` job keeps its plain loop. For the faster loops they also reference `Unity.Burst`, and
+   the job's fields are public.
+4. The DLL references Microsoft.CodeAnalysis 4.3.0, the same version as `Frent.Generator`. An editor whose compiler ships
    an older Roslyn cannot load it.
 
 Schedule a generated job through the glue with its chunk job (Prepare captures the component types and the world
@@ -499,15 +492,15 @@ The commands use `scripts/unity-batch.sh` from the owner's unity-cli-skill repo
    unity-batch.sh /abs/scratch EditMode
    ```
 
-   Expect `total="29" passed="29"`: 9 chunk-job tests (ForEach movement over 5000 entities, parallel destroy through a
+   Expect `total="30" passed="30"`: 9 chunk-job tests (ForEach movement over 5000 entities, parallel destroy through a
    command buffer, every chunk index visited, empty query, every batch size visits every chunk once across archetypes,
    the default batch count, a job struct too large for the inline payload, a ForEach with a repeated type refused,
    `FrentHugePages.On` puts slabs on the default allocator and frees them), 4 single-threaded chunk-job tests (one job copy numbers
    every row, chunks in order with the state copied back, empty query, the same safety registration as the parallel
-   path), 12 job-safety tests and 4 system-group tests. The 14 safety tests (12, plus one single-threaded and one
-   system-group test) need Jobs > Burst > Safety Checks on; with it off they report as ignored, not passed. Then switch
-   Safety Checks off and run EditMode again: expect `passed="15"` and 14 skipped, which proves the no-checks build
-   schedules and runs the same jobs.
+   path), 12 job-safety tests, 4 system-group tests and one test of a loop like those the source generator registers.
+   The 14 safety tests (12, plus one single-threaded and one system-group test) need Jobs > Burst > Safety Checks on;
+   with it off they report as ignored, not passed. Then switch Safety Checks off and run EditMode again: expect
+   `passed="16"` and 14 skipped, which proves the no-checks build schedules and runs the same jobs.
 
 5. PlayMode tests:
 

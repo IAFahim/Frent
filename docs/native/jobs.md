@@ -250,7 +250,7 @@ fixed (float* p = values)
 
 ## Generated per-entity jobs
 
-With the [source generator](installation.md#the-ijobentity-source-generator-optional) referenced, a `partial struct`
+With the [source generator](installation.md#the-source-generator) referenced, a `partial struct`
 that implements `IJobEntity` and has one `Execute` method becomes a chunk job. It is not limited to six component
 types, and it knows from the signature which columns it reads and which it writes.
 

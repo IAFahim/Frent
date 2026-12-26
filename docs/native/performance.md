@@ -4,6 +4,7 @@
 **On this page:**
 
 - [Core operations](#core-operations)
+- [ForEach loops](#foreach-loops)
 - [Threads](#threads)
 - [Async jobs](#async-jobs)
 - [Enableable components and buffers](#enableable-components-and-buffers)
@@ -59,6 +60,40 @@ the BenchmarkDotNet suites.
 Memory for 1,000,000 entities created one by one, measured as resident memory of a fresh process: 40.8 bytes per entity
 for a 24-byte payload (two components), and 57.0 bytes per entity for 40 bytes (three components). Nothing is on the GC
 heap. The hot paths allocate 0 bytes on the GC heap.
+
+## ForEach loops
+
+The .NET compiler does not turn a loop that calls `Execute` once per row into vector code, and Unity's Burst compiler does
+not when `Execute` has an `if` or uses `float3`. [`Frent.Native.Generator`](installation.md#the-source-generator) writes
+that loop for you, from your unchanged job. Your code and its results stay the same.
+
+On .NET it needs a Release build. `ForEach`, `ScheduleForEach`, `ScheduleParallelForEach` and a generated `IJobEntity` use
+it. Position and velocity of three floats each, `p += v`, on a 4-core Intel Xeon virtual machine
+(`Frent.HeadToHead/RESULTS.md`):
+
+| Entities | One thread, before | One thread, now | All 4 cores, before | All 4 cores, now |
+|---:|---:|---:|---:|---:|
+| 10,000 | 0.76 ns per entity | 0.24 | 0.61 | 0.31 |
+| 100,000 | 0.98 | 0.54 | 0.23 | 0.10 |
+| 1,000,000 | 1.01 | 0.85 | 0.28 | 0.20 |
+
+The more entities, the smaller the gain: 1,000,000 entities do not fit in the cache, and the loop waits for memory.
+
+Which jobs get a faster loop on .NET:
+
+- Each value of a row uses only the same value of the row's other components, the job's fields and constants:
+  `p.Y += v.Y * Dt`, with `+ - * /`, comparisons, `if`, `?:`, early `return`, `Math` and `MathF` `Abs`, `Sqrt`, `Floor`,
+  `Ceiling`, `Min`, `Max` and `Clamp`, and the vector types of `System.Numerics` and `Frent.Native.Mathematics`.
+  `if (p.Y < 0) v.Y = -v.Y;` is fine; `p.X += v.Y` is not.
+- A component is all `float`, all `double` or all `int`, up to 16 values.
+- A job that adds up into its own fields (`Sum += p.X;`) keeps the row loop, but with its fields in registers: 0.57 instead
+  of 2.11 ns per entity at 10,000.
+
+- The new loop writes a component back for every row, also when an `if` changes few of them. That is a loss only when the
+  data doesn't fit in the cache and the `if` is rarely true.
+
+Any other job, and `ForEachWithEntity`, runs row by row as before. The generated file `ForEachKernels.g.cs` says for every
+job which loop it got, and why it did not get a vector loop. [In Unity](#in-unity) the list is longer.
 
 ## Threads
 
@@ -211,6 +246,54 @@ Command buffer record and playback, nanoseconds per command:
 | Single writer | 28.9 | 18.7 |
 
 ## In Unity
+
+`ScheduleForEach` and generated `IJobEntity` jobs, with and without the loops that `Frent.Native.Generator` writes for
+Burst ([how to turn it on](unity.md#the-source-generator-in-unity)). Unity 7000.0.0a22, an IL2CPP player with Burst on
+Linux, an AMD Ryzen 5 8500G (6 cores, 12 threads), components of one `float3` unless the job says otherwise, nanoseconds
+per entity at 10,000 entities on one thread (`Frent.Unity/results/foreach-loops.md`):
+
+| Job | Before | Now | Faster |
+|---|---:|---:|---:|
+| `p += v * Dt` | 0.58 | 0.23 | 2.5× |
+| gravity, move, and bounce off the floor (`if`) | 1.01 | 0.28 | 3.6× |
+| the same as a generated `IJobEntity` | 1.01 | 0.28 | 3.6× |
+| move and `math.clamp` to a box | 0.87 | 0.26 | 3.3× |
+| `math.normalize` | 1.78 | 0.80 | 2.2× |
+| move to a target until close (`math.length`, `if`) | 1.62 | 0.87 | 1.9× |
+| `math.sin` | 2.60 | 0.95 | 2.7× |
+| heal within a radius (`math.distancesq`, `if`) | 0.75 | 0.25 | 3.0× |
+| `if (p.y < 0.5f) h = p.x;` | 0.48 | 0.17 | 2.8× |
+| `if (math.dot(p, v) > 0f) v = -v;` | 0.71 | 0.51 | 1.4× |
+| `v += math.cross(p, v) * Dt` | 0.86 | 0.54 | 1.6× |
+| move on `double3`, with a floor (`if`) | 0.75 | 0.38 | 2.0× |
+| move on `UnityEngine.Vector3`, with a floor (`if`) | 0.58 | 0.21 | 2.8× |
+| gravity as above, on plain `float` fields | 0.97 | 0.30 | 3.2× |
+| `if (p.y < 0.5f) v = float3.zero;` | 0.48 | 0.35 | 1.4× |
+| `if (h < 1f) color.w = h;` | 0.29 | 0.27 | 1.1× |
+| `h += r * Dt; if (h > 100f) h = 100f;` | 0.10 | 0.10 | the same |
+
+Your job doesn't change, and its results are the same bits. The exception is `math.sin` and functions like it: Burst has
+its own versions for vectors, which differ in the last one or two bits.
+
+The same loops against Unity's own Entities 7, with the same job as an `IJobEntity` in the same player:
+
+| Entities | Threads | Move: before | now | Entities 7 | Gravity: before | now | Entities 7 |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 10,000 | one | 0.58 | 0.23 | 0.71 | 1.01 | 0.28 | 1.17 |
+| 10,000 | all 12 | 0.62 | 0.56 | 0.47 | 0.54 | 0.36 | 0.55 |
+| 100,000 | one | 0.54 | 0.23 | 0.80 | 0.96 | 0.28 | 1.16 |
+| 100,000 | all 12 | 0.20 | 0.09 | 0.21 | 0.29 | 0.13 | 0.30 |
+| 1,000,000 | one | 1.38 | 0.91 | 2.86 | 1.66 | 1.23 | 3.57 |
+| 1,000,000 | all 12 | 0.62 | 0.66 | 0.63 | 0.83 | 0.85 | 0.71 |
+
+- **Many entities on all cores:** at 1,000,000 the loop waits for memory, so the new loop is no faster there.
+- **An `if` that is rarely true:** the new loop writes the component back for every row. Turning `v` around was 1.4 times
+  as fast at 10,000, but 0.65 instead of 0.46 ns at 1,000,000 on all cores, where none of the rows needed it.
+- **Jobs that keep the old loop:** those on plain `float` fields without an `if`, because Burst already makes vectors of
+  them; jobs that only copy one value of a row; components of more than 4 values that depend on each other;
+  `ScheduleForEachWithEntity`. `ForEachKernels.g.cs` says it for each job.
+
+### Version 0.1
 
 `Frent.Unity/README.md`, measured in a Unity 7 Editor and an IL2CPP player with Burst on, with version 0.1 of
 `com.frent.native`: 1,000,000 entities with a 12-byte `Position` and a 12-byte `Velocity`, one thread.
