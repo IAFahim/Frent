@@ -33,4 +33,4 @@ Needs Unity 2022.3 or newer, `com.unity.burst` 1.8.12+ and `com.unity.collection
 
 ## Documentation
 
-[`Frent.Unity/README.md`](../README.md), section "Frent World views": usage, rules and what only a Unity run can verify.
+[`Frent.Unity/README.md`](../README.md), section "Frent World views": usage and rules.

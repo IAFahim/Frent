@@ -5,10 +5,6 @@ using Frent.Native.UnityBridge.EditorTests;
 using NUnit.Framework;
 using Unity.Jobs;
 
-[assembly: RegisterGenericJobType(typeof(ForEachJob<ScaleVelocity, EditorTestVelocity>))]
-[assembly: RegisterGenericJobType(typeof(ForEachJob<ShiftPosition, EditorTestPosition>))]
-[assembly: RegisterGenericJobType(typeof(ChunkJobParallel<TouchPositionsReadOnly>))]
-
 namespace Frent.Native.UnityBridge.EditorTests
 {
     using JobHandle = global::Unity.Jobs.JobHandle;

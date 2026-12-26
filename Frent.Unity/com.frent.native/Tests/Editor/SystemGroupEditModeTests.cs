@@ -5,9 +5,6 @@ using Frent.Native.UnityBridge.EditorTests;
 using NUnit.Framework;
 using Unity.Jobs;
 
-[assembly: RegisterGenericJobType(typeof(ForEachJob<CountDownLifetime, EditorTestLifetime>))]
-[assembly: RegisterGenericJobType(typeof(ChunkJobParallel<DestroyExpired>))]
-
 namespace Frent.Native.UnityBridge.EditorTests
 {
     using JobHandle = global::Unity.Jobs.JobHandle;

@@ -4,11 +4,6 @@ using Frent.Native.UnityBridge.EditorTests;
 using NUnit.Framework;
 using Unity.Jobs;
 
-[assembly: RegisterGenericJobType(typeof(ForEachJob<AddVelocityTimesSeconds, EditorTestPosition, EditorTestVelocity>))]
-[assembly: RegisterGenericJobType(typeof(ChunkJobParallel<DestroyEntitiesWithNoHealth>))]
-[assembly: RegisterGenericJobType(typeof(ChunkJobParallel<WriteChunkIndexIntoEveryRow>))]
-[assembly: RegisterGenericJobType(typeof(ChunkJobParallel<WriteChunkIndexFromALargeJobStruct>))]
-
 namespace Frent.Native.UnityBridge.EditorTests
 {
     using JobHandle = global::Unity.Jobs.JobHandle;

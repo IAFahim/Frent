@@ -103,10 +103,19 @@ namespace Frent.Native.UnityBridge
         }
     }
 
+    /// <summary>Unity's persistent memory as the allocator of Frent worlds. <see cref="FrentWorlds.Create"/> uses it for you.</summary>
     public sealed unsafe class FrentUnityAllocator
     {
-        readonly FrentUnityAllocatorFunctions.AllocateDelegate allocateDelegateKeptAlive;
-        readonly FrentUnityAllocatorFunctions.FreeDelegate freeDelegateKeptAlive;
+        // Worlds call these through native pointers for as long as they live, so the delegates must never be collected.
+        [global::Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
+        static readonly FrentUnityAllocatorFunctions.AllocateDelegate s_allocate = FrentUnityAllocatorFunctions.Allocate;
+        [global::Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
+        static readonly FrentUnityAllocatorFunctions.FreeDelegate s_free = FrentUnityAllocatorFunctions.Free;
+        [global::Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
+        static readonly FrentUnityAllocatorFunctions.AllocateDelegate s_allocateWithHugePages = FrentUnityAllocatorFunctions.AllocateWithHugePages;
+        [global::Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
+        static readonly FrentUnityAllocatorFunctions.FreeDelegate s_freeWithHugePages = FrentUnityAllocatorFunctions.FreeWithHugePages;
+
         readonly FunctionPointer<FrentUnityAllocatorFunctions.AllocateDelegate> allocatePointer;
         readonly FunctionPointer<FrentUnityAllocatorFunctions.FreeDelegate> freePointer;
 
@@ -117,18 +126,9 @@ namespace Frent.Native.UnityBridge
         {
             UsesHugePages = Resolve(hugePages);
             if (UsesHugePages)
-            {
                 FrentHugePageSlabs.EnsureSet();
-                allocateDelegateKeptAlive = FrentUnityAllocatorFunctions.AllocateWithHugePages;
-                freeDelegateKeptAlive = FrentUnityAllocatorFunctions.FreeWithHugePages;
-            }
-            else
-            {
-                allocateDelegateKeptAlive = FrentUnityAllocatorFunctions.Allocate;
-                freeDelegateKeptAlive = FrentUnityAllocatorFunctions.Free;
-            }
-            allocatePointer = BurstCompiler.CompileFunctionPointer(allocateDelegateKeptAlive);
-            freePointer = BurstCompiler.CompileFunctionPointer(freeDelegateKeptAlive);
+            allocatePointer = BurstCompiler.CompileFunctionPointer(UsesHugePages ? s_allocateWithHugePages : s_allocate);
+            freePointer = BurstCompiler.CompileFunctionPointer(UsesHugePages ? s_freeWithHugePages : s_free);
         }
 
         /// <summary>True when slab-sized requests go to <see cref="NativeAllocator.Default"/> (<see cref="FrentHugePages.On"/>, or <see cref="FrentHugePages.Auto"/> on Linux).</summary>
@@ -165,9 +165,12 @@ namespace Frent.Native.UnityBridge
             Free = (delegate* unmanaged[Cdecl]<void*, nuint, nuint, void>)(void*)freePointer.Value,
         };
 
-        public NativeWorld CreateWorld(int initialEntityCapacity)
+        /// <summary>Creates a world in this allocator's memory and lists it in <see cref="FrentWorlds"/>.</summary>
+        public NativeWorld CreateWorld(int initialEntityCapacity, string name = "World")
         {
-            return NativeWorld.Create(initialEntityCapacity, Value);
+            NativeWorld world = NativeWorld.Create(initialEntityCapacity, Value);
+            FrentWorlds.Add(in world, name);
+            return world;
         }
     }
 }

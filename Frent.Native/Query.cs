@@ -287,6 +287,9 @@ namespace Frent.Native
         /// <summary>True when this query was created by a world.</summary>
         public readonly bool IsCreated => _query != null;
 
+        /// <summary>The world this query belongs to (not created for a default handle).</summary>
+        public readonly NativeWorld World => new NativeWorld(_world);
+
         /// <summary>The normalized description of this query.</summary>
         public readonly QueryDesc Desc => _query->Desc;
 
@@ -319,6 +322,7 @@ namespace Frent.Native
 
         private readonly int Count(bool chunks)
         {
+            if (HostSync.Running(_world)) HostSync.Entities(_world, _query);
             WorldOps.UpdateMatches(_world, _query);
             QueryData* q = _query;
             byte* scratch = stackalloc byte[EnableOps.ScratchBytes];
@@ -378,6 +382,7 @@ namespace Frent.Native
         /// <summary>Enumerates matching non-empty chunks (main thread). Supports <c>foreach</c>.</summary>
         public readonly ChunkIterator GetChunkIterator()
         {
+            if (HostSync.Running(_world)) HostSync.Chunks(_world, _query);
             WorldOps.UpdateMatches(_world, _query);
             return new ChunkIterator(_query, _changeVersion);
         }
@@ -392,6 +397,7 @@ namespace Frent.Native
         /// </summary>
         public readonly void RunChunks<TJob>(ref TJob job) where TJob : struct, IChunkJob
         {
+            if (HostSync.Running(_world)) HostSync.Chunks(_world, _query);
 #if FRENT_SAFETY
             SafetyRegistry.MainRun(_world, _query, 0, 0, 0, 0, ref job);
 #endif

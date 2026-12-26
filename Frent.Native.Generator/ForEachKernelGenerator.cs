@@ -59,22 +59,17 @@ namespace Frent.Native.Generator
         {
             if (c is not CSharpCompilation { LanguageVersion: >= LanguageVersion.CSharp9, Options: { AllowUnsafe: true } options }) return LoopTarget.None;
             bool Has(string type) => c.GetTypeByMetadataName(type) is { DeclaredAccessibility: Accessibility.Public };
-            if (Has("Frent.Native.ForEachKernels")) return options.OptimizationLevel == OptimizationLevel.Release ? LoopTarget.DotNet : LoopTarget.None;
             // Unity: Burst optimizes in every configuration, and without Burst the package runs Execute itself
-            return Has("Frent.Native.UnityBridge.BurstForEachKernels") && Has("Unity.Burst.NoAliasAttribute") && Has("Unity.Jobs.RegisterGenericJobTypeAttribute")
-                && Has("UnityEngine.RuntimeInitializeOnLoadMethodAttribute") ? LoopTarget.Burst : LoopTarget.None;
+            if (Has("Frent.Native.UnityBridge.BurstForEachKernels") && Has("Unity.Burst.NoAliasAttribute") && Has("Unity.Jobs.RegisterGenericJobTypeAttribute")
+                && Has("UnityEngine.RuntimeInitializeOnLoadMethodAttribute")) return LoopTarget.Burst;
+            return Has("Frent.Native.ForEachKernels") && options.OptimizationLevel == OptimizationLevel.Release ? LoopTarget.DotNet : LoopTarget.None;
         }
 
         private static bool IsCandidate(SyntaxNode node)
         {
             if (node is not StructDeclarationSyntax { BaseList: { } list, TypeParameterList: null }) return false;
             foreach (BaseTypeSyntax t in list.Types)
-            {
-                SyntaxNode name = t.Type;
-                if (name is QualifiedNameSyntax q) name = q.Right;
-                if (name is AliasQualifiedNameSyntax a) name = a.Name;
-                if (name is GenericNameSyntax { Identifier.ValueText: "IForEach" }) return true;
-            }
+                if (JobSyntax.NameOf(t) == "IForEach") return true;
             return false;
         }
 
@@ -113,7 +108,6 @@ namespace Frent.Native.Generator
             try
             {
                 bool burst = target == LoopTarget.Burst;
-                if (burst && types.Length > MaxBurstComponents) return No("Unity's ScheduleForEach takes up to " + MaxBurstComponents + " components");
                 LaneProgram program = LaneEvaluator.Evaluate(compilation, execute, execute.Parameters, insideJob: false, burst, ct);
                 if (burst) return program.StopsBurst ? Model(LaneEmitter.EmitBurst(program, types), Array.Empty<string>(), "") : No("Burst vectorizes that loop itself");
                 return Model(LaneEmitter.Emit(program, types), program.PrivateFields.SelectMany(f => new[] { f.Key, f.Value }), "");
@@ -130,9 +124,6 @@ namespace Frent.Native.Generator
             if (!compilation.IsSymbolAccessibleWithin(type, compilation.Assembly)) return false;
             return type is not INamedTypeSymbol n || n.TypeArguments.All(a => Reachable(compilation, a));
         }
-
-        /// <summary>The generic wrapper jobs of com.frent.native have 1 to 3 components.</summary>
-        private const int MaxBurstComponents = 3;
 
         private static string Emit(ImmutableArray<KernelModel> jobs, LoopTarget target, string assembly)
         {

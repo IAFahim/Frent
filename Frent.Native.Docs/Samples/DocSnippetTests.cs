@@ -10,7 +10,8 @@ namespace Frent.Native.Docs;
 
 /// <summary>
 /// Every csharp block in docs/native follows a line <c>&lt;!-- snippet: File.cs#region --&gt;</c> and must equal that
-/// region of the file (relative to this folder), without its common indentation. With FRENT_DOCS_UPDATE=1 the test
+/// region of the file (relative to this folder), without its common indentation. <c>//#region</c> marks one too, for files
+/// whose own source generator stumbles over the real directive. With FRENT_DOCS_UPDATE=1 the test
 /// writes the regions into the pages first.
 /// </summary>
 public class DocSnippetTests
@@ -86,9 +87,9 @@ public class DocSnippetTests
         string path = Path.GetFullPath(Path.Combine(SamplesDir, file));
         if (!File.Exists(path)) { problems.Add($"{where}: {file} not found"); return null; }
         string[] lines = File.ReadAllText(path).Replace("\r\n", "\n").Split('\n');
-        int start = Array.FindIndex(lines, l => l.Trim() == "#region " + name);
+        int start = Array.FindIndex(lines, l => l.Trim().TrimStart('/') == "#region " + name);
         if (start < 0) { problems.Add($"{where}: no #region {name} in {file}"); return null; }
-        int end = Array.FindIndex(lines, start + 1, l => l.Trim().StartsWith("#endregion"));
+        int end = Array.FindIndex(lines, start + 1, l => l.Trim().TrimStart('/').StartsWith("#endregion"));
         string[] body = lines[(start + 1)..end];
         int indent = body.Where(l => l.Trim().Length > 0).Select(l => l.Length - l.TrimStart().Length).DefaultIfEmpty(0).Min();
         return body.Select(l => l.Length >= indent ? l[indent..] : l.TrimStart()).ToArray();

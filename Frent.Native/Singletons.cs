@@ -14,6 +14,7 @@ namespace Frent.Native
             chunk = null;
             row = -1;
             archetype = null;
+            if (HostSync.Running(_world)) HostSync.Entities(_world, _query);
             WorldOps.UpdateMatches(_world, _query);
             QueryData* q = _query;
             FilterScratch scratch;
@@ -97,6 +98,10 @@ namespace Frent.Native
         private readonly byte* SingletonPtr(ComponentType type, bool bump, out bool found)
         {
             found = false;
+            if (HostSync.Running(_world))
+            {
+                if (bump) HostSync.Write(_world, type.TypeIndex); else HostSync.Read(_world, type.TypeIndex);
+            }
 #if FRENT_SAFETY
             if (bump) SafetyRegistry.MainWrite(_world, type.TypeIndex); else SafetyRegistry.MainRead(_world, type.TypeIndex);
 #endif
@@ -110,6 +115,10 @@ namespace Frent.Native
 
         private readonly byte* SingletonPtrChecked(ComponentType type, bool bump)
         {
+            if (HostSync.Running(_world))
+            {
+                if (bump) HostSync.Write(_world, type.TypeIndex); else HostSync.Read(_world, type.TypeIndex);
+            }
 #if FRENT_SAFETY
             if (bump) SafetyRegistry.MainWrite(_world, type.TypeIndex); else SafetyRegistry.MainRead(_world, type.TypeIndex);
 #endif

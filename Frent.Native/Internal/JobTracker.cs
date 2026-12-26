@@ -43,7 +43,7 @@ namespace Frent.Native
     /// </summary>
     internal unsafe struct JobTracker
     {
-        public int InFlight;          // world jobs scheduled and not finished (decremented by the finishing thread)
+        public int InFlight;          // world jobs scheduled and not finished (decremented by the finishing thread), plus WorldData.HostJobs
         public int Lock;              // native spin lock over everything below except the safe-type cache
         public long RegisterEpoch;    // bumped by every registration
         public WorldData* World;
@@ -65,6 +65,8 @@ namespace Frent.Native
         public ulong* SafeTypes;
         public int SafeWords;
         public long SafeEpoch;
+
+        public int HostSeen;          // main thread: 1 once a host ever announced a job (it hears about the dispose)
     }
 
     /// <summary>Dependency tracking and selective structural-change synchronisation for one world's jobs.</summary>
@@ -107,6 +109,11 @@ namespace Frent.Native
         {
             JobTracker* t = w->Jobs;
             if (t == null) return;
+            if (t->HostSeen != 0)
+            {
+                if (w->HostJobs != 0) HostSync.CompleteAll(w); // throws, with the world untouched, when the host cannot complete them here
+                HostJobSystem.Current?.WorldDisposing(new NativeWorld(w));
+            }
             WaitAll(t);
             JobErrors.TakeByWorld(w, null);
             NativeAllocator a = w->Allocator;
@@ -132,6 +139,7 @@ namespace Frent.Native
         public static JobHandle Schedule(WorldData* w, JobItem? item, in ComponentAccess access, QueryData* query, JobHandle dependsOn)
         {
             JobTracker* t = GetOrCreate(w);
+            if (w->HostJobs != 0) HostSync.BeforeOwnJob(w, access, query);
             bool everything = access.IsEverything;
             int maxType = access.MaxTypeIndex();
             JobHandle h;
@@ -358,6 +366,12 @@ namespace Frent.Native
 #endif
                 return;
             }
+            if (w->HostJobs != 0) HostSync.CompleteAll(w);
+            CompleteAllOwn(w, t);
+        }
+
+        private static void CompleteAllOwn(WorldData* w, JobTracker* t)
+        {
             WaitAll(t);
             List<Exception>? errors = JobErrors.TakeByWorld(w, null);
             NativeSpinLock.Enter(ref t->Lock);
@@ -372,10 +386,17 @@ namespace Frent.Native
 
         /// <summary>
         /// <c>NativeWorld.CompleteJobs(access)</c>: completes the jobs that conflict with <paramref name="access"/> (writers of
-        /// its reads, writers and readers of its writes, jobs with an empty access set; everything when it is empty) and
-        /// rethrows their errors.
+        /// its reads, writers and readers of its writes, jobs with an empty access set; everything when it is empty), those of
+        /// the host included, and rethrows their errors.
         /// </summary>
         public static void CompleteConflicting(WorldData* w, in ComponentAccess access)
+        {
+            if (HostSync.Running(w)) HostSync.Complete(w, access);
+            CompleteOwnConflicting(w, access);
+        }
+
+        /// <summary><see cref="CompleteConflicting"/> without the host's jobs.</summary>
+        public static void CompleteOwnConflicting(WorldData* w, in ComponentAccess access)
         {
             JobTracker* t = w->Jobs;
             if (t == null)
@@ -387,7 +408,7 @@ namespace Frent.Native
             }
             if (access.IsEverything)
             {
-                CompleteAll(w);
+                CompleteAllOwn(w, t);
                 return;
             }
             int cap = 1 + access.ReadCount + access.WriteCount * (1 + JobTypeState.MaxReaders);
@@ -538,6 +559,12 @@ namespace Frent.Native
         /// <summary>Waits for the world's jobs that touch the types (see <see cref="SyncMask"/>); job safety then releases them.</summary>
         private static void Sync(WorldData* w, ulong* mask, int words, int extra, bool structural)
         {
+            if (HostSync.Running(w))
+            {
+                // a structural change may move any table a host job reads, so it completes them all, as Unity's EntityManager does
+                if (structural) HostSync.CompleteAll(w);
+                else HostSync.Write(w, extra);
+            }
             if (w->Jobs != null) SyncMask(w, mask, words, extra);
 #if FRENT_SAFETY
             SafetyRegistry.AfterSync(w, mask, words, extra, structural);
@@ -664,6 +691,16 @@ namespace Frent.Native
                 FreeOrRetire(w, old, oldSize, align);
             }
             return p;
+        }
+
+        /// <summary>Frees the retired blocks when no job is in flight (after the host's jobs ended).</summary>
+        public static void FreeRetiredWhenIdle(WorldData* w)
+        {
+            JobTracker* t = w->Jobs;
+            if (t->RetiredCount == 0 || Volatile.Read(ref t->InFlight) != 0) return;
+            NativeSpinLock.Enter(ref t->Lock);
+            FreeRetired(t, force: false);
+            NativeSpinLock.Exit(ref t->Lock);
         }
 
         /// <summary>Frees retired blocks. Caller holds the lock (or owns the tracker exclusively) and InFlight is 0.</summary>

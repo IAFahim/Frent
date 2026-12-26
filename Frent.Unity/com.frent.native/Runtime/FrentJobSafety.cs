@@ -73,19 +73,16 @@ namespace Frent.Native.UnityBridge
 #endif
 
     /// <summary>
-    /// Unity job-safety integration for Frent.Native worlds. With <c>ENABLE_UNITY_COLLECTIONS_CHECKS</c> (the Editor) every
-    /// world gets, lazily, one <c>AtomicSafetyHandle</c> per component type, one structural-change handle and one exclusive
-    /// handle. The schedule extensions in <see cref="NativeQueryJobExtensions"/> give each wrapper job read or write rights
-    /// on those handles from its access set, so Unity's own job debugger reports:
-    /// <list type="bullet">
-    /// <item>two jobs of one world that write the same component type (or one writes, one reads) with no dependency
-    /// between them, when the second is scheduled;</item>
-    /// <item>a structural change, a command buffer playback or a world dispose made through this class while a job of the
-    /// world is scheduled and not completed;</item>
-    /// <item>main-thread reads and writes guarded by <see cref="CheckReadComponent"/> and <see cref="CheckWriteComponent"/>.</item>
-    /// </list>
-    /// Without the define every method here is a no-op (the <c>Check*</c> methods are not even called) and the wrapper jobs
-    /// carry no safety fields. All members are main-thread only.
+    /// Unity's job safety checks for Frent worlds. With <c>ENABLE_UNITY_COLLECTIONS_CHECKS</c> (the Editor) every world gets,
+    /// lazily, one <c>AtomicSafetyHandle</c> per component type, one for its structure and one for exclusive access. The
+    /// schedule methods give each job read or write rights on them, so Unity's own job debugger reports two jobs of a world
+    /// that write the same component type (or one writes and one reads it) with no dependency between them, when the second
+    /// is scheduled.
+    /// <para>
+    /// You rarely call anything here. The world completes its jobs by itself before a structural change, a playback, a
+    /// component access on the main thread and a dispose. The <c>Check*</c> methods are for code that wants to hear about a
+    /// running job instead of waiting for it; they throw, and are compiled away without the define. Main thread only.
+    /// </para>
     /// </summary>
     public static class FrentJobSafety
     {
@@ -110,9 +107,7 @@ namespace Frent.Native.UnityBridge
 
         /// <summary>
         /// Throws an <see cref="InvalidOperationException"/> when a job that uses <paramref name="world"/> is scheduled and
-        /// not completed, or (best effort) when the world's structure changed while such a job was running. Call it before a
-        /// structural change made directly on the world (create, destroy, add, remove, playback, query creation). Frent.Native
-        /// cannot call it for you yet (REQUIRED_CORE_API.md D1).
+        /// not completed. A structural change would wait for that job; call this first where it must not.
         /// </summary>
         [Conditional("ENABLE_UNITY_COLLECTIONS_CHECKS")]
         public static void CheckStructuralChange(in NativeWorld world)
@@ -121,14 +116,13 @@ namespace Frent.Native.UnityBridge
             WorldSafety safety = Find(in world);
             if (safety == null)
                 return;
-            safety.ThrowIfStructureChangedWhileJobsRan(in world);
             AtomicSafetyHandle.CheckWriteAndThrow(safety.Structure);
 #endif
         }
 
         /// <summary>
         /// Throws when a scheduled, not completed job of <paramref name="world"/> writes <paramref name="type"/> (or is
-        /// exclusive). Call it before reading that component on the main thread.
+        /// exclusive), which a read on the main thread would wait for.
         /// </summary>
         [Conditional("ENABLE_UNITY_COLLECTIONS_CHECKS")]
         public static void CheckReadComponent(in NativeWorld world, ComponentType type)
@@ -145,7 +139,7 @@ namespace Frent.Native.UnityBridge
 
         /// <summary>
         /// Throws when a scheduled, not completed job of <paramref name="world"/> reads or writes <paramref name="type"/>
-        /// (or is exclusive). Call it before writing that component on the main thread.
+        /// (or is exclusive), which a write on the main thread would wait for.
         /// </summary>
         [Conditional("ENABLE_UNITY_COLLECTIONS_CHECKS")]
         public static void CheckWriteComponent(in NativeWorld world, ComponentType type)
@@ -160,7 +154,7 @@ namespace Frent.Native.UnityBridge
 #endif
         }
 
-        /// <summary>Plays <paramref name="buffer"/> back into <paramref name="world"/> after <see cref="CheckStructuralChange"/>.</summary>
+        /// <summary>Plays <paramref name="buffer"/> back into <paramref name="world"/>, or throws where that would wait for a job.</summary>
         public static void PlayBack(EntityCommandBuffer buffer, ref NativeWorld world)
         {
             CheckStructuralChange(in world);
@@ -168,9 +162,8 @@ namespace Frent.Native.UnityBridge
         }
 
         /// <summary>
-        /// Disposes <paramref name="world"/> and releases its safety handles. With checks on, throws (and leaves the world
-        /// alive) while a job of the world is scheduled and not completed, because disposing would free memory the job uses.
-        /// Sets <paramref name="world"/> to <c>default</c>.
+        /// Disposes <paramref name="world"/>, or throws (and leaves the world alive) where that would wait for a job. A plain
+        /// <c>world.Dispose()</c> waits.
         /// </summary>
         public static void DisposeWorld(ref NativeWorld world)
         {
@@ -182,53 +175,37 @@ namespace Frent.Native.UnityBridge
         }
 
         /// <summary>
-        /// Releases the safety handles of <paramref name="world"/> without disposing it, for a world you dispose yourself.
-        /// Throws while a job of the world is scheduled and not completed. A world disposed without this keeps its handles
-        /// until a new world reuses its address, which then inherits them.
+        /// Releases the safety handles of <paramref name="world"/>; its next job gets new ones. Throws while a job of the world
+        /// is scheduled and not completed. A dispose does this for you.
         /// </summary>
         [Conditional("ENABLE_UNITY_COLLECTIONS_CHECKS")]
         public static void ReleaseWorld(in NativeWorld world)
         {
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
-            if (!world.IsCreated)
+            WorldSafety safety = Find(in world);
+            if (safety == null)
                 return;
-            Archetype key = world.EmptyArchetype;
-            if (!s_worlds.TryGetValue(key, out WorldSafety safety))
-                return;
-            AtomicSafetyHandle.CheckDeallocateAndThrow(safety.Structure);
-            AtomicSafetyHandle.CheckDeallocateAndThrow(safety.Exclusive);
-            safety.CheckTypeHandlesCanBeReleased();
-            s_worlds.Remove(key);
+            safety.CheckCanBeReleased();
+            s_registry.Remove(in world);
             safety.ReleaseAll();
 #endif
         }
 
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
-        /// <summary>What a schedule must do after Unity accepted (or refused) the job.</summary>
+        /// <summary>The access rights of a job between <see cref="Begin"/> and <see cref="End"/>.</summary>
         internal struct PendingJob
         {
-            internal WorldSafety World;
             internal FrentJobSafetySlots Slots;
             internal int FirstSpareWrite;
         }
 
+        /// <summary>The safety handles of one world.</summary>
         internal sealed class WorldSafety
         {
             internal AtomicSafetyHandle Structure;
             internal AtomicSafetyHandle Exclusive;
             AtomicSafetyHandle[] byType = new AtomicSafetyHandle[64];
             bool[] created = new bool[64];
-
-            // best-effort detection of structural changes made directly on the world while jobs ran
-            JobHandle jobsInFlight;
-            StructureFingerprint fingerprint;
-
-            internal WorldSafety(in NativeWorld world)
-            {
-                Structure = NewHandle(StaticIds.Structure);
-                Exclusive = NewHandle(StaticIds.Exclusive);
-                fingerprint = StructureFingerprint.Of(in world);
-            }
 
             internal bool TryGetTypeHandle(int typeIndex, out AtomicSafetyHandle handle)
             {
@@ -241,10 +218,8 @@ namespace Frent.Native.UnityBridge
                 return false;
             }
 
-            internal AtomicSafetyHandle GetOrCreateTypeHandle(int typeIndex)
+            internal AtomicSafetyHandle GetOrCreateTypeHandle(Registry registry, int typeIndex)
             {
-                if (typeIndex <= 0)
-                    throw new ArgumentException("Invalid component type index " + typeIndex + ".");
                 if (typeIndex >= created.Length)
                 {
                     int newLength = created.Length;
@@ -255,31 +230,16 @@ namespace Frent.Native.UnityBridge
                 }
                 if (!created[typeIndex])
                 {
-                    byType[typeIndex] = NewHandle(StaticIds.ForComponent(typeIndex));
+                    byType[typeIndex] = NewHandle(registry.IdForComponent(typeIndex));
                     created[typeIndex] = true;
                 }
                 return byType[typeIndex];
             }
 
-            internal void ThrowIfStructureChangedWhileJobsRan(in NativeWorld world)
+            internal void CheckCanBeReleased()
             {
-                if (jobsInFlight.IsCompleted)
-                    return;
-                if (!fingerprint.Equals(StructureFingerprint.Of(in world)))
-                    throw new InvalidOperationException(
-                        "Frent: the structure of a NativeWorld (entity, archetype or chunk count) changed while jobs scheduled " +
-                        "on it were still running. Complete the jobs (JobHandle.Complete, or FrentWorldBehaviour's sync point) " +
-                        "before a structural change, or record the change in an EntityCommandBuffer.");
-            }
-
-            internal void RecordScheduled(in NativeWorld world, JobHandle scheduled)
-            {
-                jobsInFlight = jobsInFlight.IsCompleted ? scheduled : JobHandle.CombineDependencies(jobsInFlight, scheduled);
-                fingerprint = StructureFingerprint.Of(in world);
-            }
-
-            internal void CheckTypeHandlesCanBeReleased()
-            {
+                AtomicSafetyHandle.CheckDeallocateAndThrow(Structure);
+                AtomicSafetyHandle.CheckDeallocateAndThrow(Exclusive);
                 for (int i = 0; i < created.Length; i++)
                     if (created[i])
                         AtomicSafetyHandle.CheckDeallocateAndThrow(byType[i]);
@@ -299,68 +259,55 @@ namespace Frent.Native.UnityBridge
             }
         }
 
-        struct StructureFingerprint : IEquatable<StructureFingerprint>
+        /// <summary>The worlds with safety handles, and the names Unity prints in its safety errors.</summary>
+        internal sealed class Registry
         {
-            int entityCount;
-            int archetypeCount;
-            int totalChunkCount;
-            int freeChunkCount;
+            readonly Dictionary<NativeWorld, WorldSafety> worlds = new Dictionary<NativeWorld, WorldSafety>();
+            readonly Dictionary<int, int> idByTypeIndex = new Dictionary<int, int>();
+            readonly MethodInfo newStaticSafetyId = FindNewStaticSafetyId();
+            readonly int structureId = AtomicSafetyHandle.NewStaticSafetyId<FrentWorldStructure>();
+            readonly int exclusiveId = AtomicSafetyHandle.NewStaticSafetyId<FrentWorldExclusiveAccess>();
+            readonly int anyComponentId = AtomicSafetyHandle.NewStaticSafetyId<FrentComponentAccess>();
+            internal readonly int UnusedWriteId = AtomicSafetyHandle.NewStaticSafetyId<FrentUnusedWriteSlot>();
 
-            internal static StructureFingerprint Of(in NativeWorld world)
+            internal WorldSafety Find(in NativeWorld world)
             {
-                return new StructureFingerprint
+                worlds.TryGetValue(world, out WorldSafety safety);
+                return safety;
+            }
+
+            internal WorldSafety GetOrCreate(in NativeWorld world)
+            {
+                if (!worlds.TryGetValue(world, out WorldSafety safety))
                 {
-                    entityCount = world.EntityCount,
-                    archetypeCount = world.ArchetypeCount,
-                    totalChunkCount = world.TotalChunkCount,
-                    freeChunkCount = world.FreeChunkCount,
-                };
+                    safety = new WorldSafety { Structure = NewHandle(structureId), Exclusive = NewHandle(exclusiveId) };
+                    worlds.Add(world, safety);
+                }
+                return safety;
             }
 
-            public bool Equals(StructureFingerprint other)
-            {
-                return entityCount == other.entityCount && archetypeCount == other.archetypeCount
-                    && totalChunkCount == other.totalChunkCount && freeChunkCount == other.freeChunkCount;
-            }
-        }
-
-        /// <summary>Type names Unity prints in its safety errors.</summary>
-        static class StaticIds
-        {
-            static int structure;
-            static int exclusive;
-            static int unusedWrite;
-            static int anyComponent;
-            static readonly Dictionary<int, int> byTypeIndex = new Dictionary<int, int>();
-
-            internal static int Structure => structure != 0 ? structure : structure = AtomicSafetyHandle.NewStaticSafetyId<FrentWorldStructure>();
-            internal static int Exclusive => exclusive != 0 ? exclusive : exclusive = AtomicSafetyHandle.NewStaticSafetyId<FrentWorldExclusiveAccess>();
-            internal static int UnusedWrite => unusedWrite != 0 ? unusedWrite : unusedWrite = AtomicSafetyHandle.NewStaticSafetyId<FrentUnusedWriteSlot>();
+            internal void Remove(in NativeWorld world) => worlds.Remove(world);
 
             // Name a component handle after the component's own type, so that Unity's message names it. The generic
             // method is closed over the component type by reflection (Editor only: the checks are Editor only).
-            internal static int ForComponent(int typeIndex)
+            internal int IdForComponent(int typeIndex)
             {
-                if (byTypeIndex.TryGetValue(typeIndex, out int id))
+                if (idByTypeIndex.TryGetValue(typeIndex, out int id))
                     return id;
-                id = 0;
+                id = anyComponentId;
                 try
                 {
                     Type componentType = ComponentType.GetManagedType(typeIndex);
-                    if (componentType != null && s_newStaticSafetyId != null)
-                        id = (int)s_newStaticSafetyId.MakeGenericMethod(componentType).Invoke(null, null);
+                    if (componentType != null && newStaticSafetyId != null)
+                        id = (int)newStaticSafetyId.MakeGenericMethod(componentType).Invoke(null, null);
                 }
                 catch (Exception)
                 {
-                    id = 0;
+                    id = anyComponentId;
                 }
-                if (id == 0)
-                    id = anyComponent != 0 ? anyComponent : anyComponent = AtomicSafetyHandle.NewStaticSafetyId<FrentComponentAccess>();
-                byTypeIndex[typeIndex] = id;
+                idByTypeIndex[typeIndex] = id;
                 return id;
             }
-
-            static readonly MethodInfo s_newStaticSafetyId = FindNewStaticSafetyId();
 
             static MethodInfo FindNewStaticSafetyId()
             {
@@ -377,15 +324,9 @@ namespace Frent.Native.UnityBridge
         struct FrentUnusedWriteSlot { }
         struct FrentComponentAccess { }
 
-        static readonly Dictionary<Archetype, WorldSafety> s_worlds = new Dictionary<Archetype, WorldSafety>();
-
-        // Main-thread scratch for the access set of the job being scheduled.
-        static readonly int[] s_reads = new int[SystemDesc.MaxTypes + 2 * QueryDesc.MaxTypes];
-        static readonly int[] s_writes = new int[SystemDesc.MaxTypes + 2 * QueryDesc.MaxTypes];
-        static int s_readCount;
-        static int s_writeCount;
-        static bool s_exclusive;
-        static bool s_building;
+        // The handles belong to worlds, which may outlive a play session, and the names to the process.
+        [global::Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
+        static Registry s_registry;
 
         static AtomicSafetyHandle NewHandle(int staticSafetyId)
         {
@@ -394,98 +335,20 @@ namespace Frent.Native.UnityBridge
             return handle;
         }
 
-        static WorldSafety Find(in NativeWorld world)
-        {
-            if (!world.IsCreated)
-                return null;
-            s_worlds.TryGetValue(world.EmptyArchetype, out WorldSafety safety);
-            return safety;
-        }
-
-        internal static WorldSafety GetOrCreate(in NativeWorld world)
-        {
-            if (!world.IsCreated)
-                throw new ArgumentException("The NativeWorld is not created (default, or disposed).");
-            Archetype key = world.EmptyArchetype;
-            if (!s_worlds.TryGetValue(key, out WorldSafety safety))
-            {
-                safety = new WorldSafety(in world);
-                s_worlds.Add(key, safety);
-            }
-            return safety;
-        }
-
-        internal static void BeginAccess()
-        {
-            s_readCount = 0;
-            s_writeCount = 0;
-            s_exclusive = false;
-            s_building = true;
-        }
-
-        internal static void AddRead(int typeIndex)
-        {
-            if (typeIndex > 0)
-                s_reads[s_readCount++] = typeIndex;
-        }
-
-        internal static void AddWrite(int typeIndex)
-        {
-            if (typeIndex > 0)
-                s_writes[s_writeCount++] = typeIndex;
-        }
-
-        /// <summary>Adds the query's All and Any types (None types only filter archetypes; no data is touched).</summary>
-        internal static void AddQuery(in QueryDesc query, bool asWrites)
-        {
-            for (int i = 0; i < query.AllCount; i++)
-            {
-                if (asWrites) AddWrite(query.GetAll(i));
-                else AddRead(query.GetAll(i));
-            }
-            for (int i = 0; i < query.AnyCount; i++)
-            {
-                if (asWrites) AddWrite(query.GetAny(i));
-                else AddRead(query.GetAny(i));
-            }
-        }
-
-        internal static void AddDeclared(in SystemDesc access)
-        {
-            if (access.IsExclusive)
-                s_exclusive = true;
-            for (int i = 0; i < access.ReadCount; i++)
-                AddRead(access.GetRead(i));
-            for (int i = 0; i < access.WriteCount; i++)
-                AddWrite(access.GetWrite(i));
-        }
+        static WorldSafety Find(in NativeWorld world) => s_registry == null || !world.IsCreated ? null : s_registry.Find(in world);
 
         /// <summary>
-        /// Turns the access set built since <see cref="BeginAccess"/> into tokens. Reads that are also written count as
-        /// writes; duplicates collapse. More than <see cref="MaxReadTypes"/> reads or <see cref="MaxWriteTypes"/> writes, or a
-        /// declared exclusive access, make the job exclusive: it then conflicts with every other job of the world.
+        /// The access rights of a job that is about to be scheduled. More than <see cref="MaxReadTypes"/> reads or
+        /// <see cref="MaxWriteTypes"/> writes, or access to everything, make the job exclusive: it then conflicts with every
+        /// other job of the world. Call <see cref="End"/> once Unity accepted or refused the job.
         /// </summary>
-        internal static unsafe PendingJob EndAccess(in NativeWorld world)
+        internal static unsafe PendingJob Begin(in NativeWorld world, in ComponentAccess access)
         {
-            if (!s_building)
-                throw new InvalidOperationException("FrentJobSafety.EndAccess without BeginAccess.");
-            s_building = false;
-            WorldSafety safety = GetOrCreate(in world);
-            safety.ThrowIfStructureChangedWhileJobsRan(in world);
-
-            int writeCount = SortUnique(s_writes, s_writeCount);
-            int readCount = 0;
-            for (int i = 0; i < s_readCount; i++)
-            {
-                int t = s_reads[i];
-                if (Array.IndexOf(s_writes, t, 0, writeCount) < 0)
-                    s_reads[readCount++] = t;
-            }
-            readCount = SortUnique(s_reads, readCount);
-            bool exclusive = s_exclusive || writeCount > MaxWriteTypes || readCount > MaxReadTypes;
+            Registry registry = s_registry ?? (s_registry = new Registry());
+            WorldSafety safety = registry.GetOrCreate(in world);
+            bool exclusive = access.IsEverything || access.WriteCount > MaxWriteTypes || access.ReadCount > MaxReadTypes;
 
             PendingJob pending = default;
-            pending.World = safety;
             FrentJobSafetySlots slots = default;
             slots.WorldStructure.m_Safety = safety.Structure;
             FrentAccessToken* reads = &slots.Read0;
@@ -503,53 +366,29 @@ namespace Frent.Native.UnityBridge
             {
                 slots.WorldExclusive.m_Safety = safety.Exclusive;
                 for (int i = 0; i < MaxReadTypes; i++)
-                    reads[i].m_Safety = i < readCount ? safety.GetOrCreateTypeHandle(s_reads[i]) : safety.Structure;
-                for (int i = 0; i < writeCount; i++)
-                    writes[i].m_Safety = safety.GetOrCreateTypeHandle(s_writes[i]);
-                usedWrites = writeCount;
+                    reads[i].m_Safety = i < access.ReadCount ? safety.GetOrCreateTypeHandle(registry, access.GetRead(i)) : safety.Structure;
+                usedWrites = access.WriteCount;
+                for (int i = 0; i < usedWrites; i++)
+                    writes[i].m_Safety = safety.GetOrCreateTypeHandle(registry, access.GetWrite(i));
             }
             // A writable token must not alias another one, so unused write slots get handles of their own, released as
             // soon as the job is scheduled (the job system keeps what it needs, as NativeArray.Dispose(JobHandle) relies on).
             for (int i = usedWrites; i < MaxWriteTypes; i++)
-                writes[i].m_Safety = NewHandle(StaticIds.UnusedWrite);
+                writes[i].m_Safety = NewHandle(registry.UnusedWriteId);
             pending.FirstSpareWrite = usedWrites;
             pending.Slots = slots;
             return pending;
         }
 
-        /// <summary>After Unity accepted the job: releases the spare handles and remembers the job for the structure check.</summary>
-        internal static void Scheduled(ref PendingJob pending, in NativeWorld world, JobHandle scheduled)
+        /// <summary>After Unity accepted, ran or refused the job: releases its spare handles.</summary>
+        internal static unsafe void End(ref PendingJob pending)
         {
-            ReleaseSpares(ref pending);
-            pending.World.RecordScheduled(in world, scheduled);
-        }
-
-        /// <summary>After Unity refused the job (or it threw while running synchronously): releases the spare handles.</summary>
-        internal static void Abandon(ref PendingJob pending)
-        {
-            ReleaseSpares(ref pending);
-        }
-
-        static unsafe void ReleaseSpares(ref PendingJob pending)
-        {
-            if (pending.World == null)
-                return;
             fixed (FrentAccessToken* writes = &pending.Slots.Write0)
             {
                 for (int i = pending.FirstSpareWrite; i < MaxWriteTypes; i++)
                     AtomicSafetyHandle.Release(writes[i].m_Safety);
             }
             pending.FirstSpareWrite = MaxWriteTypes;
-        }
-
-        static int SortUnique(int[] values, int count)
-        {
-            Array.Sort(values, 0, count);
-            int unique = 0;
-            for (int i = 0; i < count; i++)
-                if (unique == 0 || values[unique - 1] != values[i])
-                    values[unique++] = values[i];
-            return unique;
         }
 #endif
     }

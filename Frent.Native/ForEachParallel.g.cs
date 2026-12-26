@@ -1108,6 +1108,7 @@ namespace Frent.Native
             ComponentType t1 = ComponentType<T1>.Value;
             if (t1.Size == 0) ThrowTag();
             if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
+            if (HostSync.Running(_world)) HostSync.Run(_world, _query, t1.TypeIndex);
 #if FRENT_SAFETY
             SafetyRegistry.MainRun(_world, _query, t1.TypeIndex, 0, 0, 0, ref job);
 #endif
@@ -1135,6 +1136,7 @@ namespace Frent.Native
             if (t1.TypeIndex == t2.TypeIndex) ThrowDuplicate();
             if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
             if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
+            if (HostSync.Running(_world)) HostSync.Run(_world, _query, t1.TypeIndex, t2.TypeIndex);
 #if FRENT_SAFETY
             SafetyRegistry.MainRun(_world, _query, t1.TypeIndex, t2.TypeIndex, 0, 0, ref job);
 #endif
@@ -1164,6 +1166,7 @@ namespace Frent.Native
             if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
             if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
             if (t3.IsBuffer != ParamKind<T3>.IsBuffer) ForEachArg.Check<T3>(t3);
+            if (HostSync.Running(_world)) HostSync.Run(_world, _query, t1.TypeIndex, t2.TypeIndex, t3.TypeIndex);
 #if FRENT_SAFETY
             SafetyRegistry.MainRun(_world, _query, t1.TypeIndex, t2.TypeIndex, t3.TypeIndex, 0, ref job);
 #endif
@@ -1195,6 +1198,7 @@ namespace Frent.Native
             if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
             if (t3.IsBuffer != ParamKind<T3>.IsBuffer) ForEachArg.Check<T3>(t3);
             if (t4.IsBuffer != ParamKind<T4>.IsBuffer) ForEachArg.Check<T4>(t4);
+            if (HostSync.Running(_world)) HostSync.Run(_world, _query, t1.TypeIndex, t2.TypeIndex, t3.TypeIndex, t4.TypeIndex);
 #if FRENT_SAFETY
             SafetyRegistry.MainRun(_world, _query, t1.TypeIndex, t2.TypeIndex, t3.TypeIndex, t4.TypeIndex, ref job);
 #endif
@@ -1228,6 +1232,7 @@ namespace Frent.Native
             if (t3.IsBuffer != ParamKind<T3>.IsBuffer) ForEachArg.Check<T3>(t3);
             if (t4.IsBuffer != ParamKind<T4>.IsBuffer) ForEachArg.Check<T4>(t4);
             if (t5.IsBuffer != ParamKind<T5>.IsBuffer) ForEachArg.Check<T5>(t5);
+            if (HostSync.Running(_world)) HostSync.Run(_world, _query, t1.TypeIndex, t2.TypeIndex, t3.TypeIndex, t4.TypeIndex, t5.TypeIndex);
 #if FRENT_SAFETY
             SafetyRegistry.MainRun(_world, _query, t1.TypeIndex, t2.TypeIndex, t3.TypeIndex, t4.TypeIndex, t5.TypeIndex, 0, ref job);
 #endif
@@ -1263,6 +1268,7 @@ namespace Frent.Native
             if (t4.IsBuffer != ParamKind<T4>.IsBuffer) ForEachArg.Check<T4>(t4);
             if (t5.IsBuffer != ParamKind<T5>.IsBuffer) ForEachArg.Check<T5>(t5);
             if (t6.IsBuffer != ParamKind<T6>.IsBuffer) ForEachArg.Check<T6>(t6);
+            if (HostSync.Running(_world)) HostSync.Run(_world, _query, t1.TypeIndex, t2.TypeIndex, t3.TypeIndex, t4.TypeIndex, t5.TypeIndex, t6.TypeIndex);
 #if FRENT_SAFETY
             SafetyRegistry.MainRun(_world, _query, t1.TypeIndex, t2.TypeIndex, t3.TypeIndex, t4.TypeIndex, t5.TypeIndex, t6.TypeIndex, ref job);
 #endif
@@ -1287,6 +1293,7 @@ namespace Frent.Native
             ComponentType t1 = ComponentType<T1>.Value;
             if (t1.Size == 0) ThrowTag();
             if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
+            if (HostSync.Running(_world)) HostSync.Run(_world, _query, t1.TypeIndex);
 #if FRENT_SAFETY
             SafetyRegistry.MainRun(_world, _query, t1.TypeIndex, 0, 0, 0, ref job);
 #endif
@@ -1314,6 +1321,7 @@ namespace Frent.Native
             if (t1.TypeIndex == t2.TypeIndex) ThrowDuplicate();
             if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
             if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
+            if (HostSync.Running(_world)) HostSync.Run(_world, _query, t1.TypeIndex, t2.TypeIndex);
 #if FRENT_SAFETY
             SafetyRegistry.MainRun(_world, _query, t1.TypeIndex, t2.TypeIndex, 0, 0, ref job);
 #endif
@@ -1343,6 +1351,7 @@ namespace Frent.Native
             if (t1.IsBuffer != ParamKind<T1>.IsBuffer) ForEachArg.Check<T1>(t1);
             if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
             if (t3.IsBuffer != ParamKind<T3>.IsBuffer) ForEachArg.Check<T3>(t3);
+            if (HostSync.Running(_world)) HostSync.Run(_world, _query, t1.TypeIndex, t2.TypeIndex, t3.TypeIndex);
 #if FRENT_SAFETY
             SafetyRegistry.MainRun(_world, _query, t1.TypeIndex, t2.TypeIndex, t3.TypeIndex, 0, ref job);
 #endif
@@ -1374,6 +1383,7 @@ namespace Frent.Native
             if (t2.IsBuffer != ParamKind<T2>.IsBuffer) ForEachArg.Check<T2>(t2);
             if (t3.IsBuffer != ParamKind<T3>.IsBuffer) ForEachArg.Check<T3>(t3);
             if (t4.IsBuffer != ParamKind<T4>.IsBuffer) ForEachArg.Check<T4>(t4);
+            if (HostSync.Running(_world)) HostSync.Run(_world, _query, t1.TypeIndex, t2.TypeIndex, t3.TypeIndex, t4.TypeIndex);
 #if FRENT_SAFETY
             SafetyRegistry.MainRun(_world, _query, t1.TypeIndex, t2.TypeIndex, t3.TypeIndex, t4.TypeIndex, ref job);
 #endif
@@ -1407,6 +1417,7 @@ namespace Frent.Native
             if (t3.IsBuffer != ParamKind<T3>.IsBuffer) ForEachArg.Check<T3>(t3);
             if (t4.IsBuffer != ParamKind<T4>.IsBuffer) ForEachArg.Check<T4>(t4);
             if (t5.IsBuffer != ParamKind<T5>.IsBuffer) ForEachArg.Check<T5>(t5);
+            if (HostSync.Running(_world)) HostSync.Run(_world, _query, t1.TypeIndex, t2.TypeIndex, t3.TypeIndex, t4.TypeIndex, t5.TypeIndex);
 #if FRENT_SAFETY
             SafetyRegistry.MainRun(_world, _query, t1.TypeIndex, t2.TypeIndex, t3.TypeIndex, t4.TypeIndex, t5.TypeIndex, 0, ref job);
 #endif
@@ -1442,6 +1453,7 @@ namespace Frent.Native
             if (t4.IsBuffer != ParamKind<T4>.IsBuffer) ForEachArg.Check<T4>(t4);
             if (t5.IsBuffer != ParamKind<T5>.IsBuffer) ForEachArg.Check<T5>(t5);
             if (t6.IsBuffer != ParamKind<T6>.IsBuffer) ForEachArg.Check<T6>(t6);
+            if (HostSync.Running(_world)) HostSync.Run(_world, _query, t1.TypeIndex, t2.TypeIndex, t3.TypeIndex, t4.TypeIndex, t5.TypeIndex, t6.TypeIndex);
 #if FRENT_SAFETY
             SafetyRegistry.MainRun(_world, _query, t1.TypeIndex, t2.TypeIndex, t3.TypeIndex, t4.TypeIndex, t5.TypeIndex, t6.TypeIndex, ref job);
 #endif

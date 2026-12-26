@@ -3,7 +3,8 @@
     "rootNamespace": "Frent.Native.UnityBridge",
     "references": [
         "Unity.Burst",
-        "Unity.Collections"
+        "Unity.Collections",
+        "Unity.Mathematics"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

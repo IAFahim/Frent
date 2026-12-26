@@ -196,6 +196,23 @@ namespace Frent.Native
         /// </summary>
         public static ComponentAccess FromQuery(in QueryDesc query) { var a = default(ComponentAccess); a.AddQuery(query); return a; }
 
+        /// <summary>
+        /// What a chunk job over the query may do when it declares nothing: it writes every All and Any type and reads the
+        /// other types the query looks at. <see cref="Everything"/> when they are more than <see cref="MaxTypes"/>.
+        /// </summary>
+        public static ComponentAccess FromChunkJob(in QueryDesc query)
+        {
+            var a = default(ComponentAccess);
+            if (query.AllCount + query.AnyCount + query.DisabledCount + query.PresentCount + query.NoneCount > MaxTypes) return a;
+            for (int i = 0; i < query.AllCount; i++) a.AddWriteIndex(query.GetAll(i));
+            for (int i = 0; i < query.AnyCount; i++) a.AddWriteIndex(query.GetAny(i));
+            a.AddQuery(query);
+            return a;
+        }
+
+        /// <summary>The access a system declares is what each of its jobs may touch.</summary>
+        public static implicit operator ComponentAccess(in SystemDesc system) => FromSystem(system);
+
         /// <summary>The reads and writes of a system description (an exclusive system touches everything).</summary>
         public static ComponentAccess FromSystem(in SystemDesc system)
         {
@@ -405,8 +422,8 @@ namespace Frent.Native
         /// </summary>
         public readonly void CompleteJobs(in ComponentAccess access) => JobSync.CompleteConflicting(_data, access);
 
-        /// <summary>Number of jobs scheduled on this world that have not finished yet.</summary>
-        public readonly int JobsInFlight => _data->Jobs == null ? 0 : System.Threading.Volatile.Read(ref _data->Jobs->InFlight);
+        /// <summary>Number of jobs scheduled on this world that have not finished yet (without the host engine's, see <see cref="HostJobSystem"/>).</summary>
+        public readonly int JobsInFlight => _data->Jobs == null ? 0 : System.Threading.Volatile.Read(ref _data->Jobs->InFlight) - _data->HostJobs;
 
         /// <summary>
         /// Schedules an <see cref="IParallelForJob"/> over [0, <paramref name="count"/>) that the world's dependency tracker

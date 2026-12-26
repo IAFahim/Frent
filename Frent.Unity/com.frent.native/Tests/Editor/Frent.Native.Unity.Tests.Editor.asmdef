@@ -3,6 +3,7 @@
     "rootNamespace": "Frent.Native.UnityBridge.EditorTests",
     "references": [
         "Frent.Native.Unity",
+        "Frent.Native.Unity.Editor",
         "Unity.Burst",
         "Unity.Collections",
         "UnityEngine.TestRunner",

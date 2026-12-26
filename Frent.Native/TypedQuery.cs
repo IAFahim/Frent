@@ -72,6 +72,7 @@ namespace Frent.Native
             World = query._world;
             Query = query._query;
             _since = query._changeVersion;
+            if (HostSync.Running(World)) HostSync.Entities(World, Query);
             WorldOps.UpdateMatches(World, Query);
             _mayFilter = (Query->FilterCount | Query->HasEnableableAny | Query->ChangeCount) != 0;
             Archetype = null;

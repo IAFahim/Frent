@@ -59,18 +59,17 @@ the error FNJE015.
 
 ## Unity
 
-The package `com.frent.native` lives in `Frent.Unity/com.frent.native`. It needs Unity 2022.3 or newer,
-`com.unity.burst` 1.8.12 or newer and `com.unity.collections` 2.1.4 or newer.
+The package `com.frent.native` lives in `Frent.Unity/com.frent.native`. It needs Unity 7. The Package Manager brings the
+Burst, Collections and Mathematics packages it uses; the Entities package is optional.
 
-1. Build Frent.Native for `netstandard2.1` and the source generator, and put both DLLs into the package:
+1. Build Frent.Native and its source generator into the package:
 
    ```sh
    Frent.Unity/build-plugins.sh native
    ```
 
-   This builds `Frent.Native.dll` into `Frent.Unity/com.frent.native/Runtime/Plugins/`, and `Frent.Native.Generator.dll`
-   with its `.meta` into `Runtime/Analyzers/`. `CONFIG=Debug` builds it with
-   `FRENT_NATIVE_CHECKS`. Only the `netstandard2.1` build goes to Unity.
+   `CONFIG=Debug` builds Frent.Native with its own bounds and liveness checks inside jobs. Only the `netstandard2.1`
+   build goes to Unity.
 
 2. Add the package to your project's `Packages/manifest.json` as a local path:
 
@@ -85,14 +84,12 @@ The package `com.frent.native` lives in `Frent.Unity/com.frent.native`. It needs
 
    `testables` makes the package's tests show up in the Test Runner (the project needs `com.unity.test-framework`).
 
-3. To install from Git instead, first commit the DLL and the `.meta` files Unity writes for it to the fork you install
-   from, because a Git install ignores files without `.meta` files. Then use:
+3. An assembly definition of yours that uses Frent references `Frent.Native.Unity`, `Unity.Burst`, `Unity.Collections` and
+   `Unity.Mathematics`, turns on *Allow 'unsafe' code*, and, if it overrides its references, lists `Frent.Native.dll`.
+   With Entities, add `Frent.Native.Unity.Entities`. Scripts without an assembly definition see the package by themselves
+   and need *Allow 'unsafe' code* in the Player settings.
 
-   ```
-   https://github.com/IAFahim/Frent.git?path=/Frent.Unity/com.frent.native#unmanaged-core
-   ```
-
-[Unity](unity.md#the-source-generator-in-unity) says what the source generator does there.
+A Git URL does not work yet, because the DLLs are not in the repository.
 
 `Frent.Unity/com.frent.views` is a different package, for Burst jobs over a managed Frent `World`. You do not need it
 for Frent.Native.

@@ -4,6 +4,7 @@ namespace UnityEngine
 {
     public class Object
     {
+        public string name { get => throw new NotImplementedException(); set => throw new NotImplementedException(); }
         public static void Destroy(Object obj) => throw new NotImplementedException();
         public static void DestroyImmediate(Object obj) => throw new NotImplementedException();
     }

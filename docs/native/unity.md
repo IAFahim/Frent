@@ -3,74 +3,32 @@
 <!-- on-this-page -->
 **On this page:**
 
-- [The pieces](#the-pieces)
 - [A world in a scene](#a-world-in-a-scene)
-- [Scheduling jobs by hand](#scheduling-jobs-by-hand)
-- [Single-threaded chunk jobs](#single-threaded-chunk-jobs)
+- [Scheduling jobs](#scheduling-jobs)
+- [When jobs are done](#when-jobs-are-done)
 - [Systems](#systems)
-- [Rules for job structs under Burst](#rules-for-job-structs-under-burst)
+- [Beside Unity's Entities](#beside-unitys-entities)
+- [Frent worlds in the Editor](#frent-worlds-in-the-editor)
+- [Rules for job structs](#rules-for-job-structs)
 - [Job safety in the Editor](#job-safety-in-the-editor)
 - [Work items](#work-items)
 - [Memory](#memory)
-- [The source generator in Unity](#the-source-generator-in-unity)
-- [What still needs a Unity run](#what-still-needs-a-unity-run)
+- [The source generator](#the-source-generator)
+- [What was tested in Unity](#what-was-tested-in-unity)
 - [Managed Frent in Unity](#managed-frent-in-unity)
 <!-- /on-this-page -->
 
-`com.frent.native` runs Frent.Native on Unity's job system with Burst. Your jobs are the same `IChunkJob` and
-`IForEach<...>` structs as on .NET; the package wraps them in Unity jobs, chains them with Unity `JobHandle`s and hooks
-Frent.Native worlds into the Editor's job safety checks. Everything is in the namespace `Frent.Native.UnityBridge`.
+`com.frent.native` makes Frent.Native part of a Unity 7 project. Your jobs run on Unity's job system as Burst code, you
+schedule them the way you schedule Unity's own, the Editor's safety checks and Profiler see them, and Frent worlds have
+a window beside the Entities windows. The same job structs also run in plain .NET, without Unity.
 
-[Installation](installation.md#unity) has the install steps. The package ships two samples that the Package Manager
-imports (Frent Native for Unity > Samples): Burst Movement and Job Systems.
-
-> **Status.** Version 0.1 of the package has run in a Unity 7 Editor and an IL2CPP player with Burst
-> ([Performance](performance.md#in-unity) has the numbers). The source generator and its faster loops have run in Unity
-> 7000.0.0a22: the package's EditMode tests, and IL2CPP and CoreCLR players on Linux x64, with Burst. The other changes
-> since 0.1 (chunk batches, the inline job payload, huge pages) have not been measured there.
-> [What still needs a Unity run](#what-still-needs-a-unity-run) lists what is unverified.
-
-## The pieces
-
-| Type | What it does |
-|---|---|
-| `FrentWorldBehaviour` | a MonoBehaviour that owns one `NativeWorld` and its systems, and runs a sync point once per frame |
-| `ScheduleBurst`, `RunBurst` | run an `IChunkJob` once per chunk of a query, as a parallel Unity job |
-| `ScheduleBurstSingleThreaded`, `RunBurstSingleThreaded` | run one copy of an `IChunkJob` over every chunk in order, as one Unity job |
-| `ScheduleForEach`, `ScheduleForEachWithEntity` | run an `IForEach<...>` (up to three types) or `IForEachWithEntity<...>` (up to two) per entity and mark the written columns changed |
-| `FrentSystemGroup`, `IFrentJobSystem` | systems that schedule Unity jobs, ordered by their declared reads and writes |
-| `FrentJobSafety` | Editor checks for jobs that race on a component, and for structural changes while jobs run |
-| `FrentUnityAllocator` | a `NativeAllocator` over Unity's allocator, so the world never calls a .NET allocator from a job |
-| `FrentJobBatching` | how many chunks each parallel work item covers |
-| `FrentHugePages` | whether chunk memory comes from 2 MiB huge pages (`Auto`, `On`, `Off`) |
-| `ChunkJobParallel<T>`, `ChunkJob<T>`, `ForEachJob<...>`, `ForEachWithEntityJob<...>` | the Unity job wrappers the extension methods schedule; you name them only to register them |
+[Installation](installation.md#unity) has the install steps. Everything Unity-specific is in the namespace
+`Frent.Native.UnityBridge`.
 
 ## A world in a scene
 
-Add **Frent > Frent World** (`FrentWorldBehaviour`) to a GameObject. In `Awake` it creates a world with a
-`FrentUnityAllocator`. Other scripts reach the world through `frentWorld.World`, which returns it by `ref`.
-
-Each frame goes like this:
-
-| When | What happens |
-|---|---|
-| `FrentWorldBehaviour.Update` (execution order -10000, before your scripts) | the sync point if it is still pending, then `world.IncrementVersion()` |
-| your scripts' `Update` | main-thread work: create, destroy, read, schedule jobs and hand them to `CompleteAtSyncPoint` |
-| `FrentWorldBehaviour.LateUpdate` | `Systems.Update`: every system schedules its jobs |
-| end of `PostLateUpdate`, with `SyncPoint = EndOfFrame` | the sync point: complete the jobs, play back the systems' buffers, then the behaviour's own |
-| next frame's `Update`, with `SyncPoint = StartOfNextFrame` (the default) | the same sync point one frame later, so jobs overlap rendering |
-
-`EndOfFrame` adds one step to the end of Unity's `PostLateUpdate` phase (`FrentPlayerLoop`) while at least one behaviour
-uses it. A switch to `EndOfFrame` during a frame takes effect from the next frame.
-
-To sync at another moment, call `frentWorld.CompleteJobsAndPlayBackCommandBuffers()` yourself. Read component data on
-the main thread only after a sync point.
-
-## Scheduling jobs by hand
-
-Every wrapper type you schedule needs one `RegisterGenericJobType` line in the assembly. The extension methods are
-generic, so Burst cannot find the wrappers by itself. Without the line the job runs as managed code without an error,
-and an IL2CPP player may not contain it.
+Add **Frent > Frent World** (`FrentWorldBehaviour`) to a GameObject. Other scripts reach its world through
+`frentWorld.World`.
 
 <!-- snippet: ../UnitySamples/Movement.cs#usings -->
 ```csharp
@@ -80,44 +38,31 @@ using Unity.Jobs;
 using UnityEngine;
 ```
 
-<!-- snippet: ../UnitySamples/Movement.cs#register -->
-```csharp
-// One line per wrapper type you schedule, once per assembly. Without it the job runs as managed code
-// and an IL2CPP player may lack its code.
-[assembly: RegisterGenericJobType(typeof(ForEachJob<Drift, Position, Velocity>))]
-[assembly: RegisterGenericJobType(typeof(ChunkJobParallel<DespawnFar>))]
-[assembly: RegisterGenericJobType(typeof(ChunkJob<SumX>))]
-```
-
 <!-- snippet: ../UnitySamples/Movement.cs#jobs -->
 ```csharp
 public struct Position { public float X, Y; }
 public struct Velocity { public float X, Y; }
 
-public struct Drift : IForEach<Position, Velocity>
+public partial struct Drift : IJobEntity
 {
     public float DeltaTime;
 
-    public void Execute(ref Position p, ref Velocity v)
+    void Execute(ref Position p, in Velocity v)
     {
         p.X += v.X * DeltaTime;
         p.Y += v.Y * DeltaTime;
     }
 }
 
-public unsafe struct DespawnFar : IChunkJob
+public partial struct DespawnFar : IJobEntity
 {
     public float Radius;
-    public ComponentType PositionType;                     // read on the main thread
     public EntityCommandBuffer.ParallelWriter Commands;
 
-    public void Execute(in ChunkView chunk, int chunkIndexInQuery)
+    void Execute(Entity entity, [ChunkIndexInQuery] int chunkIndex, in Position p)
     {
-        Position* p = chunk.GetComponents<Position>(PositionType);
-        EntityCommandBuffer.ParallelWriter w = Commands.ForThread(chunk.ThreadIndex);
-        for (int row = 0; row < chunk.Count; row++)
-            if (p[row].X * p[row].X + p[row].Y * p[row].Y > Radius * Radius)
-                w.DestroyEntity(chunkIndexInQuery, chunk.Entities[row]);   // sort key: the chunk index
+        if (p.X * p.X + p.Y * p.Y > Radius * Radius)
+            Commands.DestroyEntity(chunkIndex, entity);   // sort key: the chunk index
     }
 }
 ```
@@ -127,56 +72,70 @@ public unsafe struct DespawnFar : IChunkJob
 public sealed class Mover : MonoBehaviour
 {
     [SerializeField] public FrentWorldBehaviour frentWorld;   // assigned in the Inspector
-    NativeQuery movers;
-    SystemDesc despawnReads;
 
     void Start()
     {
-        ref NativeWorld world = ref frentWorld.World;
+        NativeWorld world = frentWorld.World;
         for (int i = 0; i < 10000; i++)
             world.CreateEntity(new Position(), new Velocity { X = 1 + i % 7, Y = 1 });
-        movers = world.Query().With<Position>().With<Velocity>().Build();
-        despawnReads = default(SystemDesc).Read<Position>();   // the despawn job only reads Position
     }
 
     void Update()
     {
-        ref NativeWorld world = ref frentWorld.World;
-        JobHandle moved = movers.ScheduleForEach<Drift, Position, Velocity>(
-            new Drift { DeltaTime = Time.deltaTime }, world);
-        JobHandle despawned = movers.ScheduleBurst(new DespawnFar
+        NativeWorld world = frentWorld.World;
+        JobHandle moved = new Drift { DeltaTime = Time.deltaTime }.ScheduleParallel(world);
+        new DespawnFar
         {
             Radius = 500,
-            PositionType = ComponentType<Position>.Value,
             Commands = frentWorld.CreateCommandBufferPlayedBackAtSyncPoint().AsParallelWriter(),
-        }, world, despawnReads, moved);
-        frentWorld.CompleteAtSyncPoint(despawned);   // completed and played back at the sync point
+        }.ScheduleParallel(world, moved);   // the sync point completes both and plays the commands back
     }
 }
 ```
 
-- Every call takes the query's world (`in NativeWorld`) and an optional `dependsOn` handle, and returns a Unity
-  `JobHandle`, except `RunBurst`, which runs at once on the calling thread.
-- A chunk job counts as writing every type of its query unless you pass a `SystemDesc` that says what it really
-  touches. Pass one for jobs that only read, or the safety checks report false conflicts between readers.
-- A ForEach job writes the types it passes by `ref` and reads the query's other types. Types it reaches through a
-  `ComponentLookup<T>` go in the `additionalAccess` argument.
-- Hand the last handle to `CompleteAtSyncPoint`, and record structural changes into a buffer from
-  `CreateCommandBufferPlayedBackAtSyncPoint()`. Both are dealt with at the sync point.
-- `chunk.ThreadIndex` is Unity's worker index, so `ParallelWriter.ForThread(chunk.ThreadIndex)` works.
+Each frame goes like this:
 
-## Single-threaded chunk jobs
+| When | What happens |
+|---|---|
+| `FrentWorldBehaviour.Update` (execution order -10000, before your scripts) | the sync point if it is still pending, then `world.IncrementVersion()` |
+| your scripts' `Update` | main-thread work and jobs of your own |
+| `FrentWorldBehaviour.LateUpdate` | `Systems.Update`: every system schedules its jobs |
+| end of `PostLateUpdate`, with `SyncPoint = EndOfFrame` | the sync point: complete the world's jobs, play the command buffers back |
+| next frame's `Update`, with `SyncPoint = StartOfNextFrame` (the default) | the same sync point one frame later, so jobs overlap rendering |
 
-`ScheduleBurstSingleThreaded` and `RunBurstSingleThreaded` run one copy of your `IChunkJob` over every chunk of the
-query, in `chunkIndexInQuery` order, on one thread. `RunBurstSingleThreaded(ref job, ...)` copies the job's final state
-back, so a chunk job can count, sum or search across the whole query:
+`frentWorld.CompleteJobsAndPlayBackCommandBuffers()` runs the sync point at another moment. For a world without a
+GameObject, call `FrentWorlds.Create("name")` and dispose it yourself.
 
-<!-- snippet: ../UnitySamples/Movement.cs#single-threaded -->
+## Scheduling jobs
+
+Every job has Unity's three verbs. They take the query, or for an `IJobEntity` the world, and an optional `JobHandle` to
+wait for:
+
+<!-- snippet: ../UnitySamples/UnitySampleTests.cs#verbs -->
+```csharp
+NativeQuery movers = world.Query().With<Position>().With<Velocity>().Build();
+var drift = new Drift { DeltaTime = deltaTime };
+
+JobHandle first = drift.ScheduleParallel(movers);          // many chunks at the same time
+JobHandle second = drift.Schedule(movers, first);          // in order, on one worker
+drift.Run(movers);                                         // now, on the main thread (waits for both)
+
+new Damp { Factor = 0.5f }.ScheduleParallel(movers);       // an IForEach job: no type arguments
+```
+
+| Your struct | What it gets |
+|---|---|
+| `partial struct : IJobEntity` | one call per entity, with the components `Execute` names; the query comes from the parameters ([Jobs](jobs.md)) |
+| `struct : IForEach<T1..T6>`, `IForEachWithEntity<T1..T6>` | one call per entity of any query that has those types |
+| `struct : IChunkJob` | one call per 16 KiB chunk |
+| `struct : IChunkJob<T1..T6>` | one call per run of matching rows, with a span per type; schedule it over a typed query |
+
+<!-- snippet: ../UnitySamples/Movement.cs#chunk-job -->
 ```csharp
 public unsafe struct SumX : IChunkJob
 {
-    public ComponentType PositionType;
-    public float Sum;   // carried from chunk to chunk: one copy of the job sees every chunk in order
+    public ComponentType PositionType;   // read on the main thread
+    public float Sum;
 
     public void Execute(in ChunkView chunk, int chunkIndexInQuery)
     {
@@ -187,34 +146,78 @@ public unsafe struct SumX : IChunkJob
 }
 ```
 
-<!-- snippet: ../UnitySamples/UnitySampleTests.cs#single-threaded-use -->
+<!-- snippet: ../UnitySamples/UnitySampleTests.cs#chunk-job-use -->
 ```csharp
 var sum = new SumX { PositionType = ComponentType<Position>.Value };
-positions.RunBurstSingleThreaded(ref sum, world, default(SystemDesc).Read<Position>());
-// sum.Sum now holds the total: Run copies the job's final state back.
+sum.RunByRef(movers, ComponentAccess.Read<Position>());    // one copy of the job sees every chunk in order
+float total = sum.Sum;
 ```
 
-Use it when chunks must be seen in order, when the job carries state from chunk to chunk, or when the query is small.
-Register it like the others: `[assembly: RegisterGenericJobType(typeof(ChunkJob<SumX>))]`. An empty query schedules
-nothing and leaves the job unchanged.
+- You write no `[assembly: RegisterGenericJobType]` line and no `[BurstCompile]`. The package's source generator writes
+  what Burst and IL2CPP need. Only a generic job struct needs a line for each version of it; a warning tells you which.
+- Per-entity jobs skip disabled rows, and every job skips chunks that the query's change filter rejects.
+- A chunk job counts as writing every type of its query. Pass a `ComponentAccess` when it does less, as `SumX` does, so
+  that jobs which only read can run at the same time.
+- A `ComponentLookup<T>` or `BufferLookup<T>` field counts as access to `T`: read-only with Unity's `[ReadOnly]`,
+  otherwise writing.
+- The older calls (`query.ScheduleBurst(job, world)`, `ScheduleForEach<TJob, T1>(job, world)`, `RunBurst`, ...) still
+  work and do the same.
+
+## When jobs are done
+
+The world knows the Unity jobs that run on it, as an `EntityManager` does. The main thread never sees half-done work:
+
+<!-- snippet: ../UnitySamples/UnitySampleTests.cs#waiting -->
+```csharp
+new Drift { DeltaTime = 1f }.ScheduleParallel(movers);
+float x = world.GetComponent<Position>(entity).X;          // waits for the job, then reads
+
+new Drift { DeltaTime = 1f }.ScheduleParallel(movers);
+world.DestroyEntity(entity);                               // waits for every job of the world
+```
+
+- Reading or writing a component waits for the jobs that touch that component. A structural change, a command buffer
+  playback and `world.Dispose()` wait for all of them.
+- Between jobs you pass handles, as in Unity. `query.GetDependency()` gives the jobs that touch the query's types, and
+  `query.CompleteDependency()` completes them. In the Editor, a forgotten handle is an error at the second `Schedule`.
+- Tell the world about a job of your own that uses a lookup:
+
+<!-- snippet: ../UnitySamples/Movement.cs#own-job -->
+```csharp
+public struct StopOne : IJob
+{
+    [global::Unity.Collections.LowLevel.Unsafe.NativeDisableUnsafePtrRestriction]
+    public ComponentLookup<Velocity> Velocities;
+    public Entity Target;
+    public void Execute() => Velocities[Target] = default;
+}
+```
+
+<!-- snippet: ../UnitySamples/UnitySampleTests.cs#own-job-use -->
+```csharp
+JobHandle stop = new StopOne { Velocities = world.GetComponentLookup<Velocity>(), Target = target }.Schedule();
+world.AddDependency(ComponentAccess.Write<Velocity>(), stop);           // now the world knows about it
+
+new Drift { DeltaTime = 1f }.ScheduleParallel(movers, movers.GetDependency());   // runs after StopOne
+```
+
+- Unity completes jobs on the main thread only. Another thread that touches the world while jobs run gets an exception.
 
 ## Systems
 
 An `IFrentJobSystem` is a struct with `OnCreate`, `OnUpdate` and `OnDestroy`. `OnUpdate` schedules jobs and returns the
-last handle. You register it with a `SystemDesc` of what it reads and writes:
+last handle.
 
 <!-- snippet: ../UnitySamples/Systems.cs#systems -->
 ```csharp
 public struct MoveSystem : IFrentJobSystem
 {
     NativeQuery movers;
-    // A ForEach writes every type it passes by ref, so declare both as writes.
-    public static SystemDesc Access => default(SystemDesc).Write<Position>().Write<Velocity>();
 
-    public void OnCreate(ref FrentSystemContext c) => movers = c.World.Query().With<Position>().With<Velocity>().Build();
+    public void OnCreate(ref FrentSystemContext c) => movers = Drift.CreateQuery(c.World);
 
     public JobHandle OnUpdate(ref FrentSystemContext c)
-        => movers.ScheduleForEach<Drift, Position, Velocity>(new Drift { DeltaTime = c.DeltaTime }, c.World, c.Dependency);
+        => new Drift { DeltaTime = c.DeltaTime }.ScheduleParallel(movers, c.Dependency);
 
     public void OnDestroy(ref FrentSystemContext c) { }
 }
@@ -222,12 +225,11 @@ public struct MoveSystem : IFrentJobSystem
 public struct AgeSystem : IFrentJobSystem
 {
     NativeQuery aging;
-    public static SystemDesc Access => default(SystemDesc).Write<Lifetime>();
 
-    public void OnCreate(ref FrentSystemContext c) => aging = c.World.Query().With<Lifetime>().Build();
+    public void OnCreate(ref FrentSystemContext c) => aging = CountDown.CreateQuery(c.World);
 
     public JobHandle OnUpdate(ref FrentSystemContext c)
-        => aging.ScheduleForEach<CountDown, Lifetime>(new CountDown { DeltaTime = c.DeltaTime }, c.World, c.Dependency);
+        => new CountDown { DeltaTime = c.DeltaTime }.ScheduleParallel(aging, c.Dependency);
 
     public void OnDestroy(ref FrentSystemContext c) { }
 }
@@ -235,21 +237,11 @@ public struct AgeSystem : IFrentJobSystem
 public struct DespawnSystem : IFrentJobSystem
 {
     NativeQuery expiring;
-    ComponentType lifetimeType;
-    public static SystemDesc Access => default(SystemDesc).Read<Position>().Read<Lifetime>();
 
-    public void OnCreate(ref FrentSystemContext c)
-    {
-        expiring = c.World.Query().With<Position>().With<Lifetime>().Build();
-        lifetimeType = ComponentType<Lifetime>.Value;
-    }
+    public void OnCreate(ref FrentSystemContext c) => expiring = DestroyExpired.CreateQuery(c.World);
 
     public JobHandle OnUpdate(ref FrentSystemContext c)
-        => expiring.ScheduleBurst(new DestroyExpired
-        {
-            LifetimeType = lifetimeType,
-            Commands = c.CommandBuffer.AsParallelWriter(),   // played back at the sync point
-        }, c.World, c.Access, c.Dependency);                 // c.Access: the safety checks see the same access
+        => new DestroyExpired { Commands = c.CommandBuffer.AsParallelWriter() }.ScheduleParallel(expiring, c.Dependency);
 
     public void OnDestroy(ref FrentSystemContext c) { }
 }
@@ -264,34 +256,27 @@ public sealed class GameSystems : MonoBehaviour
     void Start()
     {
         FrentSystemGroup systems = frentWorld.Systems;
-        systems.Add(new MoveSystem(), MoveSystem.Access);
-        systems.Add(new AgeSystem(), AgeSystem.Access);         // independent of MoveSystem: runs beside it
-        systems.Add(new DespawnSystem(), DespawnSystem.Access); // reads what both write: runs after both
+        // the generator knows what each job reads and writes; the group orders the systems by that
+        systems.Add(new MoveSystem(), Drift.GetSystemDesc());
+        systems.Add(new AgeSystem(), CountDown.GetSystemDesc());              // independent of MoveSystem: runs beside it
+        systems.Add(new DespawnSystem(), DestroyExpired.GetSystemDesc());     // reads what AgeSystem writes: runs after it
     }
 }
 ```
 
-- The order comes from Frent.Native's [system graph](systems.md): two systems conflict when either is exclusive or one
-  writes a type the other reads or writes. A conflicting pair runs in registration order; everything else at the same
-  time. Here `MoveSystem` and `AgeSystem` run side by side, and `DespawnSystem` waits for both.
-  `Systems.GetDependencies(id)` shows the edges, and `SystemDesc.After(id)` adds one.
-- `OnUpdate` runs on the main thread, in registration order, from `FrentWorldBehaviour.LateUpdate`.
-- `FrentSystemContext` holds `World`, `System`, `Access`, `Dependency` (the handles of the systems this one waits for,
-  plus the jobs handed to `CompleteAtSyncPoint` so far), `CommandBuffer`, `DeltaTime` and `LastSystemVersion`.
-- `CommandBuffer` is the system's own buffer. The sync point plays every system's buffer back in registration order,
-  after every job, then the behaviour's own buffers.
-- Pass `c.Access` to `ScheduleBurst` so the safety checks see the same access as the graph.
-- An exclusive system (`default(SystemDesc).Exclusive()`) is a sync point inside the frame: the group completes every
-  earlier system's jobs before its `OnUpdate`, which may then change the world's structure.
+- Two systems conflict when one writes a type the other reads or writes. A conflicting pair runs in the order you added
+  them, everything else at the same time ([Systems](systems.md) has the rules).
+- `c.CommandBuffer` is the system's own buffer. The sync point plays every system's buffer back in that order.
+- An exclusive system (`default(SystemDesc).Exclusive()`) runs alone and may change the world's structure in `OnUpdate`.
+- The Profiler shows each system by its type name.
 
-### Without a `FrentWorldBehaviour`
+Without a `FrentWorldBehaviour`, drive the group yourself:
 
 <!-- snippet: ../UnitySamples/UnitySampleTests.cs#group-by-hand -->
 ```csharp
-var allocator = new FrentUnityAllocator();               // keep it alive as long as the world
-NativeWorld world = allocator.CreateWorld(1024);
+NativeWorld world = FrentWorlds.Create("Simulation");
 var systems = new FrentSystemGroup(world);
-systems.Add(new MoveSystem(), MoveSystem.Access);
+systems.Add(new MoveSystem(), Drift.GetSystemDesc());
 world.CreateEntity(new Position(), new Velocity { X = 60 });
 
 for (int frame = 0; frame < 3; frame++)
@@ -302,143 +287,126 @@ for (int frame = 0; frame < 3; frame++)
 }
 
 systems.Dispose();                       // before the world
-FrentJobSafety.DisposeWorld(ref world);  // throws instead of freeing a world a job still uses
+world.Dispose();                         // completes the jobs that still run on it
 ```
 
-Call `Update(deltaTime, inputDependency)` once, then `CompleteAndPlayBack()` before the next `Update`, and `Dispose()`
-the group before the world.
+## Beside Unity's Entities
 
-## Rules for job structs under Burst
+With the Entities package installed, an ECS world can have a Frent world of its own. It is created on the first call,
+gets a new version each frame, and is disposed with the ECS world. Your ECS systems schedule Frent jobs as they schedule
+their own:
 
-- A job struct must be `unmanaged`: no class, array, string or delegate fields.
-- Register every wrapper you schedule with `RegisterGenericJobType`, once per assembly.
-- Read `ComponentType<T>.Value` on the main thread and keep it in a field. In `Execute`, use only that field, with
-  `chunk.GetComponents<T>(type)` and the `ParallelWriter` overloads that take a `ComponentType`.
-- Use `chunkIndexInQuery` as the sort key of every `ParallelWriter` call, so playback does not depend on the number of
+<!-- snippet: ../../Frent.Unity/com.frent.native/Tests/Entities/FrentEntitiesTests.cs#ecs-usings -->
+```csharp
+// Unity's names stay plain. Frent's get an alias where both libraries have one.
+using Frent.Native.UnityBridge;
+using FrentEntity = Frent.Native.Entity;
+using IFrentJobEntity = Frent.Native.IJobEntity;
+using NativeQuery = Frent.Native.NativeQuery;
+using NativeWorld = Frent.Native.NativeWorld;
+```
+
+<!-- snippet: ../../Frent.Unity/com.frent.native/Tests/Entities/FrentEntitiesTests.cs#ecs-system -->
+```csharp
+[DisableAutoCreation]
+public partial struct SpinUpSystem : ISystem
+{
+    NativeQuery spinning;
+
+    public void OnCreate(ref SystemState state) => spinning = state.World.GetOrCreateFrentWorld().Query().With<Spin>().Build();
+
+    public void OnUpdate(ref SystemState state)
+    {
+        SystemAPI.GetSingletonRW<FrentWorldSingleton>();
+        state.Dependency = new SpinUp { By = 1f }.ScheduleParallel(spinning, state.Dependency);
+    }
+}
+```
+
+- `SystemAPI.GetSingletonRW<FrentWorldSingleton>()` (or `GetSingleton` to only read) puts the Frent jobs of the systems
+  before this one into `state.Dependency`, and yours into the next one's.
+- `world.CreateEndSimulationFrentCommandBuffer()` gives a Frent command buffer that plays back at the end of the
+  simulation group, as Unity's `EndSimulationEntityCommandBufferSystem` does.
+- An `OnUpdate` that schedules Frent jobs cannot have `[BurstCompile]` itself. The jobs are Burst code either way.
+- Both libraries have an `Entity`, an `IJobEntity`, an `EntityCommandBuffer` and more. Use aliases, as above. Both kinds of
+  `IJobEntity` can live in one assembly.
+- An entity belongs to one library. To link the two, keep a `Frent.Native.Entity` in a component of the ECS entity.
+- Your own components can use `Unity.Mathematics` types directly. For Frent's transforms, `ToUnity()` and `ToFrent()`
+  convert `float3`, `quaternion`, `float4x4` and `LocalTransform`.
+
+## Frent worlds in the Editor
+
+**Window > Entities > Frent Worlds** lists the project's Frent worlds. Type parts of component names to find archetypes,
+or an entity's index to find the entity. Select an entity to read its components while the game runs; click a field that
+names another entity to go there. A Frent World component shows its entities and systems in the Inspector.
+
+`FrentWorlds.All` is the same list for your own tools.
+
+## Rules for job structs
+
+These are Unity's own rules for Burst jobs, with Frent's names:
+
+- A job struct must be `unmanaged`, and internal or public. An assembly that declares jobs needs *Allow 'unsafe' code*.
+- Read `ComponentType<T>.Value` on the main thread and keep it in a field. In a job, use the
+  `EntityCommandBuffer.ParallelWriter` calls that take a `ComponentType`.
+- Use the chunk index as the sort key of every `ParallelWriter` call, so that playback does not depend on the number of
   workers.
-- In a job, only read and write component data and record commands. Structural changes happen on the main thread,
-  after the jobs that touch the world are complete.
-- Exceptions thrown in `Execute` must have constant messages.
-- A wrapper copies your job struct once per chunk. Fields changed in `Execute` do not carry over to other chunks and are
-  not visible after the job (the single-threaded wrapper is the exception).
-- A job struct of at most 224 bytes (`JobPayload.FitsInline<TJob>()`) travels inside the wrapper, so a schedule
-  allocates nothing. A larger one goes into a `TempJob` block that a small job frees after yours; then complete the
-  handle within four frames, for example with `CompleteAtSyncPoint`, or Unity reports a `TempJob` leak.
-  `RunBurstSingleThreaded` always uses a block.
-- The type arguments of `ScheduleForEach` must be distinct (it throws otherwise), and `Execute` must not reach those
-  columns another way, for example through a `ComponentLookup` of one of them: the columns are passed as `[NoAlias]`
-  pointers so that Burst can vectorize the row loop.
-- A job struct may hold a `ComponentLookup<T>` or a `ParallelWriter` when it runs through these wrappers, but not inside
-  your own Unity `IJob`: Unity refuses pointer fields it did not mark.
+- `ScheduleParallel` gives each chunk its own copy of the job struct. `Schedule` and `Run` use one copy for all of them.
+- `Execute` must not reach the components it gets by `ref` or `in` another way, for example through a lookup of the same
+  type: Burst relies on that to vectorize the loop.
+
+| Warning | Meaning |
+|---|---|
+| FNU001 | the call runs on .NET threads (`query.ScheduleParallel(job)`, `SystemScheduler`, ...), so neither Burst nor the Profiler sees it; use the job's own verb |
+| FNU002 | Unity cannot find the job: it is private, or a version of a generic job that no line registers |
+| FNU003 | the job reads a managed static, such as `ComponentType<T>.Value`; keep it in a field |
 
 ## Job safety in the Editor
 
-With `ENABLE_UNITY_COLLECTIONS_CHECKS` (the Editor, with Jobs > Burst > Safety Checks on), `FrentJobSafety` gives each
-world one safety handle per component type, plus one for structural changes. Every wrapper job carries tokens for the
-types it reads and writes, so Unity refuses, at `Schedule`, a job that would race with another job of the same world it
-does not depend on. The message names the job, the component type and the slot.
+With the Editor's safety checks on, Unity refuses at `Schedule` a job that would race with another job of the same
+Frent world, and names the job and the component type. A job that touches more than 16 types only to read or more than 8
+to write conflicts with every job of the world. Players have no checks and no cost.
 
-<!-- snippet: ../UnitySamples/UnitySampleTests.cs#structural-check -->
-```csharp
-JobHandle moving = movers.ScheduleForEach<Drift, Position, Velocity>(new Drift { DeltaTime = 1 }, world);
-
-if (FrentJobSafety.Enabled)   // the Editor with safety checks on
-    Assert.Catch<InvalidOperationException>(() => FrentJobSafety.CheckStructuralChange(world));
-
-moving.Complete();
-FrentJobSafety.CheckStructuralChange(world);   // fine now
-world.CreateEntity(new Position());
-```
-
-- A job with more than 16 read types or 8 written types, or an exclusive one, conflicts with every job of the world.
-- `FrentJobSafety.CheckStructuralChange(world)` throws while any job of the world is scheduled and not completed. The
-  package calls it at the sync point, in `FrentJobSafety.PlayBack`, in `FrentSystemGroup.Add` and in
-  `CompleteAndPlayBack`. Call it yourself before structural changes you make on the main thread outside `Update`.
-- `FrentJobSafety.DisposeWorld(ref world)` throws instead of freeing a world a job still uses.
-- A structural change made directly on the world while a job runs is caught only as a best effort: the check compares
-  the world's entity, archetype and chunk counts with those when the job was scheduled.
-- Main-thread reads and writes of component data while a job runs are not intercepted. Call
-  `FrentJobSafety.CheckReadComponent` or `CheckWriteComponent` when you want the check.
-- Without the define (players, or Safety Checks off) every check is compiled out, and the wrappers carry no safety
-  fields. `FrentJobSafety.Enabled` tells you which build you are in.
-
-A Debug build of `Frent.Native.dll` (`CONFIG=Debug` in `build-plugins.sh`) still adds the core's index, liveness and
-read-only lookup checks inside jobs.
+A Debug build of `Frent.Native.dll` (`CONFIG=Debug` in `build-plugins.sh`) adds the core's index, liveness and read-only
+lookup checks inside jobs.
 
 ## Work items
 
-The parallel wrappers run one batch of consecutive chunks per parallel-for index, about
-`FrentJobBatching.BatchesPerWorker` (default 4) batches per job thread. Your job still runs once per chunk, with its own
-copy and its own `chunkIndexInQuery`, so sort keys and playback do not depend on the batch size. Set
-`FrentJobBatching.ChunksPerBatch` to fix the batch size for every schedule (1 is one chunk per work item), or raise
-`BatchesPerWorker` when chunks cost very different amounts of work.
+`ScheduleParallel` runs one batch of consecutive chunks per work item, about `FrentJobBatching.BatchesPerWorker`
+(default 4) batches per job thread. Raise it when chunks cost very different amounts of work, or set
+`FrentJobBatching.ChunksPerBatch` to fix the batch size. A schedule allocates nothing for a job struct of up to 224
+bytes.
 
 ## Memory
 
-`FrentUnityAllocator` passes two Burst function pointers over `UnsafeUtility.Malloc` and `UnsafeUtility.Free`
-(`Allocator.Persistent`) to the world. Keep the allocator object alive as long as the world. `FrentWorldBehaviour` does
-this for you.
+Worlds live in Unity's persistent memory. On Linux their 2 MiB blocks are transparent huge pages from
+`NativeAllocator.Default`; the Huge Pages field of a Frent World, or the argument of `FrentWorlds.Create`, changes that.
+Those blocks do not show in Unity's memory profiler; `NativeAllocator.DefaultLiveBytes` counts them.
 
-`new FrentUnityAllocator(FrentHugePages.On)`, or the Huge Pages field of `FrentWorldBehaviour`, sends every request
-aligned to 2 MiB (the 2 MiB chunk slabs, and the entity table once it reaches 2 MiB) to `NativeAllocator.Default`, which
-returns 2 MiB-aligned memory and on Linux asks for transparent huge pages with `madvise`. Everything else, including
-command buffer growth inside jobs, stays on Unity's allocator. `Auto`, the default, is `On` in the Linux Editor and
-Linux players and `Off` elsewhere. Those blocks do not show in Unity's memory profiler; `NativeAllocator.DefaultLiveBytes`
-counts them.
+## The source generator
 
-The math types in `Frent.Native.Mathematics` (`float3`, `quaternion`, `float4x4`, ...) have the same field order and
-sizes as the types of the same names in Unity's math package, so you can reinterpret one as the other with a pointer
-cast. Use an alias rather than importing both namespaces in one file.
+`build-plugins.sh native` builds `Frent.Native.Generator.dll` into the package's `Runtime/Analyzers`. Unity runs it for
+every assembly that references `Frent.Native.Unity`, `Assembly-CSharp` included. It writes the verbs and registration
+lines above, the chunk loop of each `IJobEntity`, [a faster loop](performance.md#in-unity) for `IForEach` jobs that use
+`float3` or have an `if` (their fields must be public), and the warnings. With Burst switched off your own `Execute`
+runs, so breakpoints in it work.
 
-## The source generator in Unity
+## What was tested in Unity
 
-`Frent.Unity/build-plugins.sh native` also builds `Frent.Native.Generator.dll` and puts it into the package's
-`Runtime/Analyzers`, with a `.meta` that has the asset label `RoslynAnalyzer` and no platform. That is how Unity knows a
-source generator. It then runs for every assembly that references `Frent.Native.Unity`, including `Assembly-CSharp`.
+Unity 7000.0.0a22 on Linux and on Windows (both x64), Burst 2.0.0, Entities 7.0.0, with the same result on both:
 
-- Assemblies that declare jobs need Allow unsafe code, and an assembly definition needs `Unity.Burst` in its references.
-- The DLL uses Microsoft.CodeAnalysis 4.3.0. An editor whose compiler ships an older Roslyn cannot load it.
+| What | Result |
+|---|---|
+| Compiling the package, its tests and its samples | no errors, no warnings from the package |
+| EditMode tests | 67 of 67 |
+| PlayMode tests | 5 of 5 |
+| IL2CPP player and CoreCLR player | every check passed |
 
-It does two things: `ScheduleForEach` runs [a faster loop](performance.md#in-unity) for jobs that use `float3` or have an
-`if`, and `partial struct X : IJobEntity` gets its chunk loop. The faster loop needs no change to a job, but its fields must
-be public. With Burst switched off your own `Execute` runs, so breakpoints in it work.
+The Editor tests and both players check that each kind of job, started with each of the three verbs, really runs as Burst
+code, and that a Frent world inside an ECS world runs in step with Unity's own systems.
 
-Schedule a generated job through its chunk job, and register that wrapper:
-
-<!-- snippet: ../UnitySamples/GeneratedJob.cs#generated-register -->
-```csharp
-[assembly: RegisterGenericJobType(typeof(ChunkJobParallel<MoveJob.ChunkJob>))]
-```
-
-<!-- snippet: ../UnitySamples/GeneratedJob.cs#generated-schedule -->
-```csharp
-// Prepare captures the component types and the world version on the main thread.
-JobHandle h = query.ScheduleBurst(new MoveJob { Dt = dt }.Prepare(query), world, MoveJob.GetSystemDesc(), dependsOn);
-h.Complete();
-```
-
-A job with an `[EntityIndexInQuery]` parameter needs `Prepare(query, int* bases)` with room for
-`query.UpdateChunkCache() + 1` ints that stay alive until the job completes.
-
-## What still needs a Unity run
-
-The compile check proves the package is valid C# 9 against Unity's API shape and against Frent.Native. These need a
-real Unity editor and player:
-
-1. Burst compiles Frent.Native's code from the prebuilt DLL, including the allocator's function-pointer calls, and
-   Burst code reads the huge-page allocator (a `SharedStatic`) and calls into `NativeAllocator.Default`.
-2. Burst accepts the generic wrappers with your job types from another assembly, once registered.
-3. Unity's job reflection accepts the wrapper structs with the inline payload (a fixed-size buffer) and the nested
-   safety tokens, and reports exactly the conflicts the package's EditMode tests expect.
-4. `UnsafeUtility.Malloc` honours the alignments the core asks for: up to 64 bytes, and 2 MiB with huge pages off.
-5. `madvise` resolves on Linux in the Editor and in IL2CPP players.
-6. IL2CPP and CoreCLR players contain the registered generic jobs.
-7. No `TempJob` or native leaks after Play mode ends.
-8. The cost of the 0.2 changes: batch sizes, no per-schedule allocation, `[NoAlias]` row loops and huge pages.
-9. The end-of-frame player-loop step runs once per frame, also without domain reload, and is removed cleanly.
-10. The generator's loops on an ARM processor, and on Windows and macOS: they have run on Linux x64 (AMD) only.
-
-`Frent.Unity/README.md` has the full list and a verification checklist for a Unity project.
+Not tested: macOS, ARM, consoles, and play mode options that skip the domain reload. The results of the row
+loops and their speed are in [Performance](performance.md#in-unity).
 
 ## Managed Frent in Unity
 

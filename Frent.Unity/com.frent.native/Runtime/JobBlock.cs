@@ -113,18 +113,21 @@ namespace Frent.Native.UnityBridge
     /// workers plus the main thread), with at least one chunk per batch. At 1M entities of 24 bytes (about 1,700 chunks of
     /// 16 KiB) and 16 workers that is 68 batches of 26 chunks, where 0.1 scheduled 1,700 work items of one chunk; on one
     /// thread it is 4 batches. Set <see cref="ChunksPerBatch"/> to fix the batch size instead. Main thread only: both
-    /// values are read when a job is scheduled, never inside a job.
+    /// values are read when a job is scheduled, never inside a job, and start from their defaults in every play session.
     /// </para>
     /// </summary>
-    public static class FrentJobBatching
+    [global::Unity.Scripting.LifecycleManagement.AutoStaticsCleanup]
+    public static partial class FrentJobBatching
     {
-        static int batchesPerWorker = 4;
+        const int DefaultBatchesPerWorker = 4;
+
+        static int batchesPerWorker; // 0 = the default
         static int chunksPerBatch;
 
         /// <summary>Batches per job thread when <see cref="ChunksPerBatch"/> is 0. At least 1; default 4.</summary>
         public static int BatchesPerWorker
         {
-            get => batchesPerWorker;
+            get => batchesPerWorker == 0 ? DefaultBatchesPerWorker : batchesPerWorker;
             set => batchesPerWorker = value < 1 ? 1 : value;
         }
 
@@ -145,7 +148,7 @@ namespace Frent.Native.UnityBridge
             long threads = (long)JobsUtility.JobWorkerCount + 1;
             if (threads < 1)
                 threads = 1;
-            long batches = threads * batchesPerWorker;
+            long batches = threads * BatchesPerWorker;
             long perBatch = (chunkCount + batches - 1) / batches;
             return perBatch < 1 ? 1 : (int)perBatch;
         }

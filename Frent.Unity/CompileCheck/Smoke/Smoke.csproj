@@ -20,8 +20,15 @@
     <Compile Include="*.cs" />
     <Compile Include="../../com.frent.native/Runtime/**/*.cs" />
     <Compile Include="../../com.frent.native/Tests/Editor/**/*.cs" />
+    <!-- What the Editor window shows, without the window: the stand-ins have no UI Toolkit. -->
+    <Compile Include="../../com.frent.native/Editor/WorldInspection.cs" />
+    <Compile Remove="../../com.frent.native/Tests/Editor/FrentWorldsWindowTests.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="$(FrentNativeProject)" SetTargetFramework="TargetFramework=net8.0" />
+  </ItemGroup>
+  <!-- In Unity the generator comes with the package (Runtime/Analyzers) and runs on every assembly that references it. -->
+  <ItemGroup>
+    <ProjectReference Include="../../../Frent.Native.Generator/Frent.Native.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 </Project>
