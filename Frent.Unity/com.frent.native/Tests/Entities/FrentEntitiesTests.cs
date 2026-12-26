@@ -72,6 +72,12 @@ namespace FrentWithEntities
     //#endregion
 
     [DisableAutoCreation]
+    public partial struct HeatUpSystem : ISystem
+    {
+        public void OnUpdate(ref SystemState state) => state.Dependency = new HeatUp { By = 4f }.ScheduleParallel(state.Dependency);
+    }
+
+    [DisableAutoCreation]
     public partial struct TakeHeatSystem : ISystem
     {
         public void OnUpdate(ref SystemState state)
@@ -169,8 +175,8 @@ namespace FrentWithEntities
             Assert.AreEqual(3f, world.GetComponent<Spin>(spinning).Value);
 
             Entity hot = ecs.EntityManager.CreateEntity(typeof(Heat));
-            EntityQuery query = ecs.EntityManager.CreateEntityQuery(typeof(Heat));
-            new HeatUp { By = 4f }.ScheduleParallel(query, default).Complete();
+            Add<HeatUpSystem>();
+            Frame();
             Assert.AreEqual(4f, ecs.EntityManager.GetComponentData<Heat>(hot).Value);
         }
 

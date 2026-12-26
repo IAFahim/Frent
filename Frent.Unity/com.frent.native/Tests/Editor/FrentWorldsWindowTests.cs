@@ -3,6 +3,8 @@ using System.Linq;
 using Frent.Native.UnityBridge.EditorTools;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.TestTools;
 using UnityEngine.UIElements;
 
@@ -13,6 +15,13 @@ namespace Frent.Native.UnityBridge.EditorTests
     {
         NativeWorld world;
         FrentWorldsWindow window;
+
+        [SetUp]
+        public void Open()
+        {
+            // an Editor started with -nographics opens the window too, but logs an error about its missing graphics device
+            LogAssert.ignoreFailingMessages = SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null;
+        }
 
         [TearDown]
         public void Close()
