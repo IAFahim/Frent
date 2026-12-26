@@ -117,7 +117,7 @@ namespace Frent.Native.Docs.UnitySamples
             Assert.AreEqual(0.5f, world.GetComponent<Velocity>(entity).X);
 
             #region chunk-job-use
-            var sum = new SumX { PositionType = ComponentType<Position>.Value };
+            var sum = new SumX();
             sum.RunByRef(movers, ComponentAccess.Read<Position>());    // one copy of the job sees every chunk in order
             float total = sum.Sum;
             #endregion
@@ -140,6 +140,10 @@ namespace Frent.Native.Docs.UnitySamples
             new Drift { DeltaTime = 1f }.ScheduleParallel(movers, movers.GetDependency());   // runs after StopOne
             #endregion
             Assert.AreEqual(0f, world.GetComponent<Position>(target).X);
+
+            int before = world.EntityCount;
+            Waves.Spawn(ref world, ref movers, 100, 1f);
+            Assert.AreEqual(before + 100, world.EntityCount);
             world.Dispose();
         }
     }

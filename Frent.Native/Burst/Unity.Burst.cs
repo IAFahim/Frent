@@ -6,11 +6,6 @@ using System.Runtime.InteropServices;
 
 namespace Unity.Burst
 {
-    [AttributeUsage(AttributeTargets.Method | AttributeTargets.Property)]
-    public class BurstDiscardAttribute : Attribute
-    {
-    }
-
     public readonly unsafe struct SharedStatic<T> where T : struct
     {
         private readonly void* _data;

@@ -222,13 +222,16 @@ namespace Frent.Native.UnityBridge
 
             PendingJob pending = default;
             FrentJobSafetySlots slots = default;
-            slots.WorldStructure.m_Safety = safety->Structure;
-            FrentAccessToken* reads = &slots.Read0;
-            FrentAccessToken* writes = &slots.Write0;
+            // through pointers: Burst refuses a store to a field that has [ReadOnly]
+            FrentAccessToken* structure = (FrentAccessToken*)&slots;
+            FrentAccessToken* exclusiveUse = structure + 1;
+            FrentAccessToken* reads = structure + 2;
+            FrentAccessToken* writes = reads + MaxReadTypes;
+            structure->m_Safety = safety->Structure;
             int usedWrites;
             if (exclusive)
             {
-                slots.WorldExclusive.m_Safety = safety->Structure;
+                exclusiveUse->m_Safety = safety->Structure;
                 writes[0].m_Safety = safety->Exclusive;
                 for (int i = 0; i < MaxReadTypes; i++)
                     reads[i].m_Safety = safety->Structure;
@@ -236,7 +239,7 @@ namespace Frent.Native.UnityBridge
             }
             else
             {
-                slots.WorldExclusive.m_Safety = safety->Exclusive;
+                exclusiveUse->m_Safety = safety->Exclusive;
                 for (int i = 0; i < MaxReadTypes; i++)
                     reads[i].m_Safety = i < access.ReadCount ? safety->GetOrCreateTypeHandle(access.GetRead(i)) : safety->Structure;
                 usedWrites = access.WriteCount;

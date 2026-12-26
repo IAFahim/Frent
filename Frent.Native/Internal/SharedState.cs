@@ -192,3 +192,12 @@ namespace Frent.Native
     internal sealed class ManagedOnlyAttribute : Attribute { }
 #endif
 }
+
+#if FRENT_BURST
+namespace Unity.Burst
+{
+    /// <summary>Burst knows this attribute by its name. Unity's own is in an assembly that this one would otherwise need.</summary>
+    [AttributeUsage(AttributeTargets.Method)]
+    internal sealed class BurstDiscardAttribute : Attribute { }
+}
+#endif

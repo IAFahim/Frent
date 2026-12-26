@@ -149,7 +149,7 @@ namespace Frent.Native.UnityBridge
     sealed unsafe class FrentJobHost : HostJobSystem
     {
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        delegate void CompleteDelegate(NativeWorld* world, ComponentAccess* access);
+        internal delegate void CompleteDelegate(NativeWorld* world, ComponentAccess* access);
 
         // Worlds and their jobs outlive a play session (an edit-mode tool may own one), and each world removes itself.
         [global::Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
@@ -183,7 +183,7 @@ namespace Frent.Native.UnityBridge
 
         [BurstCompile]
         [MonoPInvokeCallback(typeof(CompleteDelegate))]
-        static void CompleteFromBurst(NativeWorld* world, ComponentAccess* access) => FrentWorldJobs.Complete(in *world, in *access);
+        internal static void CompleteFromBurst(NativeWorld* world, ComponentAccess* access) => FrentWorldJobs.Complete(in *world, in *access);
 
         protected override void Complete(NativeWorld world, in ComponentAccess access)
         {

@@ -136,7 +136,7 @@ namespace Frent.Native.Generator
                 Line(2, "// " + systems[i].Replace("global::", ""));
                 Line(2, "[global::Unity.Burst.BurstCompile]");
                 Line(2, $"[global::AOT.MonoPInvokeCallback(typeof({bridge}FrentSystemUpdate))]");
-                Line(2, $"private static void Update{i}(void* system, {bridge}FrentSystemContext* context, global::Unity.Jobs.JobHandle* jobs)");
+                Line(2, $"internal static void Update{i}(void* system, {bridge}FrentSystemContext* context, global::Unity.Jobs.JobHandle* jobs)");
                 Line(3, $"=> *jobs = (({systems[i]}*)system)->OnUpdate(ref *context);");
             }
             Line(1, "}");

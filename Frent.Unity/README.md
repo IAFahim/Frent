@@ -10,37 +10,37 @@ API.
 
 ## Install
 
-The packages need Unity 7. `com.frent.native` works with or without the Entities package.
+The packages need Unity 7. `com.frent.native` works with or without the Entities package. Add it to
+`Packages/manifest.json` from its Git link (`testables` shows its tests in the Test Runner):
 
-1. Build the DLLs into the packages (needs a .NET 8 or newer SDK):
+```json
+{
+  "dependencies": {
+    "com.frent.native": "https://github.com/IAFahim/Frent.git?path=/Frent.Unity/com.frent.native"
+  },
+  "testables": [ "com.frent.native" ]
+}
+```
 
-   ```sh
-   Frent.Unity/build-plugins.sh native   # Frent.Native.dll and its source generator, for com.frent.native
-   Frent.Unity/build-plugins.sh views    # Frent.dll and its dependencies, for com.frent.views
-   ```
+Its DLLs are in the repository. After a change to `Frent.Native` or `Frent.Native.Generator`, build them again (needs a
+.NET 8 or newer SDK) and commit them with their stamps; CI checks that they match the sources:
 
-   `CONFIG=Debug` builds Frent.Native with its own bounds and liveness checks. `clean` deletes the copied DLLs.
+```sh
+Frent.Unity/build-plugins.sh native           # Frent.Native.dll and its source generator
+Frent.Unity/build-plugins.sh --check native   # builds nothing: do the DLLs match the sources?
+```
 
-2. Add the package to `Packages/manifest.json`. `testables` shows its tests in the Test Runner.
+`CONFIG=Debug` builds Frent.Native with its own bounds and liveness checks. `clean` deletes the copied DLLs.
 
-   ```json
-   {
-     "dependencies": {
-       "com.frent.native": "file:/absolute/path/to/Frent/Frent.Unity/com.frent.native"
-     },
-     "testables": [ "com.frent.native" ]
-   }
-   ```
-
-A Git URL does not work yet: the DLLs are not in the repository, and a Git install cannot build them.
+`com.frent.views` has no DLLs in the repository: run `Frent.Unity/build-plugins.sh views` and add it with a `file:` path.
 
 ## Layout
 
 ```
 com.frent.native/
   Runtime/             job wrappers and verbs, worlds, systems, safety checks (Frent.Native.Unity)
-  Runtime/Plugins/     Frent.Native.dll, from build-plugins.sh
-  Runtime/Analyzers/   the source generator, from build-plugins.sh
+  Runtime/Plugins/     Frent.Native.dll and its stamp, from build-plugins.sh
+  Runtime/Analyzers/   the source generator and its stamp, from build-plugins.sh
   Entities/            Frent worlds inside ECS worlds, compiled only when the Entities package is installed
   Editor/              the Frent Worlds window and the Inspector of a Frent World component
   Tests/               Editor, Runtime (Play mode) and Entities tests

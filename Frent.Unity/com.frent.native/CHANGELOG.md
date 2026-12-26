@@ -19,8 +19,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Per-entity jobs with four to six components, and typed chunk jobs.
 - Per-entity jobs skip disabled rows, and every job skips chunks that the query's change filter rejects.
 - Lookup fields of a job count as access to their component type.
+- Burst code on the main thread, for example a `[BurstCompile]` `ISystem.OnUpdate`: it starts every kind of job, builds
+  queries, changes a world's structure, and plays command buffers back. `ComponentType<T>.Value` and the command buffer calls
+  without a `ComponentType` work in Burst code, in jobs too. The source generator registers the component types that your
+  code names when the project loads.
+- `FrentSystemGroup` runs a system's `OnUpdate` as Burst code when it has `[BurstCompile]`.
+- `EndSimulationFrentCommandBufferSystem.Singleton`, for command buffers in Burst-compiled ECS systems.
+- Installs from a Git URL: `Frent.Native.dll` and the source generator are in the repository, each with a stamp that
+  `build-plugins.sh --check native` compares with the sources.
 - Warnings for code that compiles but would not run as Burst code: FNU001 (.NET threads), FNU002 (Unity cannot find the
-  job), FNU003 (a managed static read in a job).
+  job).
 - Window > Entities > Frent Worlds, an Inspector for `FrentWorldBehaviour`, and Profiler markers for systems.
 - `FrentWorlds.Create` and `FrentWorlds.All`.
 - With the Entities package: `world.GetOrCreateFrentWorld()`, `FrentWorldSingleton`,
@@ -31,7 +39,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   results stay the same. On one thread at 10,000 entities in a Unity 7 IL2CPP player, 29 of 32 test jobs are 1.4 to 5
   times as fast and none is slower. Generated code registers the loops (`BurstForEachKernels`, `IForEachKernel`,
   `ForEachKernelJob`). With Burst off, `Execute` runs.
-- `.meta` files for the package's assets, written by Unity 7000.0.0a23 (the DLLs and their `.meta` files stay out of git).
+- `.meta` files for the package's assets, written by Unity 7000.0.0a23.
 - `FrentJobBatching` (`BatchesPerWorker`, default 4; `ChunksPerBatch`, default 0 = derived): the parallel wrappers
   (`ChunkJobParallel`, `ForEachJob`, `ForEachWithEntityJob`) run one batch of consecutive chunks per parallel-for index,
   about 4 batches per job thread, instead of one 16 KiB chunk per index (about 1,700 work items at 1M 24-byte

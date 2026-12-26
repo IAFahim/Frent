@@ -65,12 +65,11 @@ namespace Frent.Native.Docs.UnitySamples
     #region chunk-job
     public unsafe struct SumX : IChunkJob
     {
-        public ComponentType PositionType;   // read on the main thread
         public float Sum;
 
         public void Execute(in ChunkView chunk, int chunkIndexInQuery)
         {
-            Position* p = chunk.GetComponents<Position>(PositionType);
+            Position* p = chunk.GetComponents<Position>(ComponentType<Position>.Value);
             for (int row = 0; row < chunk.Count; row++)
                 Sum += p[row].X;
         }

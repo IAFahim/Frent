@@ -8,6 +8,7 @@
 - [When jobs are done](#when-jobs-are-done)
 - [Systems](#systems)
 - [Beside Unity's Entities](#beside-unitys-entities)
+- [Burst code on the main thread](#burst-code-on-the-main-thread)
 - [Frent worlds in the Editor](#frent-worlds-in-the-editor)
 - [Rules for job structs](#rules-for-job-structs)
 - [Job safety in the Editor](#job-safety-in-the-editor)
@@ -135,12 +136,11 @@ new Damp { Factor = 0.5f }.ScheduleParallel(movers);       // an IForEach job: n
 ```csharp
 public unsafe struct SumX : IChunkJob
 {
-    public ComponentType PositionType;   // read on the main thread
     public float Sum;
 
     public void Execute(in ChunkView chunk, int chunkIndexInQuery)
     {
-        Position* p = chunk.GetComponents<Position>(PositionType);
+        Position* p = chunk.GetComponents<Position>(ComponentType<Position>.Value);
         for (int row = 0; row < chunk.Count; row++)
             Sum += p[row].X;
     }
@@ -149,7 +149,7 @@ public unsafe struct SumX : IChunkJob
 
 <!-- snippet: ../UnitySamples/UnitySampleTests.cs#chunk-job-use -->
 ```csharp
-var sum = new SumX { PositionType = ComponentType<Position>.Value };
+var sum = new SumX();
 sum.RunByRef(movers, ComponentAccess.Read<Position>());    // one copy of the job sees every chunk in order
 float total = sum.Sum;
 ```
@@ -217,6 +217,7 @@ public struct MoveSystem : IFrentJobSystem
 
     public void OnCreate(ref FrentSystemContext c) => movers = Drift.CreateQuery(c.World);
 
+    [BurstCompile]
     public JobHandle OnUpdate(ref FrentSystemContext c)
         => new Drift { DeltaTime = c.DeltaTime }.ScheduleParallel(movers, c.Dependency);
 
@@ -229,6 +230,7 @@ public struct AgeSystem : IFrentJobSystem
 
     public void OnCreate(ref FrentSystemContext c) => aging = CountDown.CreateQuery(c.World);
 
+    [BurstCompile]
     public JobHandle OnUpdate(ref FrentSystemContext c)
         => new CountDown { DeltaTime = c.DeltaTime }.ScheduleParallel(aging, c.Dependency);
 
@@ -241,6 +243,7 @@ public struct DespawnSystem : IFrentJobSystem
 
     public void OnCreate(ref FrentSystemContext c) => expiring = DestroyExpired.CreateQuery(c.World);
 
+    [BurstCompile]
     public JobHandle OnUpdate(ref FrentSystemContext c)
         => new DestroyExpired { Commands = c.CommandBuffer.AsParallelWriter() }.ScheduleParallel(expiring, c.Dependency);
 
@@ -309,13 +312,14 @@ using NativeWorld = Frent.Native.NativeWorld;
 
 <!-- snippet: ../../Frent.Unity/com.frent.native/Tests/Entities/FrentEntitiesTests.cs#ecs-system -->
 ```csharp
-[DisableAutoCreation]
+[DisableAutoCreation, Unity.Burst.BurstCompile]
 public partial struct SpinUpSystem : ISystem
 {
     NativeQuery spinning;
 
     public void OnCreate(ref SystemState state) => spinning = state.World.GetOrCreateFrentWorld().Query().With<Spin>().Build();
 
+    [Unity.Burst.BurstCompile]
     public void OnUpdate(ref SystemState state)
     {
         SystemAPI.GetSingletonRW<FrentWorldSingleton>();
@@ -326,14 +330,50 @@ public partial struct SpinUpSystem : ISystem
 
 - `SystemAPI.GetSingletonRW<FrentWorldSingleton>()` (or `GetSingleton` to only read) puts the Frent jobs of the systems
   before this one into `state.Dependency`, and yours into the next one's.
-- `world.CreateEndSimulationFrentCommandBuffer()` gives a Frent command buffer that plays back at the end of the
-  simulation group, as Unity's `EndSimulationEntityCommandBufferSystem` does.
-- An `OnUpdate` that schedules Frent jobs cannot have `[BurstCompile]` itself. The jobs are Burst code either way.
+- `SystemAPI.GetSingleton<EndSimulationFrentCommandBufferSystem.Singleton>().CreateCommandBuffer()` gives a Frent command
+  buffer that plays back at the end of the simulation group, as Unity's `EndSimulationEntityCommandBufferSystem` does.
+  Managed code can also call `world.CreateEndSimulationFrentCommandBuffer()`.
+- `OnUpdate` can have `[BurstCompile]`, as above. `OnCreate` cannot when it calls `GetOrCreateFrentWorld()`, because an ECS
+  `World` is a managed object.
 - Both libraries have an `Entity`, an `IJobEntity`, an `EntityCommandBuffer` and more. Use aliases, as above. Both kinds of
   `IJobEntity` can live in one assembly.
 - An entity belongs to one library. To link the two, keep a `Frent.Native.Entity` in a component of the ECS entity.
 - Your own components can use `Unity.Mathematics` types directly. For Frent's transforms, `ToUnity()` and `ToFrent()`
   convert `float3`, `quaternion`, `float4x4` and `LocalTransform`.
+
+## Burst code on the main thread
+
+A `[BurstCompile]` method can use a Frent world as managed code does. It can start every kind of job, build queries, loop
+over chunks, read and write components, change the structure, and record and play back command buffers. The world still
+waits for the jobs in the way. This covers a `[BurstCompile]` `ISystem.OnUpdate`, `IFrentJobSystem.OnUpdate` and static
+method:
+
+<!-- snippet: ../UnitySamples/Systems.cs#burst-main-thread -->
+```csharp
+[BurstCompile]
+public static class Waves
+{
+    [BurstCompile]
+    public static void Spawn(ref NativeWorld world, ref NativeQuery movers, int count, float seconds)
+    {
+        new Drift { DeltaTime = seconds }.ScheduleParallel(movers);
+        for (int i = 0; i < count; i++)                 // the first one waits for the job
+            world.CreateEntity(new Position { X = i }, new Velocity { X = 1 });
+    }
+}
+```
+
+A few things need managed code, because Unity gives Burst no way to do them:
+
+- **Making and disposing a world.** Unity's own `World` is managed too.
+- **Meeting a component type for the first time.** The type gets its number from reflection. The source generator therefore
+  registers every type that your code names in a Frent call when the project loads. If Burst code still meets an unknown type
+  (you only named it in a generic method of your own), it throws and says so; read `ComponentType<T>.Value` once in managed code.
+- **Frent's loops on .NET threads** (`query.ForEach`, `query.ScheduleParallel(job)`, `SystemScheduler`), saving and
+  loading worlds. Use the job's own verbs.
+
+An error in Burst code has a shorter message, without the name of the type or entity, and in a player it ends the
+program. That is Burst's rule for every exception.
 
 ## Frent worlds in the Editor
 
@@ -348,8 +388,6 @@ names another entity to go there. A Frent World component shows its entities and
 These are Unity's own rules for Burst jobs, with Frent's names:
 
 - A job struct must be `unmanaged`, and internal or public. An assembly that declares jobs needs *Allow 'unsafe' code*.
-- Read `ComponentType<T>.Value` on the main thread and keep it in a field. In a job, use the
-  `EntityCommandBuffer.ParallelWriter` calls that take a `ComponentType`.
 - Use the chunk index as the sort key of every `ParallelWriter` call, so that playback does not depend on the number of
   workers.
 - `ScheduleParallel` gives each chunk its own copy of the job struct. `Schedule` and `Run` use one copy for all of them.
@@ -360,7 +398,6 @@ These are Unity's own rules for Burst jobs, with Frent's names:
 |---|---|
 | FNU001 | the call runs on .NET threads (`query.ScheduleParallel(job)`, `SystemScheduler`, ...), so neither Burst nor the Profiler sees it; use the job's own verb |
 | FNU002 | Unity cannot find the job: it is private, or a version of a generic job that no line registers |
-| FNU003 | the job reads a managed static, such as `ComponentType<T>.Value`; keep it in a field |
 
 ## Job safety in the Editor
 
@@ -386,9 +423,9 @@ Those blocks do not show in Unity's memory profiler; `NativeAllocator.DefaultLiv
 
 ## The source generator
 
-`build-plugins.sh native` builds `Frent.Native.Generator.dll` into the package's `Runtime/Analyzers`. Unity runs it for
-every assembly that references `Frent.Native.Unity`, `Assembly-CSharp` included. It writes the verbs and registration
-lines above, the chunk loop of each `IJobEntity`, [a faster loop](performance.md#in-unity) for `IForEach` jobs that use
+`Frent.Native.Generator.dll` is in the package's `Runtime/Analyzers`. Unity runs it for every assembly that references
+`Frent.Native.Unity`, `Assembly-CSharp` included. It writes the verbs and registration lines above, the component types
+that Burst code may look up, the chunk loop of each `IJobEntity`, [a faster loop](performance.md#in-unity) for `IForEach` jobs that use
 `float3` or have an `if` (their fields must be public), and the warnings. With Burst switched off your own `Execute`
 runs, so breakpoints in it work.
 
