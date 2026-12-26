@@ -1,6 +1,7 @@
 ﻿using Frent.Core;
 using Frent.Systems;
 using Frent.Tests.Helpers;
+using Frent.Tests.SparseComponents;
 using System.Runtime.CompilerServices;
 using static NUnit.Framework.Assert;
 
@@ -218,6 +219,42 @@ internal class WorldTests
         }
 
         That(newEntities.All(e => e.Get<int>() == 42 && e.Get<float>() == 42));
+    }
+
+    [Test]
+    public void EnsureCapacity_DuringSystem_KeepsCreatedEntities()
+    {
+        using World world = new();
+        world.Create(1);
+        world.Create(new Struct1(1));
+
+        Entity e1 = default, e2 = default;
+        foreach (Entity _ in world.Query<Struct1>().EnumerateWithEntities())
+        {
+            e1 = world.Create(2);
+            world.EnsureCapacity(EntityType.EntityTypeOf([Component<int>.ID], []), 8);
+            e2 = world.Create(3);
+        }
+
+        That(e1.Get<int>(), Is.EqualTo(2));
+        That(e2.Get<int>(), Is.EqualTo(3));
+    }
+
+    [Test]
+    public void CreateEmpty_DuringSystem_KeepsSparseEntity()
+    {
+        using World world = new();
+        world.EnsureCapacity(EntityType.EntityTypeOf([], []), 8);
+        world.Create(new Struct1(1));
+
+        foreach (Entity _ in world.Query<Struct1>().EnumerateWithEntities())
+        {
+            world.Create(new SimpleSparseComponent(1));
+            world.Create();
+        }
+
+        That(world.Query<SimpleSparseComponent>().EntityCount(), Is.EqualTo(1));
+        That(world.CreateQuery().Without<SimpleSparseComponent>().Build().EntityCount(), Is.EqualTo(2));
     }
 
 

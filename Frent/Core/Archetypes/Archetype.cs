@@ -97,17 +97,10 @@ internal sealed partial class Archetype
         if (deferredCreationArchetype.DeferredEntityCount == 0)
             world.DeferredCreationArchetypes.Push(new(this, deferredCreationArchetype, EntityCount));
 
-        int pending = deferredCreationArchetype.DeferredEntityCount++;
-        if (this == world.DefaultArchetype)
-        {
-            inserted = deferredCreationArchetype;
-            return ref CreateDeferredEntityLocationTempBuffers(deferredCreationArchetype, pending, ref entityLocation, out writeStorage);
-        }
+        int futureSlot = NextComponentIndex + deferredCreationArchetype.DeferredEntityCount++;
 
-        int futureSlot = NextComponentIndex + pending;
-
-        int spillStart = deferredCreationArchetype._deferredSpillStart;
-        if (spillStart == 0 && futureSlot < _entities.Length)
+        // world.Create() adds to the default archetype right away, so its deferred rows can't be placed in advance
+        if (futureSlot < _entities.Length && deferredCreationArchetype._deferredSpillCount == 0 && this != world.DefaultArchetype)
         {//hot path: we have space and can directly place into existing array
             writeStorage = Components;
             entityLocation.Index = futureSlot;
@@ -117,23 +110,19 @@ internal sealed partial class Archetype
             return ref _entities.UnsafeArrayIndex(futureSlot);
         }
 
-        if (spillStart == 0)
-            deferredCreationArchetype._deferredSpillStart = spillStart = futureSlot;
-
         inserted = deferredCreationArchetype;
-        return ref CreateDeferredEntityLocationTempBuffers(deferredCreationArchetype, futureSlot - spillStart, ref entityLocation, out writeStorage);
+        return ref CreateDeferredEntityLocationTempBuffers(deferredCreationArchetype, ref entityLocation, out writeStorage);
     }
 
     // Only to be called by CreateDeferredEntityLocation
     // Allow the jit to inline that method more easily
-    private ref EntityIDOnly CreateDeferredEntityLocationTempBuffers(Archetype deferredCreationArchetype, int temporarySlot, scoped ref EntityLocation entityLocation, out ComponentStorageRecord[] writeStorage)
+    private ref EntityIDOnly CreateDeferredEntityLocationTempBuffers(Archetype deferredCreationArchetype, scoped ref EntityLocation entityLocation, out ComponentStorageRecord[] writeStorage)
     {
         //we need to place into temp buffers
-        entityLocation.Index = temporarySlot;
+        entityLocation.Index = deferredCreationArchetype._deferredSpillCount++;
         entityLocation.Archetype = deferredCreationArchetype;
         entityLocation.Flags = default;
 
-        Debug.Assert(entityLocation.Index >= 0);
         if (entityLocation.Index >= deferredCreationArchetype._entities.Length)
         {
             deferredCreationArchetype.ResizeCreateComponentBuffers();
@@ -161,24 +150,25 @@ internal sealed partial class Archetype
         Debug.Assert(deferredCreationArchetype._archetypeID == _archetypeID);
         Debug.Assert(deferredCreationArchetype.DeferredEntityCount != 0);
         Debug.Assert(deferredCreationArchetype._worldLinkIDs.Length == 0);
+        int spillCount = deferredCreationArchetype._deferredSpillCount;
         int previousComponentCount = NextComponentIndex;
-        int totalCount = previousComponentCount + deferredCreationArchetype.DeferredEntityCount;
-        int spillStart = deferredCreationArchetype._deferredSpillStart;
-        int spillCount = spillStart == 0 ? 0 : totalCount - spillStart;
-        if (this == world.DefaultArchetype)
-        {
-            spillStart = previousComponentCount;
-            spillCount = deferredCreationArchetype.DeferredEntityCount;
-        }
+
         if (spillCount > 0)
-        {
-            if (totalCount > _entities.Length)
-                Resize((int)BitOperations.RoundUpToPowerOf2((uint)totalCount));
+        {//components overflowed into temp storage
+
+            int totalCapacityRequired = previousComponentCount + deferredCreationArchetype.DeferredEntityCount;
+            int spillStart = totalCapacityRequired - spillCount;
+
+            if (totalCapacityRequired > _entities.Length)
+                Resize((int)BitOperations.RoundUpToPowerOf2((uint)totalCapacityRequired));
 
             var destination = Components;
             var source = deferredCreationArchetype.Components;
             for (int i = 1; i < destination.Length; i++)
+            {
                 Array.Copy(source[i].Buffer, 0, destination[i].Buffer, spillStart, spillCount);
+                Array.Clear(source[i].Buffer, 0, spillCount);
+            }
 
             deferredCreationArchetype._entities
                 .AsSpan(0, spillCount)
@@ -187,19 +177,20 @@ internal sealed partial class Archetype
             int srcLen = deferredCreationArchetype._sparseBits.Length;
             int numBitsetsToCopy = Math.Min(spillCount, srcLen);
 
-            int copiedEnd = spillStart + numBitsetsToCopy;
-            if (numBitsetsToCopy != 0)
-            {
-                if (_sparseBits.Length < copiedEnd)
-                    Array.Resize(ref _sparseBits, copiedEnd);
-                deferredCreationArchetype._sparseBits.AsSpan(0, numBitsetsToCopy)
-                    .CopyTo(_sparseBits.AsSpan(spillStart));
-            }
-            if (copiedEnd < _sparseBits.Length)
-                _sparseBits.AsSpan(copiedEnd, Math.Min(_sparseBits.Length, totalCount) - copiedEnd).Clear();
+            // allocate just enough for bitsets
+            Array.Resize(
+                ref _sparseBits,
+                Math.Max(_sparseBits.Length, spillStart + numBitsetsToCopy)
+            );
+
+            deferredCreationArchetype._sparseBits.AsSpan(0, numBitsetsToCopy)
+                .CopyTo(_sparseBits.AsSpan(spillStart));
+            _sparseBits.AsSpan(spillStart + numBitsetsToCopy).Clear();
+
+            deferredCreationArchetype._deferredSpillCount = 0;
         }
 
-        NextComponentIndex = totalCount;
+        NextComponentIndex += deferredCreationArchetype.DeferredEntityCount;
 
         var entities = _entities;
         var table = world.EntityTable._buffer;
@@ -210,13 +201,6 @@ internal sealed partial class Archetype
             entityLocationToResolve.Index = i;
         }
 
-        if (spillCount > 0)
-        {
-            foreach (var component in deferredCreationArchetype.Components.AsSpan(1))
-                component.BufferManager.ClearCopiedReferences(component.Buffer, spillCount);
-        }
-
-        deferredCreationArchetype._deferredSpillStart = 0;
         deferredCreationArchetype.DeferredEntityCount = 0;
     }
 

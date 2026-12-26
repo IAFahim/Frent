@@ -46,7 +46,6 @@ internal abstract class ComponentBufferManager
     /// Resizes internal buffer to the specified size. Does not call the destroyer.
     /// </summary>
     internal abstract void ResizeBuffer(ref Array buffer, int size);
-    internal abstract void ClearCopiedReferences(Array buffer, int count);
     /// <summary>
     /// Only copies component. Initer and Destroyer not called.
     /// </summary>
@@ -108,12 +107,6 @@ internal sealed class ComponentBufferManager<TComponent> : ComponentBufferManage
         //TODO: return to pool here
     }
     //TODO: pool
-    internal sealed override void ClearCopiedReferences(Array buffer, int count)
-    {
-        if (RuntimeHelpers.IsReferenceOrContainsReferences<TComponent>())
-            Array.Clear(buffer, 0, count);
-    }
-
     internal sealed override void ResizeBuffer(ref Array buffer, int size)
     {
 #if DEBUG
