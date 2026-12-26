@@ -477,7 +477,7 @@ namespace Frent.Native
             int words = 1;
             for (int i = 0; i < count; i++) if (list[i]->MaskWords > words) words = list[i]->MaskWords;
             ulong* onStack = stackalloc ulong[64];
-            ulong* mask = words <= 64 ? onStack : (ulong*)RawMem.Alloc((long)words * sizeof(ulong));
+            ulong* mask = words <= 64 ? onStack : (ulong*)Mem.Alloc(w->Allocator, (long)words * sizeof(ulong));
             try
             {
                 Mem.Clear(mask, (long)words * sizeof(ulong));
@@ -491,7 +491,7 @@ namespace Frent.Native
             }
             finally
             {
-                if (words > 64) RawMem.Free(mask);
+                if (words > 64) Mem.Free(w->Allocator, mask, (long)words * sizeof(ulong));
             }
         }
 
@@ -507,7 +507,7 @@ namespace Frent.Native
             for (int i = 0; i < w->ArchetypeCount; i++)
                 if (w->Archetypes[i]->MaskWords > words) words = w->Archetypes[i]->MaskWords;
             ulong* onStack = stackalloc ulong[64];
-            ulong* mask = words <= 64 ? onStack : (ulong*)RawMem.Alloc((long)words * sizeof(ulong));
+            ulong* mask = words <= 64 ? onStack : (ulong*)Mem.Alloc(w->Allocator, (long)words * sizeof(ulong));
             try
             {
                 Mem.Clear(mask, (long)words * sizeof(ulong));
@@ -552,7 +552,7 @@ namespace Frent.Native
             }
             finally
             {
-                if (words > 64) RawMem.Free(mask);
+                if (words > 64) Mem.Free(w->Allocator, mask, (long)words * sizeof(ulong));
             }
         }
 
@@ -574,6 +574,13 @@ namespace Frent.Native
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static bool Has(ulong* mask, int words, int type)
             => (type >> 6) < words && (mask[type >> 6] & (1UL << (type & 63))) != 0;
+
+        [BurstDiscard]
+        private static void WaitForAll(JobHandle* jobs, int count, ref bool managed)
+        {
+            managed = true;
+            for (int i = 0; i < count; i++) JobRunner.Wait(jobs[i]);
+        }
 
         /// <summary>
         /// Completes (waits for, without taking errors) every in-flight job that touches a type in
@@ -607,7 +614,11 @@ namespace Frent.Native
                 }
                 NativeSpinLock.Exit(ref t->Lock);
                 if (n == 0) break;
-                for (int i = 0; i < n; i++) JobRunner.Wait(batch[i]);
+                bool managed = false;
+                WaitForAll(batch, n, ref managed);
+                if (managed) continue;
+                SharedState.CompleteOwnJobs(w, ComponentAccess.Everything);
+                break;
             }
 
             if (Volatile.Read(ref t->RegisterEpoch) == epoch)

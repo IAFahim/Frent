@@ -145,7 +145,7 @@ namespace Frent.Native
     }
 }
 
-#if !NET5_0_OR_GREATER
+#if !NET5_0_OR_GREATER || FRENT_BURST
 namespace AOT
 {
     [System.AttributeUsage(System.AttributeTargets.Method)]

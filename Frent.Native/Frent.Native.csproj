@@ -22,11 +22,24 @@
   <!-- Job-callable safety checks: on in Debug, off in Release (no branches in release hot paths).
        FRENT_NATIVE_CHECKS: bounds, liveness and read-only checks. FRENT_SAFETY: job conflict detection (Internal/JobSafety.cs). -->
   <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
-    <DefineConstants>$(DefineConstants);FRENT_NATIVE_CHECKS;FRENT_SAFETY</DefineConstants>
+    <DefineConstants>$(DefineConstants);FRENT_NATIVE_CHECKS</DefineConstants>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Debug' And '$(FrentBurst)' != 'true'">
+    <DefineConstants>$(DefineConstants);FRENT_SAFETY</DefineConstants>
+  </PropertyGroup>
+
+  <!-- FrentBurst=true is the build for Unity (Frent.Unity/build-plugins.sh): Burst code can also run what the main thread
+       calls. Unity checks its own jobs for conflicts, so FRENT_SAFETY, which is managed code, stays out of it. -->
+  <PropertyGroup Condition="'$(FrentBurst)' == 'true'">
+    <DefineConstants>$(DefineConstants);FRENT_BURST</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(FrentBurst)' == 'true'">
+    <ProjectReference Include="Burst/Unity.Burst.csproj" PrivateAssets="all" />
+  </ItemGroup>
 
   <ItemGroup>
     <None Remove="DESIGN.md;README.md" />
+    <Compile Remove="Burst/**" />
     <InternalsVisibleTo Include="Frent.Native.Tests" />
     <InternalsVisibleTo Include="Frent.Native.Entities" />
     <InternalsVisibleTo Include="Frent.Native.Entities.Tests" />
