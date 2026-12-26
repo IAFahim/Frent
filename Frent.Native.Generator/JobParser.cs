@@ -156,7 +156,8 @@ namespace Frent.Native.Generator
             }
 
             string[] vectorLoop = System.Array.Empty<string>();
-            if (diags.Count == 0 && ForEachKernelGenerator.CanEmit(compilation)) vectorLoop = VectorLoop(compilation, executes[0], parameters, ct);
+            LoopTarget loops = ForEachKernelGenerator.Target(compilation);
+            if (diags.Count == 0 && loops != LoopTarget.None) vectorLoop = VectorLoop(compilation, loops, executes[0], parameters, ct);
 
             // QueryDesc capacity
             var all = new HashSet<string>(withAll);
@@ -180,10 +181,11 @@ namespace Frent.Native.Generator
                 options, hasOptions,
                 diags.ToEquatable(),
                 unsafeDiag,
-                new EquatableArray<string>(vectorLoop));
+                new EquatableArray<string>(vectorLoop),
+                loops == LoopTarget.Burst);
         }
 
-        private static string[] VectorLoop(Compilation compilation, IMethodSymbol execute, List<ParamModel> parameters, CancellationToken ct)
+        private static string[] VectorLoop(Compilation compilation, LoopTarget target, IMethodSymbol execute, List<ParamModel> parameters, CancellationToken ct)
         {
             var columns = new List<IParameterSymbol>();
             for (int i = 0; i < parameters.Count; i++)
@@ -191,8 +193,10 @@ namespace Frent.Native.Generator
             if (columns.Count == 0) return System.Array.Empty<string>();
             try
             {
-                LaneProgram program = LaneEvaluator.Evaluate(compilation, execute, columns, insideJob: true, ct);
-                return LaneEmitter.Emit(program, columns.Select(c => c.Type.ToDisplayString(TypeFormat)).ToArray());
+                LaneProgram program = LaneEvaluator.Evaluate(compilation, execute, columns, insideJob: true, target == LoopTarget.Burst, ct);
+                string[] types = columns.Select(c => c.Type.ToDisplayString(TypeFormat)).ToArray();
+                if (target == LoopTarget.DotNet) return LaneEmitter.Emit(program, types);
+                return program.StopsBurst ? LaneEmitter.EmitBurst(program, types) : System.Array.Empty<string>();
             }
             catch (NotVectorizable)
             {

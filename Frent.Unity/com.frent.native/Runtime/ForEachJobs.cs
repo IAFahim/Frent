@@ -33,7 +33,9 @@ namespace Frent.Native.UnityBridge
         public ComponentType Column1;
         public uint ChangeVersion;
 
-        public void Execute(int batchIndex)
+        public void Execute(int batchIndex) => Execute<NoForEachKernel<TJob, T1>>(batchIndex);
+
+        internal void Execute<TKernel>(int batchIndex) where TKernel : unmanaged, IForEachKernel<TJob, T1>
         {
             int begin = batchIndex * ChunksPerBatch;
             int end = begin + ChunksPerBatch;
@@ -53,15 +55,15 @@ namespace Frent.Native.UnityBridge
                     if (rowCount <= 0)
                         continue;
                     TJob jobForThisChunk = *job;
-                    Rows(ref jobForThisChunk, chunk.GetComponents<T1>(column1), rowCount);
+                    Rows<TKernel>(ref jobForThisChunk, chunk.GetComponents<T1>(column1), rowCount);
                     chunk.MarkChanged(column1, version);
                 }
             }
         }
 
-        static void Rows([NoAlias] ref TJob job, [NoAlias] T1* rows1, int rowCount)
+        static void Rows<TKernel>([NoAlias] ref TJob job, [NoAlias] T1* rows1, int rowCount) where TKernel : unmanaged, IForEachKernel<TJob, T1>
         {
-            for (int row = 0; row < rowCount; row++)
+            for (int row = default(TKernel).Rows(ref job, rows1, rowCount); row < rowCount; row++)
                 job.Execute(ref rows1[row]);
         }
     }
@@ -88,7 +90,9 @@ namespace Frent.Native.UnityBridge
         public ComponentType Column2;
         public uint ChangeVersion;
 
-        public void Execute(int batchIndex)
+        public void Execute(int batchIndex) => Execute<NoForEachKernel<TJob, T1, T2>>(batchIndex);
+
+        internal void Execute<TKernel>(int batchIndex) where TKernel : unmanaged, IForEachKernel<TJob, T1, T2>
         {
             int begin = batchIndex * ChunksPerBatch;
             int end = begin + ChunksPerBatch;
@@ -109,16 +113,16 @@ namespace Frent.Native.UnityBridge
                     if (rowCount <= 0)
                         continue;
                     TJob jobForThisChunk = *job;
-                    Rows(ref jobForThisChunk, chunk.GetComponents<T1>(column1), chunk.GetComponents<T2>(column2), rowCount);
+                    Rows<TKernel>(ref jobForThisChunk, chunk.GetComponents<T1>(column1), chunk.GetComponents<T2>(column2), rowCount);
                     chunk.MarkChanged(column1, version);
                     chunk.MarkChanged(column2, version);
                 }
             }
         }
 
-        static void Rows([NoAlias] ref TJob job, [NoAlias] T1* rows1, [NoAlias] T2* rows2, int rowCount)
+        static void Rows<TKernel>([NoAlias] ref TJob job, [NoAlias] T1* rows1, [NoAlias] T2* rows2, int rowCount) where TKernel : unmanaged, IForEachKernel<TJob, T1, T2>
         {
-            for (int row = 0; row < rowCount; row++)
+            for (int row = default(TKernel).Rows(ref job, rows1, rows2, rowCount); row < rowCount; row++)
                 job.Execute(ref rows1[row], ref rows2[row]);
         }
     }
@@ -147,7 +151,9 @@ namespace Frent.Native.UnityBridge
         public ComponentType Column3;
         public uint ChangeVersion;
 
-        public void Execute(int batchIndex)
+        public void Execute(int batchIndex) => Execute<NoForEachKernel<TJob, T1, T2, T3>>(batchIndex);
+
+        internal void Execute<TKernel>(int batchIndex) where TKernel : unmanaged, IForEachKernel<TJob, T1, T2, T3>
         {
             int begin = batchIndex * ChunksPerBatch;
             int end = begin + ChunksPerBatch;
@@ -169,7 +175,7 @@ namespace Frent.Native.UnityBridge
                     if (rowCount <= 0)
                         continue;
                     TJob jobForThisChunk = *job;
-                    Rows(ref jobForThisChunk, chunk.GetComponents<T1>(column1), chunk.GetComponents<T2>(column2), chunk.GetComponents<T3>(column3), rowCount);
+                    Rows<TKernel>(ref jobForThisChunk, chunk.GetComponents<T1>(column1), chunk.GetComponents<T2>(column2), chunk.GetComponents<T3>(column3), rowCount);
                     chunk.MarkChanged(column1, version);
                     chunk.MarkChanged(column2, version);
                     chunk.MarkChanged(column3, version);
@@ -177,9 +183,9 @@ namespace Frent.Native.UnityBridge
             }
         }
 
-        static void Rows([NoAlias] ref TJob job, [NoAlias] T1* rows1, [NoAlias] T2* rows2, [NoAlias] T3* rows3, int rowCount)
+        static void Rows<TKernel>([NoAlias] ref TJob job, [NoAlias] T1* rows1, [NoAlias] T2* rows2, [NoAlias] T3* rows3, int rowCount) where TKernel : unmanaged, IForEachKernel<TJob, T1, T2, T3>
         {
-            for (int row = 0; row < rowCount; row++)
+            for (int row = default(TKernel).Rows(ref job, rows1, rows2, rows3, rowCount); row < rowCount; row++)
                 job.Execute(ref rows1[row], ref rows2[row], ref rows3[row]);
         }
     }

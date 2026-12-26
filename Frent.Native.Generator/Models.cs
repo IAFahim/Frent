@@ -109,7 +109,7 @@ namespace Frent.Native.Generator
 
     /// <summary>
     /// Everything the emitter needs about one IJobEntity struct. <c>VectorLoop</c> is the body of its vector kernel over the
-    /// component parameters (<see cref="LaneEmitter"/>), or empty.
+    /// component parameters (<see cref="LaneEmitter"/>), or empty; <c>Burst</c> says that it was written for Unity's compiler.
     /// </summary>
     internal sealed record JobModel(
         string Namespace,
@@ -126,7 +126,8 @@ namespace Frent.Native.Generator
         bool HasOptions,
         EquatableArray<DiagnosticInfo> Diagnostics,
         DiagnosticInfo? UnsafeDiagnostic,
-        EquatableArray<string> VectorLoop)
+        EquatableArray<string> VectorLoop,
+        bool Burst)
     {
         public bool HasErrors
         {

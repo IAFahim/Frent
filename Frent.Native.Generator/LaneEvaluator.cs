@@ -12,6 +12,8 @@ namespace Frent.Native.Generator
     /// <summary>What a job's Execute does to one row: the final value of every lane it writes.</summary>
     internal sealed class LaneProgram
     {
+        /// <summary>The body uses vector types or runs parts of itself conditionally: what keeps Burst from vectorizing the row loop itself.</summary>
+        public bool StopsBurst;
         /// <summary>One entry per component parameter, in kernel order; null when the body never touches it.</summary>
         public LaneLayout?[] Layouts = Array.Empty<LaneLayout?>();
         /// <summary>Per component: the value of each lane after Execute, or null when no lane is written.</summary>
@@ -70,6 +72,8 @@ namespace Frent.Native.Generator
         private readonly IMethodSymbol _execute;
         private readonly Dictionary<ISymbol, int> _components = new(SymbolEqualityComparer.Default);
         private readonly bool _insideJob;
+        private readonly bool _burst;
+        private int _conditional; // > 0 while the statements only run for some rows
         private readonly ExprPool _pool = new();
         private readonly LaneProgram _program = new();
         private readonly Dictionary<ILocalSymbol, Place> _refLocals = new(SymbolEqualityComparer.Default);
@@ -77,8 +81,10 @@ namespace Frent.Native.Generator
 
         /// <param name="components">The parameters that are component columns, in kernel order.</param>
         /// <param name="insideJob">The kernel is written inside the job struct, so it can read private fields.</param>
-        private LaneEvaluator(Compilation compilation, IMethodSymbol execute, IReadOnlyList<IParameterSymbol> components, bool insideJob)
+        /// <param name="burst">For a Unity job: Unity's math types and functions, and calls that .NET has no vector form for.</param>
+        private LaneEvaluator(Compilation compilation, IMethodSymbol execute, IReadOnlyList<IParameterSymbol> components, bool insideJob, bool burst)
         {
+            _burst = burst;
             _compilation = compilation;
             _execute = execute;
             _insideJob = insideJob;
@@ -89,7 +95,7 @@ namespace Frent.Native.Generator
         }
 
         /// <summary>The arithmetic of <paramref name="execute"/>. Throws <see cref="NotVectorizable"/> with the reason when there is no vector form.</summary>
-        public static LaneProgram Evaluate(Compilation compilation, IMethodSymbol execute, IReadOnlyList<IParameterSymbol> components, bool insideJob, CancellationToken ct)
+        public static LaneProgram Evaluate(Compilation compilation, IMethodSymbol execute, IReadOnlyList<IParameterSymbol> components, bool insideJob, bool burst, CancellationToken ct)
         {
             if (execute.IsAsync || execute.IsGenericMethod || execute.DeclaringSyntaxReferences.Length != 1) throw new NotVectorizable("Execute has no plain body");
             SyntaxNode node = execute.DeclaringSyntaxReferences[0].GetSyntax(ct);
@@ -98,7 +104,7 @@ namespace Frent.Native.Generator
             IBlockOperation? block = method?.BlockBody ?? method?.ExpressionBody;
             if (block is null) throw new NotVectorizable("Execute has no plain body");
 
-            var e = new LaneEvaluator(compilation, execute, components, insideJob);
+            var e = new LaneEvaluator(compilation, execute, components, insideJob, burst);
             e.Statements(block.Operations, 0, top: true);
 
             LaneProgram p = e._program;
@@ -185,19 +191,25 @@ namespace Frent.Native.Generator
                 _refLocals.Add(v.Symbol, place);
                 return;
             }
-            if (init != null) _state.Locals[v.Symbol] = (Expr[])Value(init.Value).Clone();
+            if (init is null) return;
+            Expr[] value = Value(init.Value);
+            if (value.Length != LanesOf(v.Symbol.Type)) throw Unsupported(v);
+            _state.Locals[v.Symbol] = (Expr[])value.Clone();
         }
 
         private void Branch(IOperation condition, Action whenTrue, Action whenFalse)
         {
             Expr c = Scalar(condition);
             State before = _state;
+            _program.StopsBurst = true;
+            _conditional++;
             _state = before.Clone();
             whenTrue();
             State a = _state;
             _state = before.Clone();
             whenFalse();
             State b = _state;
+            _conditional--;
 
             var merged = new State { Components = new Expr[]?[a.Components.Length] };
             for (int i = 0; i < merged.Components.Length; i++)
@@ -241,8 +253,13 @@ namespace Frent.Native.Generator
             IParameterSymbol p = (IParameterSymbol)_components.First(x => x.Value == component).Key;
             LaneLayout layout = LaneLayout.Of(p.Type) ?? throw new NotVectorizable(Name(p.Type) + " is not all floats, all doubles or all ints");
             if (layout.Lanes > MaxStride) throw new NotVectorizable(Name(p.Type) + " has more than " + MaxStride + " values");
+            if (_burst && HoldsVector(p.Type)) _program.StopsBurst = true;
             return _program.Layouts[component] = layout;
         }
+
+        /// <summary>Burst reads such a component as whole vectors, even where the job only names one value of them.</summary>
+        private static bool HoldsVector(ITypeSymbol type)
+            => UnityMath.IsVector(type) || !LaneLayout.IsElement(type.SpecialType) && type.GetMembers().OfType<IFieldSymbol>().Any(f => !f.IsStatic && HoldsVector(f.Type));
 
         /// <summary>The component or local lanes that <paramref name="op"/> names, or null when it is not such a place.</summary>
         private Place? PlaceOf(IOperation op)
@@ -333,7 +350,13 @@ namespace Frent.Native.Generator
                 case IParameterReferenceOperation or ILocalReferenceOperation or IFieldReferenceOperation:
                     if (JobField(op) is { } field) return field;
                     if (PlaceOf(op) is { } place) return Read(place);
+                    if (_burst && op is IFieldReferenceOperation { Field: { IsStatic: true, Name: "zero" } z } && UnityMath.IsVector(z.ContainingType)) return Zero(op.Type!, op);
                     throw Unsupported(op);
+                case IPropertyReferenceOperation { Instance: { } whole, Arguments.Length: 0 } swizzle when _burst && UnityMath.Swizzle(swizzle.Property) is { } order:
+                {
+                    Expr[] v = Value(whole);
+                    return order.Select(i => v[i]).ToArray();
+                }
                 case IConversionOperation c:
                     return Convert(c);
                 case ISimpleAssignmentOperation { IsRef: false } a:
@@ -381,8 +404,11 @@ namespace Frent.Native.Generator
                     Expr condition = Scalar(c.Condition);
                     RequirePure(c.WhenTrue);
                     RequirePure(whenFalse);
-                            Expr[] a = Value(c.WhenTrue), b = Value(whenFalse);
-                            return Merge(condition, a, b);
+                    _program.StopsBurst = true;
+                    _conditional++;
+                    Expr[] a = Value(c.WhenTrue), b = Value(whenFalse);
+                    _conditional--;
+                    return Merge(condition, a, b);
                 }
                 case IInvocationOperation call:
                     return Call(call);
@@ -422,12 +448,12 @@ namespace Frent.Native.Generator
             {
                 if (f.IsVolatile) throw Unsupported(op);
                 if (_insideJob || _compilation.IsSymbolAccessibleWithin(f, _compilation.Assembly)) text += "." + Escape(f.Name);
-                else if (ReferenceEquals(f, first) && _compilation.IsSymbolAccessibleWithin(f.Type, _compilation.Assembly))
+                else if (!_burst && ReferenceEquals(f, first) && _compilation.IsSymbolAccessibleWithin(f.Type, _compilation.Assembly))
                 {
                     _program.PrivateFields[f.Name] = f.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
                     text = AccessorName(f.Name) + "(ref job)";
                 }
-                else throw new NotVectorizable("the generated code cannot reach the field '" + f.Name + "'");
+                else throw new NotVectorizable("the generated code cannot reach the field '" + f.Name + "'" + (_burst ? " (make it public)" : ""));
             }
 
             ITypeSymbol type = ((IFieldReferenceOperation)op).Field.Type;
@@ -463,10 +489,21 @@ namespace Frent.Native.Generator
 
         private Expr[] Convert(IConversionOperation c)
         {
-            if (c.OperatorMethod != null || c.IsTryCast || c.Type is null || c.Operand.Type is null) throw Unsupported(c);
+            if (c.IsTryCast || c.Type is null || c.Operand.Type is null) throw Unsupported(c);
             Expr[] v = Value(c.Operand);
+            if (c.OperatorMethod != null)
+            {
+                // Unity: `float3 v = 1f` sets every value, and Vector3 and float3 convert into each other value by value
+                if (!_burst || LaneLayout.Of(c.Type) is not { } layout || !IsVector(c.Type) || v[0].Type != layout.Element) throw Unsupported(c);
+                _program.StopsBurst = true;
+                if (v.Length == layout.Lanes && IsVector(c.Operand.Type)) return v;
+                if (v.Length == 1 && LaneLayout.IsElement(c.Operand.Type.SpecialType)) return Enumerable.Repeat(v[0], layout.Lanes).ToArray();
+                throw Unsupported(c);
+            }
             if (SymbolEqualityComparer.Default.Equals(c.Type, c.Operand.Type)) return v;
             SpecialType to = c.Type.SpecialType;
+            if (_burst && v.Length == 1 && !v[0].IsUniform && LaneLayout.IsElement(v[0].Type) && IsFloating(to))
+                return One(_pool.Op("(" + Keyword(to) + ")", to, v[0]));
             if (v.Length == 1 && v[0].IsUniform && IsScalar(to) && IsScalar(v[0].Type) && to != SpecialType.System_Boolean)
             {
                 CheckOverflow(c.IsChecked, c.Type, c);
@@ -482,7 +519,8 @@ namespace Frent.Native.Generator
             if (u.OperatorMethod != null)
             {
                 // System.Numerics negates as 0 - x on some runtimes, which keeps +0 where the sign flip gives -0
-                if (u.OperatorKind != UnaryOperatorKind.Minus || !IsFrentVector(u.OperatorMethod.ContainingType)) throw Unsupported(u);
+                if (u.OperatorKind != UnaryOperatorKind.Minus || !(IsFrentVector(u.OperatorMethod.ContainingType) || _burst && IsVector(u.OperatorMethod.ContainingType))) throw Unsupported(u);
+                _program.StopsBurst = true;
                 return v.Select(x => Negate(x)).ToArray();
             }
             switch (u.OperatorKind)
@@ -530,11 +568,18 @@ namespace Frent.Native.Generator
             if (method != null)
             {
                 // vector types: + - * / work value by value, and a scalar side goes to every value
-                if (symbol is not ("+" or "-" or "*" or "/") || !IsVector(method.ContainingType) || !IsVector(type)) throw Unsupported(op);
+                bool compared = _burst && symbol is "<" or "<=" or ">" or ">=" or "==" or "!=" && UnityMath.IsVector(method.ContainingType) && UnityMath.IsBools(type);
+                if (!compared && (symbol is not ("+" or "-" or "*" or "/") || !IsVector(method.ContainingType) || !IsVector(type))) throw Unsupported(op);
                 int n = Math.Max(left.Length, right.Length);
                 if ((left.Length != n && left.Length != 1) || (right.Length != n && right.Length != 1)) throw Unsupported(op);
+                if (symbol == "/" && !IsFloating(left[0].Type)) throw new NotVectorizable("it divides integers");
+                _program.StopsBurst = true;
                 var r = new Expr[n];
-                for (int i = 0; i < n; i++) r[i] = Arithmetic(symbol, left[left.Length == 1 ? 0 : i], right[right.Length == 1 ? 0 : i]);
+                for (int i = 0; i < n; i++)
+                {
+                    Expr x = left[left.Length == 1 ? 0 : i], y = right[right.Length == 1 ? 0 : i];
+                    r[i] = compared ? Compare(symbol, x, y) : Arithmetic(symbol, x, y);
+                }
                 return r;
             }
 
@@ -560,6 +605,13 @@ namespace Frent.Native.Generator
             return One(Arithmetic(symbol, a, b));
         }
 
+        private Expr Compare(string symbol, Expr a, Expr b)
+        {
+            if (a.Type != b.Type) throw new NotVectorizable("it mixes number types");
+            return a.IsUniform && b.IsUniform ? _pool.Uniform("(" + a.Text + " " + symbol + " " + b.Text + ")", SpecialType.System_Boolean)
+                : _pool.Op(symbol, SpecialType.System_Boolean, a, b);
+        }
+
         private Expr Arithmetic(string symbol, Expr a, Expr b)
         {
             if (a.Type != b.Type || !LaneLayout.IsElement(a.Type)) throw new NotVectorizable("it mixes number types");
@@ -575,6 +627,7 @@ namespace Frent.Native.Generator
         {
             IMethodSymbol m = call.TargetMethod;
             string owner = m.ContainingType.ToDisplayString();
+            if (_burst && !(owner == "System.Math" || owner == "System.MathF") || _burst && m.Name != "Clamp") return UnityCall(call, m, owner);
             if (!m.IsStatic || owner is not ("System.Math" or "System.MathF")) throw Unsupported(call);
             var args = new Expr[call.Arguments.Length];
             foreach (IArgumentOperation a in call.Arguments) args[a.Parameter!.Ordinal] = Scalar(a.Value);
@@ -602,6 +655,94 @@ namespace Frent.Native.Generator
             return One(_pool.Op(m.Name.ToLowerInvariant(), type, args));
         }
 
+        /// <summary>Unity.Mathematics.math, UnityEngine.Mathf and System.Math inside a Burst job.</summary>
+        private Expr[] UnityCall(IInvocationOperation call, IMethodSymbol m, string owner)
+        {
+            if (!m.IsStatic || m.IsGenericMethod || m.Parameters.Any(p => p.RefKind != RefKind.None) || !UnityMath.IsOwner(owner)) throw Unsupported(call);
+            var args = new Expr[m.Parameters.Length][];
+            foreach (IArgumentOperation a in call.Arguments)
+            {
+                if (a.ArgumentKind is not (ArgumentKind.Explicit or ArgumentKind.DefaultValue)) throw Unsupported(call);
+                args[a.Parameter!.Ordinal] = Value(a.Value);
+            }
+            if (args.Any(a => a.Length > 1)) _program.StopsBurst = true;
+
+            if (UnityMath.ByValue(owner, m.Name, args.Length) is { } cost)
+            {
+                if (cost == UnityMath.Cost.High && _conditional > 0) throw new NotVectorizable("`" + m.Name + "` runs only for some rows");
+                // Math.Abs(int) throws for int.MinValue
+                if (LaneLayout.Of(m.ReturnType) is not { } result || (owner is "System.Math" && m.Name == "Abs" && !IsFloating(result.Element))) throw Unsupported(call);
+                var r = new Expr[result.Lanes];
+                for (int i = 0; i < r.Length; i++)
+                {
+                    int lane = i;
+                    Expr[] at = args.Select(a => a.Length == 1 ? a[0] : a.Length == r.Length ? a[lane] : throw Unsupported(call)).ToArray();
+                    if (at.Any(x => x.Type != result.Element)) throw Unsupported(call);
+                    string function = "global::" + owner + "." + m.Name;
+                    r[i] = at.All(x => x.IsUniform) ? _pool.Uniform(function + "(" + string.Join(", ", at.Select(x => x.Text)) + ")", result.Element) : _pool.Op("@" + function, result.Element, at);
+                }
+                return r;
+            }
+            if (owner != UnityMath.Functions) throw Unsupported(call);
+
+            Expr Call1(string name, Expr x)
+            {
+                string function = "global::" + UnityMath.Functions + "." + name;
+                return x.IsUniform ? _pool.Uniform(function + "(" + x.Text + ")", x.Type) : _pool.Op("@" + function, x.Type, x);
+            }
+            Expr[] Each(string symbol, Expr[] x, Expr[] y) => Enumerable.Range(0, Math.Max(x.Length, y.Length)).Select(i => Arithmetic(symbol, x[x.Length == 1 ? 0 : i], y[y.Length == 1 ? 0 : i])).ToArray();
+            Expr Fold(string symbol, Expr[] x) => x.Aggregate((a, b) => Arithmetic(symbol, a, b));
+            Expr Dot(Expr[] x, Expr[] y) => Fold("+", Each("*", x, y));
+
+            bool floating = args.Length > 0 && IsFloating(args[0][0].Type);
+            switch (m.Name)
+            {
+                case "float2" or "float3" or "float4" or "double2" or "double3" or "double4" or "int2" or "int3" or "int4":
+                {
+                    LaneLayout made = LaneLayout.Of(m.ReturnType) ?? throw Unsupported(call);
+                    Expr[] lanes = args.SelectMany(a => a).ToArray();
+                    if (lanes.Length == 1) lanes = Enumerable.Repeat(lanes[0], made.Lanes).ToArray();
+                    if (lanes.Length != made.Lanes || lanes.Any(l => l.Type != made.Element)) throw Unsupported(call);
+                    return lanes;
+                }
+                case "select" when args.Length == 3 && args[0].Length == args[1].Length && args[2][0].Type == SpecialType.System_Boolean && (args[2].Length == 1 || args[2].Length == args[0].Length):
+                    return args[0].Select((a, i) => Select(args[2][args[2].Length == 1 ? 0 : i], args[1][i], a)).ToArray();
+                case "any" or "all" when args.Length == 1 && args[0][0].Type == SpecialType.System_Boolean:
+                    return One(args[0].Aggregate((a, b) => Logic(m.Name == "any" ? "||" : "&&", a, b)));
+                case "csum" when args.Length == 1:
+                    return One(Fold("+", args[0]));
+                case "dot" when args.Length == 2 && args[0].Length == args[1].Length:
+                    return One(Dot(args[0], args[1]));
+                case "lengthsq" when args.Length == 1:
+                    return One(Dot(args[0], args[0]));
+                case "length" when args.Length == 1 && args[0].Length > 1 && floating:
+                    return One(Call1("sqrt", Dot(args[0], args[0])));
+                case "distancesq" or "distance" when args.Length == 2 && args[0].Length > 1 && floating:
+                {
+                    Expr[] d = Each("-", args[1], args[0]);
+                    Expr square = Dot(d, d);
+                    return One(m.Name == "distance" ? Call1("sqrt", square) : square);
+                }
+                case "normalize" when args.Length == 1 && floating && UnityMath.IsVector(m.Parameters[0].Type):
+                    return Each("*", One(Call1("rsqrt", Dot(args[0], args[0]))), args[0]);
+                case "normalizesafe" when args.Length == 2 && args[0][0].Type == SpecialType.System_Single && args[1].Length == args[0].Length && UnityMath.IsVector(m.Parameters[0].Type):
+                {
+                    Expr square = Dot(args[0], args[0]);
+                    Expr[] scaled = Each("*", args[0], One(Call1("rsqrt", square)));
+                    Expr enough = Compare(">", square, _pool.Uniform("1.175494351e-38F", SpecialType.System_Single));
+                    return scaled.Select((x, i) => Select(enough, x, args[1][i])).ToArray();
+                }
+                case "cross" when args.Length == 2 && args[0].Length == 3 && args[1].Length == 3:
+                {
+                    Expr[] x = args[0], y = args[1];
+                    Expr Part(int i, int j) => Arithmetic("-", Arithmetic("*", x[i], y[j]), Arithmetic("*", x[j], y[i]));
+                    return new[] { Part(1, 2), Part(2, 0), Part(0, 1) };
+                }
+                default:
+                    throw Unsupported(call);
+            }
+        }
+
         private Expr[] Create(IObjectCreationOperation creation)
         {
             if (creation.Type is not INamedTypeSymbol type || LaneLayout.Of(type) is not { } layout) throw Unsupported(creation);
@@ -613,9 +754,10 @@ namespace Frent.Native.Generator
                 var lanes = new List<Expr>();
                 foreach (IArgumentOperation a in creation.Arguments.OrderBy(a => a.Parameter!.Ordinal))
                 {
-                    if (a.ArgumentKind != ArgumentKind.Explicit || LaneLayout.Of(a.Value.Type!) is null) throw Unsupported(creation);
+                    if (a.ArgumentKind != ArgumentKind.Explicit || LaneLayout.Of(a.Value.Type!) is not { } part || part.Element != layout.Element) throw Unsupported(creation);
                     lanes.AddRange(Value(a.Value));
                 }
+                _program.StopsBurst = true;
                 if (lanes.Count == 1) lanes = Enumerable.Repeat(lanes[0], layout.Lanes).ToList();
                 if (lanes.Count != layout.Lanes) throw Unsupported(creation);
                 value = lanes.ToArray();
@@ -651,8 +793,8 @@ namespace Frent.Native.Generator
 
         private static bool IsFloating(SpecialType t) => t is SpecialType.System_Single or SpecialType.System_Double;
 
-        private static bool IsVector(ITypeSymbol t)
-            => t.ToDisplayString() is "System.Numerics.Vector2" or "System.Numerics.Vector3" or "System.Numerics.Vector4" || IsFrentVector(t);
+        private bool IsVector(ITypeSymbol t)
+            => _burst && UnityMath.IsVector(t) || t.ToDisplayString() is "System.Numerics.Vector2" or "System.Numerics.Vector3" or "System.Numerics.Vector4" || IsFrentVector(t);
 
         private static bool IsFrentVector(ITypeSymbol t)
             => t.ToDisplayString() is "Frent.Native.Mathematics.float3" or "Frent.Native.Mathematics.float4";

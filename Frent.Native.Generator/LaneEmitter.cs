@@ -12,7 +12,7 @@ namespace Frent.Native.Generator
     /// the same lane of components with the same number of lanes, so no value ever has to move inside a vector. Lanes with
     /// different arithmetic are computed side by side and picked with a lane mask.
     /// </summary>
-    internal sealed class LaneEmitter
+    internal sealed partial class LaneEmitter
     {
         /// <summary>A node of the vector form: one operation on a whole vector.</summary>
         private sealed class Node
@@ -63,27 +63,11 @@ namespace Frent.Native.Generator
             int size = _p.Layouts[touched[0]]!.ElementSize;
             if (touched.Any(c => _p.Layouts[c]!.ElementSize != size)) throw new NotVectorizable("it mixes 4-byte and 8-byte values");
 
-            // written components with the same number of lanes share one set of vectors
-            var strands = new SortedDictionary<int, List<(int Component, Node Root)>>();
-            foreach (int c in touched)
-            {
-                if (_p.Results[c] is not { } lanes) continue;
-                Node root = Unify(lanes, (1 << lanes.Length) - 1, lanes.Length);
-                if (!strands.TryGetValue(lanes.Length, out var list)) strands.Add(lanes.Length, list = new());
-                list.Add((c, root));
-            }
+            SortedDictionary<int, List<(int Component, Node Root)>> strands = Strands(touched);
             int widest = strands.Keys.Max();
             int unroll = widest == 1 ? 4 : widest == 2 ? 2 : 1;
 
-            // guards
-            foreach (int c in touched)
-            {
-                LaneLayout l = _p.Layouts[c]!;
-                string checks = $"sizeof({typeNames[c]}) != {l.Lanes * size}";
-                foreach (KeyValuePair<string, int> f in _p.UsedFields[c])
-                    checks += $" || (byte*)&c{c + 1}->{f.Key.Substring(1)} - (byte*)c{c + 1} != {f.Value * size}";
-                lines.Add($"if ({checks}) return 0;");
-            }
+            Guards(touched, typeNames, lines);
             string element = LaneEvaluator.Keyword(size == 8 ? SpecialType.System_Double : SpecialType.System_Single);
             lines.Add($"int width = {Vec(element)}.Count, step = {(unroll == 1 ? "width" : "width * " + unroll)};");
             lines.Add("int done = count - count % step;");
@@ -117,6 +101,33 @@ namespace Frent.Native.Generator
             lines.Add("}");
             lines.Add("return done;");
             return lines.ToArray();
+        }
+
+        /// <summary>The components lie in memory as the generator thinks they do; the compiler folds these checks away.</summary>
+        private void Guards(int[] touched, string[] typeNames, List<string> lines)
+        {
+            foreach (int c in touched)
+            {
+                LaneLayout l = _p.Layouts[c]!;
+                string checks = $"sizeof({typeNames[c]}) != {l.Lanes * l.ElementSize}";
+                foreach (KeyValuePair<string, int> f in _p.UsedFields[c])
+                    checks += $" || (byte*)&c{c + 1}->{f.Key.Substring(1)} - (byte*)c{c + 1} != {f.Value * l.ElementSize}";
+                lines.Add($"if ({checks}) return 0;");
+            }
+        }
+
+        /// <summary>Written components with the same number of lanes share one set of vectors.</summary>
+        private SortedDictionary<int, List<(int Component, Node Root)>> Strands(int[] touched)
+        {
+            var strands = new SortedDictionary<int, List<(int Component, Node Root)>>();
+            foreach (int c in touched)
+            {
+                if (_p.Results[c] is not { } lanes) continue;
+                Node root = Unify(lanes, (1 << lanes.Length) - 1, lanes.Length);
+                if (!strands.TryGetValue(lanes.Length, out var list)) strands.Add(lanes.Length, list = new());
+                list.Add((c, root));
+            }
+            return strands;
         }
 
         private static string Pointer(int component) => "p" + (component + 1);

@@ -43,16 +43,17 @@ internal static class Harness
 
     public static CSharpParseOptions Parse(LanguageVersion version = LanguageVersion.CSharp9) => new(version);
 
-    public static CSharpCompilation Compilation(string source, LanguageVersion version = LanguageVersion.CSharp9, bool allowUnsafe = true)
+    /// <param name="frentNative">False: the source brings its own Frent.Native, as <see cref="BurstKernelTests"/> does for Unity's.</param>
+    public static CSharpCompilation Compilation(string source, LanguageVersion version = LanguageVersion.CSharp9, bool allowUnsafe = true, bool frentNative = true)
         => CSharpCompilation.Create("Snippet" + Guid.NewGuid().ToString("N"),
             new[] { CSharpSyntaxTree.ParseText(source, Parse(version), path: "Snippet.cs") },
-            s_references.Value,
+            s_references.Value.Where(r => frentNative || !r.Display!.EndsWith("Frent.Native.dll", StringComparison.Ordinal)),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: allowUnsafe,
                 optimizationLevel: OptimizationLevel.Release, nullableContextOptions: NullableContextOptions.Disable));
 
-    public static Result Generate(string source, LanguageVersion version = LanguageVersion.CSharp9, bool allowUnsafe = true)
+    public static Result Generate(string source, LanguageVersion version = LanguageVersion.CSharp9, bool allowUnsafe = true, bool frentNative = true)
     {
-        CSharpCompilation input = Compilation(source, version, allowUnsafe);
+        CSharpCompilation input = Compilation(source, version, allowUnsafe, frentNative);
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
             new[] { new JobEntityGenerator().AsSourceGenerator(), new ForEachKernelGenerator().AsSourceGenerator() },
             parseOptions: Parse(version),
@@ -62,9 +63,9 @@ internal static class Harness
     }
 
     /// <summary>Generates, asserts a clean compile, emits and loads the snippet into a collectible context.</summary>
-    public static Assembly Load(string source, LanguageVersion version = LanguageVersion.CSharp9)
+    public static Assembly Load(string source, LanguageVersion version = LanguageVersion.CSharp9, bool frentNative = true)
     {
-        Result r = Generate(source, version);
+        Result r = Generate(source, version, frentNative: frentNative);
         Assert.That(r.GeneratorDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error), Is.Empty, "generator errors");
         Assert.That(r.CompileErrors.Select(d => d.ToString()), Is.Empty, "compile errors\n" + r.GeneratedText);
         Assert.That(r.GeneratedFileDiagnostics.Select(d => d.ToString()), Is.Empty, "warnings in generated code");

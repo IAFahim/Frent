@@ -129,7 +129,7 @@ public class Generic<T> { public struct Inner : IForEach<P> { public void Execut
     // ------------------------------------------------------------------ the numbers
 
     /// <summary>Runs the kernel (through NativeQuery.ForEach) and Execute row by row over the same values, and compares the bits.</summary>
-    private const string Runner = @"
+    internal const string Runner = @"
 public static unsafe class Check
 {
     static readonly uint[] Special = { 0, 0x80000000, 0x7FC00000, 0xFFC00001, 0x7F800000, 0xFF800000, 1, 0x3F800000, 0xBF800000, 0x7F7FFFFF, 0x80000001, 0x7FFFFFFF };
@@ -191,7 +191,8 @@ public static unsafe class Check
 ";
 
     /// <summary>Writes random lane-wise Execute bodies.</summary>
-    private sealed class BodyWriter(Random r, string number, int stride1, int stride2)
+    /// <param name="mix">Now and then a value depends on other values of its row, which only the loops for Burst can do.</param>
+    internal sealed class BodyWriter(Random r, string number, int stride1, int stride2, bool mix = false)
     {
         private readonly List<string> _locals = new();
         private int _depth;
@@ -206,6 +207,7 @@ public static unsafe class Check
 
         private string Lane(int lane, bool first)
         {
+            if (mix && r.Next(5) == 0) return r.Next(2) == 0 ? "a.L" + r.Next(stride1) : "b.L" + r.Next(stride2);
             bool a = stride1 == stride2 ? r.Next(2) == 0 : first;
             return (a ? "a.L" : "b.L") + lane;
         }

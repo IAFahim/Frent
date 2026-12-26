@@ -19,13 +19,17 @@ namespace Frent.Native.Generator
     /// <param name="Reason">Why there is no vector kernel, or empty.</param>
     internal sealed record KernelModel(string Job, string Loop, EquatableArray<string> Types, EquatableArray<string> Body, EquatableArray<string> Fields, string Reason);
 
+    /// <summary>Which compiler turns the generated loops into machine code.</summary>
+    internal enum LoopTarget { None, DotNet, Burst }
+
     /// <summary>
-    /// Speeds up <c>IForEach&lt;...&gt;</c> jobs on .NET without a change to them. When the arithmetic of an Execute method
+    /// Speeds up <c>IForEach&lt;...&gt;</c> jobs without a change to them. On .NET: When the arithmetic of an Execute method
     /// treats every value of a row on its own (<c>p.X += v.X * Dt; p.Y += v.Y * Dt; ...</c>), a kernel does it for a
     /// vector of rows at a time (see <see cref="LaneEvaluator"/> and <see cref="LaneEmitter"/>). A job that sums into its
     /// own fields gets a loop that keeps them in registers. Frent.Native runs the kernel first and the remaining rows
-    /// through Execute. Nothing is generated for builds without optimization (breakpoints in Execute keep working) and
-    /// against the netstandard2.1 build of Frent.Native (Burst vectorizes the row loop itself).
+    /// through Execute. Nothing is generated for builds without optimization (breakpoints in Execute keep working).
+    /// In Unity, with the com.frent.native package: Burst vectorizes the row loop of a job on plain numbers by itself, but
+    /// not one with an <c>if</c> or with Unity's <c>float3</c>; those get a loop it does vectorize.
     /// </summary>
     [Generator(LanguageNames.CSharp)]
     public sealed class ForEachKernelGenerator : IIncrementalGenerator
@@ -42,19 +46,24 @@ namespace Frent.Native.Generator
                 .SelectMany(static (models, _) => models)
                 .WithTrackingName(TrackingName);
 
-            IncrementalValueProvider<string> assembly = context.CompilationProvider.Select(static (c, _) => CanEmit(c) ? c.AssemblyName ?? "" : "");
+            IncrementalValueProvider<(LoopTarget Target, string Assembly)> assembly = context.CompilationProvider.Select(static (c, _) => (Target(c), c.AssemblyName ?? ""));
 
             context.RegisterSourceOutput(jobs.Collect().Combine(assembly), static (spc, pair) =>
             {
-                if (pair.Right.Length > 0 && pair.Left.Length > 0) spc.AddSource("ForEachKernels.g.cs", Emit(pair.Left, pair.Right));
+                if (pair.Right.Target != LoopTarget.None && pair.Left.Length > 0) spc.AddSource("ForEachKernels.g.cs", Emit(pair.Left, pair.Right.Target, pair.Right.Assembly));
             });
         }
 
-        /// <summary>True when the compilation can hold kernels and its Frent.Native calls them.</summary>
-        public static bool CanEmit(Compilation c)
-            => c.Options is CSharpCompilationOptions { AllowUnsafe: true, OptimizationLevel: OptimizationLevel.Release }
-                && c is CSharpCompilation { LanguageVersion: >= LanguageVersion.CSharp9 }
-                && c.GetTypeByMetadataName("Frent.Native.ForEachKernels") is { DeclaredAccessibility: Accessibility.Public };
+        /// <summary>What the compilation can hold kernels for, judged by what it references and its options.</summary>
+        internal static LoopTarget Target(Compilation c)
+        {
+            if (c is not CSharpCompilation { LanguageVersion: >= LanguageVersion.CSharp9, Options: { AllowUnsafe: true } options }) return LoopTarget.None;
+            bool Has(string type) => c.GetTypeByMetadataName(type) is { DeclaredAccessibility: Accessibility.Public };
+            if (Has("Frent.Native.ForEachKernels")) return options.OptimizationLevel == OptimizationLevel.Release ? LoopTarget.DotNet : LoopTarget.None;
+            // Unity: Burst optimizes in every configuration, and without Burst the package runs Execute itself
+            return Has("Frent.Native.UnityBridge.BurstForEachKernels") && Has("Unity.Burst.NoAliasAttribute") && Has("Unity.Jobs.RegisterGenericJobTypeAttribute")
+                && Has("UnityEngine.RuntimeInitializeOnLoadMethodAttribute") ? LoopTarget.Burst : LoopTarget.None;
+        }
 
         private static bool IsCandidate(SyntaxNode node)
         {
@@ -72,7 +81,8 @@ namespace Frent.Native.Generator
         private static ImmutableArray<KernelModel> Parse(GeneratorSyntaxContext ctx, CancellationToken ct)
         {
             Compilation compilation = ctx.SemanticModel.Compilation;
-            if (!CanEmit(compilation) || ctx.SemanticModel.GetDeclaredSymbol(ctx.Node, ct) is not INamedTypeSymbol job) return ImmutableArray<KernelModel>.Empty;
+            LoopTarget target = Target(compilation);
+            if (target == LoopTarget.None || ctx.SemanticModel.GetDeclaredSymbol(ctx.Node, ct) is not INamedTypeSymbol job) return ImmutableArray<KernelModel>.Empty;
             // a job in several partial declarations is parsed once
             SyntaxNode? first = job.DeclaringSyntaxReferences.Select(r => r.GetSyntax(ct)).FirstOrDefault(IsCandidate);
             if (first != ctx.Node) return ImmutableArray<KernelModel>.Empty;
@@ -81,12 +91,12 @@ namespace Frent.Native.Generator
             foreach (INamedTypeSymbol loop in job.AllInterfaces)
             {
                 if (loop.Name != "IForEach" || loop.ContainingNamespace?.ToDisplayString() != "Frent.Native") continue;
-                models.Add(Parse(compilation, job, loop, ct));
+                models.Add(Parse(compilation, target, job, loop, ct));
             }
             return models.ToImmutable();
         }
 
-        private static KernelModel Parse(Compilation compilation, INamedTypeSymbol job, INamedTypeSymbol loop, CancellationToken ct)
+        private static KernelModel Parse(Compilation compilation, LoopTarget target, INamedTypeSymbol job, INamedTypeSymbol loop, CancellationToken ct)
         {
             string jobName = job.ToDisplayString(Full);
             string[] types = loop.TypeArguments.Select(t => t.ToDisplayString(Full)).ToArray();
@@ -102,12 +112,15 @@ namespace Frent.Native.Generator
 
             try
             {
-                LaneProgram program = LaneEvaluator.Evaluate(compilation, execute, execute.Parameters, insideJob: false, ct);
+                bool burst = target == LoopTarget.Burst;
+                if (burst && types.Length > MaxBurstComponents) return No("Unity's ScheduleForEach takes up to " + MaxBurstComponents + " components");
+                LaneProgram program = LaneEvaluator.Evaluate(compilation, execute, execute.Parameters, insideJob: false, burst, ct);
+                if (burst) return program.StopsBurst ? Model(LaneEmitter.EmitBurst(program, types), Array.Empty<string>(), "") : No("Burst vectorizes that loop itself");
                 return Model(LaneEmitter.Emit(program, types), program.PrivateFields.SelectMany(f => new[] { f.Key, f.Value }), "");
             }
             catch (NotVectorizable e)
             {
-                if (!RegisterLoop.Applies(compilation, job, execute, ct)) return No(e.Message);
+                if (target == LoopTarget.Burst || !RegisterLoop.Applies(compilation, job, execute, ct)) return No(e.Message);
                 return Model(RegisterLoop.Emit(types.Length), Array.Empty<string>(), e.Message + "; its own fields stay in registers");
             }
         }
@@ -118,7 +131,10 @@ namespace Frent.Native.Generator
             return type is not INamedTypeSymbol n || n.TypeArguments.All(a => Reachable(compilation, a));
         }
 
-        private static string Emit(ImmutableArray<KernelModel> jobs, string assembly)
+        /// <summary>The generic wrapper jobs of com.frent.native have 1 to 3 components.</summary>
+        private const int MaxBurstComponents = 3;
+
+        private static string Emit(ImmutableArray<KernelModel> jobs, LoopTarget target, string assembly)
         {
             string name = "ForEachKernels_" + new string(assembly.Select(ch => char.IsLetterOrDigit(ch) ? ch : '_').ToArray());
             var s = new StringBuilder();
@@ -126,9 +142,14 @@ namespace Frent.Native.Generator
 
             Line(0, "// <auto-generated> Frent.Native.Generator: row loops for IForEach jobs. Do not edit. </auto-generated>");
             foreach (KernelModel j in jobs)
-                Line(0, "// " + Plain(j.Job) + ": " + (j.Reason.Length == 0 ? "a vector of rows at a time" : "row by row, " + j.Reason.Replace('\n', ' ').Replace('\r', ' ')));
+                Line(0, "// " + Plain(j.Job) + ": " + (j.Reason.Length == 0 ? (target == LoopTarget.Burst ? "a loop that Burst vectorizes" : "a vector of rows at a time") : "row by row, " + j.Reason.Replace('\n', ' ').Replace('\r', ' ')));
             KernelModel[] kernels = jobs.Where(j => j.Body.Length > 0).ToArray();
             if (kernels.Length == 0) return s.ToString();
+            if (target == LoopTarget.Burst)
+            {
+                EmitBurst(kernels, name, Line);
+                return s.ToString();
+            }
 
             Line(0, "#nullable disable");
             Line(0, "#pragma warning disable");
@@ -174,6 +195,49 @@ namespace Frent.Native.Generator
             Line(1, "}");
             Line(0, "}");
             return s.ToString();
+        }
+
+        private static void EmitBurst(KernelModel[] kernels, string name, Action<int, string> line)
+        {
+            const string unity = "global::Frent.Native.UnityBridge.", noAlias = "[global::Unity.Burst.NoAlias] ";
+            string Arguments(int k) => $"{kernels[k].Job}, global::Frent.Native.Generated.{name}.Kernel{k}, {string.Join(", ", kernels[k].Types)}";
+
+            line(0, "#nullable disable");
+            line(0, "#pragma warning disable");
+            for (int k = 0; k < kernels.Length; k++)
+                line(0, $"[assembly: global::Unity.Jobs.RegisterGenericJobType(typeof({unity}ForEachKernelJob<{Arguments(k)}>))]");
+            line(0, "namespace Frent.Native.Generated");
+            line(0, "{");
+            line(1, "[global::System.Runtime.CompilerServices.CompilerGenerated]");
+            line(1, "[global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]");
+            line(1, "internal static unsafe class " + name);
+            line(1, "{");
+            line(0, "#if UNITY_EDITOR");
+            line(2, "[global::UnityEditor.InitializeOnLoadMethod]");
+            line(0, "#endif");
+            line(2, "[global::UnityEngine.RuntimeInitializeOnLoadMethod(global::UnityEngine.RuntimeInitializeLoadType.SubsystemRegistration)]");
+            line(2, "private static void Register()");
+            line(2, "{");
+            for (int k = 0; k < kernels.Length; k++) line(3, $"{unity}BurstForEachKernels.Register<{Arguments(k)}>();");
+            line(2, "}");
+            for (int k = 0; k < kernels.Length; k++)
+            {
+                KernelModel j = kernels[k];
+                line(0, "");
+                line(2, "// " + Plain(j.Job));
+                line(2, $"internal struct Kernel{k} : {unity}IForEachKernel<{j.Job}, {string.Join(", ", j.Types)}>");
+                line(2, "{");
+                line(3, $"public int Rows({noAlias}ref {j.Job} job, {string.Join(", ", j.Types.Select((t, i) => $"{noAlias}{t}* c{i + 1}"))}, int count)");
+                line(3, "{");
+                line(4, "unchecked");
+                line(4, "{");
+                foreach (string b in j.Body) line(5, b);
+                line(4, "}");
+                line(3, "}");
+                line(2, "}");
+            }
+            line(1, "}");
+            line(0, "}");
         }
 
         private static string Plain(string type) => type.Replace("global::", "");

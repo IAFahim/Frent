@@ -1,3 +1,4 @@
+using Unity.Burst;
 using Unity.Collections;
 using Unity.Jobs;
 
@@ -146,7 +147,10 @@ namespace Frent.Native.UnityBridge
                 ChangeVersion = world.GlobalVersion,
             };
             BeginForEachAccess(in query, in additionalAccess, wrapper.Column1, default, default);
-            return ScheduleWrapper(wrapper, ref payload, in world, FrentJobBatching.BatchCount(chunkCount, chunksPerBatch), dependsOn);
+            int batchCount = FrentJobBatching.BatchCount(chunkCount, chunksPerBatch);
+            if (ForEachKernelOf<TJob, T1>.Schedule != null && BurstCompiler.IsEnabled)
+                return ForEachKernelOf<TJob, T1>.Schedule(in wrapper, ref payload, in world, batchCount, dependsOn);
+            return ScheduleWrapper(wrapper, ref payload, in world, batchCount, dependsOn);
         }
 
         public static JobHandle ScheduleForEach<TJob, T1, T2>(this NativeQuery query, TJob job, in NativeWorld world, JobHandle dependsOn = default)
@@ -176,7 +180,10 @@ namespace Frent.Native.UnityBridge
                 ChangeVersion = world.GlobalVersion,
             };
             BeginForEachAccess(in query, in additionalAccess, wrapper.Column1, wrapper.Column2, default);
-            return ScheduleWrapper(wrapper, ref payload, in world, FrentJobBatching.BatchCount(chunkCount, chunksPerBatch), dependsOn);
+            int batchCount = FrentJobBatching.BatchCount(chunkCount, chunksPerBatch);
+            if (ForEachKernelOf<TJob, T1, T2>.Schedule != null && BurstCompiler.IsEnabled)
+                return ForEachKernelOf<TJob, T1, T2>.Schedule(in wrapper, ref payload, in world, batchCount, dependsOn);
+            return ScheduleWrapper(wrapper, ref payload, in world, batchCount, dependsOn);
         }
 
         public static JobHandle ScheduleForEach<TJob, T1, T2, T3>(this NativeQuery query, TJob job, in NativeWorld world, JobHandle dependsOn = default)
@@ -210,7 +217,10 @@ namespace Frent.Native.UnityBridge
                 ChangeVersion = world.GlobalVersion,
             };
             BeginForEachAccess(in query, in additionalAccess, wrapper.Column1, wrapper.Column2, wrapper.Column3);
-            return ScheduleWrapper(wrapper, ref payload, in world, FrentJobBatching.BatchCount(chunkCount, chunksPerBatch), dependsOn);
+            int batchCount = FrentJobBatching.BatchCount(chunkCount, chunksPerBatch);
+            if (ForEachKernelOf<TJob, T1, T2, T3>.Schedule != null && BurstCompiler.IsEnabled)
+                return ForEachKernelOf<TJob, T1, T2, T3>.Schedule(in wrapper, ref payload, in world, batchCount, dependsOn);
+            return ScheduleWrapper(wrapper, ref payload, in world, batchCount, dependsOn);
         }
 
         public static JobHandle ScheduleForEachWithEntity<TJob, T1>(this NativeQuery query, TJob job, in NativeWorld world, JobHandle dependsOn = default)
@@ -316,7 +326,7 @@ namespace Frent.Native.UnityBridge
             };
         }
 
-        static JobHandle ScheduleWrapper<TWrapper>(TWrapper wrapper, ref JobPayload payload, in NativeWorld world, int batchCount, JobHandle dependsOn)
+        internal static JobHandle ScheduleWrapper<TWrapper>(TWrapper wrapper, ref JobPayload payload, in NativeWorld world, int batchCount, JobHandle dependsOn)
             where TWrapper : struct, IJobParallelFor
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
             , IFrentSafetyJob

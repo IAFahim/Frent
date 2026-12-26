@@ -35,5 +35,7 @@
     <ProjectReference Include="lib/FrentMasterBench/Frent.HeadToHead.FrentMasterBench.csproj" />
     <ProjectReference Include="lib/FrentBranchBench/Frent.HeadToHead.FrentBranchBench.csproj" />
     <ProjectReference Include="$(FrentRepoDir)/Frent.Native/Frent.Native.csproj" />
+    <!-- Writes the vector loops of the ForEach jobs, as an app that follows docs/native/installation.md has it. -->
+    <ProjectReference Include="$(FrentRepoDir)/Frent.Native.Generator/Frent.Native.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 </Project>
