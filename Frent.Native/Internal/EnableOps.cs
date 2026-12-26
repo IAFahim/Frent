@@ -58,6 +58,7 @@ namespace Frent.Native
         public int AnyCount;             // enable slots of the archetype's enableable Any types; 0 = no Any check
         public int Active;               // 0 = every row of every chunk passes
         public int ChangeCount;          // 0 = no change filter; -1 = change filter whose types the archetype lacks (no chunk passes)
+        public int OrderFilter;
         public uint Since;               // the handle's change version
         public fixed int ChangeCol[QueryDesc.MaxTypes];
         public fixed int Slot[EnableOps.MaxFilters];
@@ -278,14 +279,15 @@ namespace Frent.Native
         public static void Resolve(QueryData* q, ArchetypeData* a, ArchFilter* f, uint since)
         {
             Resolve(q, a, f);
-            if (q->ChangeCount == 0) return;
+            if (q->ChangeCount == 0 && q->OrderFilter == 0) return;
             int n = 0;
             for (int i = 0; i < q->ChangeCount; i++)
             {
                 int col = WorldOps.ColumnOf(a, q->ChangeType[i]);
                 if (col >= 0) f->ChangeCol[n++] = col;
             }
-            f->ChangeCount = n == 0 ? -1 : n;
+            f->ChangeCount = q->ChangeCount == 0 ? 0 : (n == 0 ? -1 : n);
+            f->OrderFilter = q->OrderFilter;
             f->Since = since;
             f->Active = 1;
         }
@@ -294,6 +296,7 @@ namespace Frent.Native
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool ChunkChanged(ArchFilter* f, ChunkHeader* c)
         {
+            if (f->OrderFilter != 0 && (int)(c->OrderVersion - f->Since) > 0) return true;
             uint* versions = (uint*)((byte*)c + ChunkHeader.VersionsOffset);
             for (int i = 0; i < f->ChangeCount; i++) // -1: none
                 if ((int)(versions[f->ChangeCol[i]] - f->Since) > 0) return true;
@@ -307,6 +310,7 @@ namespace Frent.Native
             f->AnyCount = 0;
             f->Active = 0;
             f->ChangeCount = 0;
+            f->OrderFilter = 0;
             if ((q->FilterCount | q->HasEnableableAny) == 0 || a->EnableableCount == 0) return;
             for (int k = 0; k < q->FilterCount; k++)
             {
@@ -341,7 +345,7 @@ namespace Frent.Native
         public static int Evaluate(ArchFilter* f, ArchetypeData* a, ChunkHeader* c, ulong* mask)
         {
             if (f->Active == 0) return -1;
-            if (f->ChangeCount != 0)
+            if (f->ChangeCount != 0 || f->OrderFilter != 0)
             {
                 if (!ChunkChanged(f, c)) return 0;
                 if ((f->Count | f->AnyCount) == 0) return -1;

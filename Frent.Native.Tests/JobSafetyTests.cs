@@ -61,6 +61,7 @@ public unsafe class JobSafetyTests : WorldTest
     struct GateFor : IParallelForJob
     {
         public int* Release;
+        public GateFor(int* release) => Release = release;
         public void Execute(int start, int end, int threadIndex) => WaitFor(Release);
     }
 

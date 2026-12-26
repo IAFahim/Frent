@@ -12,27 +12,85 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
+check_only=0
+if [ "${1:-}" = "--check" ]; then
+  check_only=1
+  shift
+fi
 what="${1:-all}"
 config="${CONFIG:-Release}"
 native_plugins="$here/com.frent.native/Runtime/Plugins"
 analyzers="$here/com.frent.native/Runtime/Analyzers"
+native_stamp="$native_plugins/Frent.Native.stamp"
 views_plugins="$here/com.frent.views/Runtime/Plugins"
 # Keep in step with com.frent.views/Runtime/Plugins/README.md; the views build fails when the publish output differs.
 views_dlls=(Frent.dll CommunityToolkit.HighPerformance.dll Microsoft.Bcl.AsyncInterfaces.dll Microsoft.Bcl.HashCode.dll
   System.Collections.Immutable.dll System.IO.Pipelines.dll System.Runtime.CompilerServices.Unsafe.dll
   System.Text.Encodings.Web.dll System.Text.Json.dll)
 
+compute_native_sources_hash() {
+  (
+    cd "$repo"
+    LC_ALL=C find Frent.Native -type f \( -name '*.cs' -o -name '*.csproj' \) ! -path '*/bin/*' ! -path '*/obj/*' | sort | while IFS= read -r f; do
+      printf '%s\n' "$f"
+      tr -d '\r' < "$f"
+      printf '\0'
+    done
+  ) | git hash-object --stdin
+}
+
+write_native_stamp() {
+  local src_hash dll_hash
+  src_hash="$(compute_native_sources_hash)"
+  dll_hash="$(sha256sum "$native_plugins/Frent.Native.dll" | awk '{print $1}')"
+  cat > "$native_stamp" <<EOF
+sources_hash=$src_hash
+dll_sha256=$dll_hash
+config=$config
+tfm=netstandard2.1
+EOF
+}
+
+check_native_stamp() {
+  if [ ! -f "$native_plugins/Frent.Native.dll" ] || [ ! -f "$native_stamp" ]; then
+    echo "missing Frent.Native.dll or Frent.Native.stamp in com.frent.native/Runtime/Plugins" >&2
+    return 1
+  fi
+  local cur_src cur_dll exp_src exp_dll
+  cur_src="$(compute_native_sources_hash)"
+  cur_dll="$(sha256sum "$native_plugins/Frent.Native.dll" | awk '{print $1}')"
+  exp_src="$(grep '^sources_hash=' "$native_stamp" | cut -d= -f2)"
+  exp_dll="$(grep '^dll_sha256=' "$native_stamp" | cut -d= -f2)"
+  if [ "$cur_src" != "$exp_src" ]; then
+    echo "Frent.Native sources changed (expected $exp_src, got $cur_src); rerun Frent.Unity/build-plugins.sh native" >&2
+    return 1
+  fi
+  if [ "$cur_dll" != "$exp_dll" ]; then
+    echo "Frent.Native.dll hash mismatch (expected $exp_dll, got $cur_dll); rerun Frent.Unity/build-plugins.sh native" >&2
+    return 1
+  fi
+  echo "ok   Frent.Native.dll stamp matches sources ($cur_src)"
+}
+
 case "$what" in
   native|views|all) ;;
   clean)
-    rm -f "$native_plugins/Frent.Native.dll" "$analyzers/Frent.Native.Generator.dll"
+    rm -f "$native_plugins/Frent.Native.dll" "$native_stamp" "$analyzers/Frent.Native.Generator.dll"
     for dll in "${views_dlls[@]}"; do rm -f "$views_plugins/$dll"; done
     echo "removed the copied DLLs from both packages"
     exit 0
     ;;
-  *) echo "usage: build-plugins.sh [native|views|all|clean]   (CONFIG=Debug for a checked Frent.Native)" >&2; exit 1 ;;
+  *) echo "usage: build-plugins.sh [--check] [native|views|all|clean]   (CONFIG=Debug for a checked Frent.Native)" >&2; exit 1 ;;
 esac
 case "$config" in Release|Debug) ;; *) echo "CONFIG must be Release or Debug" >&2; exit 1 ;; esac
+
+if [ "$check_only" -eq 1 ]; then
+  case "$what" in
+    native|all) check_native_stamp ;;
+    views) echo "--check is supported for native only" >&2; exit 1 ;;
+  esac
+  exit 0
+fi
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -48,7 +106,8 @@ build_native() {
   copy_project Frent.Native
   dotnet build "$work/Frent.Native/Frent.Native.csproj" -c "$config" -f netstandard2.1 -o "$work/out-native" -nologo -v:q
   cp "$work/out-native/Frent.Native.dll" "$native_plugins/"
-  echo "copied Frent.Native.dll ($config, netstandard2.1) to com.frent.native/Runtime/Plugins"
+  write_native_stamp
+  echo "copied Frent.Native.dll ($config, netstandard2.1) and Frent.Native.stamp to com.frent.native/Runtime/Plugins"
 
   copy_project Frent.Native.Generator
   dotnet build "$work/Frent.Native.Generator/Frent.Native.Generator.csproj" -c Release -o "$work/out-generator" -nologo -v:q

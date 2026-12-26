@@ -1,0 +1,4 @@
+sources_hash=30d63d20941cae92b7962d85963995166a9f800c
+dll_sha256=f1eec6d795423bc9b7fa029c879032908dd4bf1882bf260efe0fd14c92b29d25
+config=Release
+tfm=netstandard2.1

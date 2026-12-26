@@ -220,6 +220,14 @@ namespace Frent.Native
             return (uint)ti < (uint)a->TypeLookupLength && a->OffsetByType[ti] >= 0;
         }
 
+        /// <summary>The order version of this chunk (bumped on structural changes).</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public readonly uint GetOrderVersion() => _chunk->OrderVersion;
+
+        /// <summary>True when this chunk's order version is newer than <paramref name="sinceVersion"/>.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public readonly bool DidOrderChange(uint sinceVersion) => (int)(_chunk->OrderVersion - sinceVersion) > 0;
+
         /// <summary>The change version of <paramref name="type"/>'s column in this chunk (0 when absent).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public readonly uint GetChangeVersion(ComponentType type)

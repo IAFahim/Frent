@@ -59,6 +59,7 @@ each part with samples that build and run. The pages, in reading order:
 
 **Unity**
 
+- [The Unity Way: One Source on Unity 7 and .NET 10](../docs/native/unity-entities.md): write once in modern unmanaged Unity 7 ECS syntax and run unchanged on Unity 7 Burst and .NET 10
 - [Unity](../docs/native/unity.md): the com.frent.native package: scheduling, systems, Burst rules, Editor safety
 
 **Reference**

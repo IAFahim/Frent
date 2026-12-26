@@ -62,14 +62,18 @@ the error FNJE015.
 The package `com.frent.native` lives in `Frent.Unity/com.frent.native`. It needs Unity 7. The Package Manager brings the
 Burst, Collections and Mathematics packages it uses; the Entities package is optional.
 
-1. Build Frent.Native and its source generator into the package:
+1. Build Frent.Native (with source-hash stamp) and its source generator into the package:
 
    ```sh
    Frent.Unity/build-plugins.sh native
+   Frent.Unity/build-plugins.sh --check native
    ```
 
-   `CONFIG=Debug` builds Frent.Native with its own bounds and liveness checks inside jobs. Only the `netstandard2.1`
-   build goes to Unity.
+   This builds `Frent.Native.dll` and `Frent.Native.stamp` (CR-stripped source hash + DLL SHA-256) into
+   `Frent.Unity/com.frent.native/Runtime/Plugins/`, and builds `Frent.Native.Generator.dll` into
+   `Frent.Unity/com.frent.native/Runtime/Analyzers/`. `--check` verifies the DLL still matches the sources without
+   comparing rebuilt bytes. `CONFIG=Debug` builds `Frent.Native.dll` with its own bounds and liveness checks inside jobs.
+   Only the `netstandard2.1` build goes to Unity.
 
 2. Add the package to your project's `Packages/manifest.json` as a local path:
 
@@ -89,7 +93,23 @@ Burst, Collections and Mathematics packages it uses; the Entities package is opt
    With Entities, add `Frent.Native.Unity.Entities`. Scripts without an assembly definition see the package by themselves
    and need *Allow 'unsafe' code* in the Player settings.
 
-A Git URL does not work yet, because the DLLs are not in the repository.
+A Git URL does not work yet, because the built DLLs are not committed to the repository.
+
+### Unity 7 ECS compatibility (`Frent.Native.Entities`)
+
+To write modern unmanaged Unity 7 ECS code once as a UPM package and run the exact same files standalone in `.NET 10`,
+reference `Frent.Native.Entities` and its Roslyn source generator from your `.NET 10` host project (never import
+`Frent.Native.Entities` into Unity — Unity uses its real `com.unity.entities` package):
+
+```xml
+<ItemGroup>
+  <ProjectReference Include="path/to/Frent/Frent.Native.Entities/Frent.Native.Entities.csproj" />
+  <ProjectReference Include="path/to/Frent/Frent.Native.Entities.Generator/Frent.Native.Entities.Generator.csproj"
+                    OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+</ItemGroup>
+```
+
+See [The Unity Way](unity-entities.md) for the complete package layout and runnable samples.
 
 `Frent.Unity/com.frent.views` is a different package, for Burst jobs over a managed Frent `World`. You do not need it
 for Frent.Native.

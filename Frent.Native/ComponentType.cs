@@ -413,6 +413,20 @@ namespace Frent.Native
                         if (attr.Capacity < 0) throw new ArgumentException($"{type}: InternalBufferCapacity must not be negative.", nameof(type));
                         inline = attr.Capacity;
                     }
+                    else
+                    {
+                        foreach (CustomAttributeData cad in CustomAttributeData.GetCustomAttributes(type))
+                        {
+                            if (cad.AttributeType.FullName == "Unity.Entities.InternalBufferCapacityAttribute"
+                                && cad.ConstructorArguments.Count == 1
+                                && cad.ConstructorArguments[0].Value is int unityCap)
+                            {
+                                if (unityCap < 0) throw new ArgumentException($"{type}: InternalBufferCapacity must not be negative.", nameof(type));
+                                inline = unityCap;
+                                break;
+                            }
+                        }
+                    }
                     info |= ComponentType.FlagBuffer | (size << 8);
                     int colAlign = align < 8 ? 8 : align;
                     long colSize = BufferHeader.Size + (long)inline * size;

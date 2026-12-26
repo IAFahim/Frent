@@ -82,4 +82,4 @@ other.DestroyEntities(other.Query().With<Section3>().Build());
 
 ---
 
-Previous: [Transforms](transforms.md) · [All pages](index.md) · Next: [Unity](unity.md)
+Previous: [Transforms](transforms.md) · [All pages](index.md) · Next: [The Unity Way: One Source on Unity 7 and .NET 10](unity-entities.md)

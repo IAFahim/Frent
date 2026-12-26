@@ -23,7 +23,8 @@ schedule them the way you schedule Unity's own, the Editor's safety checks and P
 a window beside the Entities windows. The same job structs also run in plain .NET, without Unity.
 
 [Installation](installation.md#unity) has the install steps. Everything Unity-specific is in the namespace
-`Frent.Native.UnityBridge`.
+`Frent.Native.UnityBridge`. See [The Unity Way](unity-entities.md) for the standalone `.NET 10` Unity 7 ECS
+compatibility layer (`Frent.Native.Entities`).
 
 ## A world in a scene
 
@@ -417,4 +418,4 @@ if you use managed Frent. It has no safety integration yet.
 
 ---
 
-Previous: [Saving and loading](serialization.md) · [All pages](index.md) · Next: [Performance](performance.md)
+Previous: [The Unity Way: One Source on Unity 7 and .NET 10](unity-entities.md) · [All pages](index.md) · Next: [Performance](performance.md)

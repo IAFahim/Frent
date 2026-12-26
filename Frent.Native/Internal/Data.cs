@@ -52,6 +52,7 @@ namespace Frent.Native
         [FieldOffset(24)] public int ChunkId;
         [FieldOffset(28)] public int IndexInArchetype;
         [FieldOffset(32)] public int SlabIndex;
+        [FieldOffset(36)] public uint OrderVersion;
 
         public const int Size = 40;
         public const int VersionsOffset = 40; // = Size: versions start in the header's cache line
@@ -164,6 +165,7 @@ namespace Frent.Native
         public fixed int FilterType[EnableOps.MaxFilters];
         public fixed byte FilterKind[EnableOps.MaxFilters]; // EnableOps.KindEnabled / KindDisabled
         public int ChangeCount;          // change-filter types (0 = no change filter)
+        public int OrderFilter;
         public fixed int ChangeType[QueryDesc.MaxTypes];
         public ulong* All;
         public ulong* None;
@@ -236,6 +238,7 @@ namespace Frent.Native
         // prefabs (Internal/PrefabOps.cs): type indices captured at world creation, lazily built instantiate plans
         public int PrefabTypeIndex;      // Prefab tag: excluded by queries unless asked for
         public int LinkedGroupTypeIndex; // LinkedEntityGroup buffer: instantiated and destroyed with its root
+        public int CapChunkComponentCapacity;
         public WorldExtras* Extras;      // instantiate plans and singleton queries; null until first used
 
         // direct-mapped cache for CreateEntity<T1..T4>: packed type indices -> archetype

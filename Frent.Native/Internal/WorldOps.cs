@@ -395,6 +395,8 @@ namespace Frent.Native
             }
             int available = ChunkSize - a->EntityOffset;
             int cap = available / rowSize;
+            if (w->CapChunkComponentCapacity > 0 && a->ChunkColumnCount > 0 && cap > w->CapChunkComponentCapacity)
+                cap = w->CapChunkComponentCapacity;
             while (cap > 0 && !Layout(a, cap, apply: false)) cap--;
             if (cap <= 0)
             {
@@ -746,6 +748,7 @@ namespace Frent.Native
             c->Count = 0;
             c->Capacity = a->ChunkCapacity;
             c->IndexInArchetype = a->ChunkCount;
+            c->OrderVersion = w->GlobalVersion;
             MarkAllChanged(c, a->TypeCount, w->GlobalVersion);
             if (a->EnableableCount != 0) EnableOps.InitChunk(a, c);
             if (a->ChunkDataBytes != 0) Mem.Clear((byte*)c + a->ChunkDataOffset, a->ChunkDataBytes); // chunk components start at default
@@ -797,6 +800,7 @@ namespace Frent.Native
                 c = NewChunk(w, a);
             row = c->Count++;
             a->EntityCount++;
+            c->OrderVersion = w->GlobalVersion;
             return c;
         }
 
@@ -824,6 +828,7 @@ namespace Frent.Native
                 int moved = ((int*)(src + a->EntityOffset))[lastRow];
                 ((int*)(dst + a->EntityOffset))[row] = moved;
                 w->Entities[moved].Location = Pack(c->ChunkId, row);
+                c->OrderVersion = w->GlobalVersion;
                 MarkAllChanged(c, a->TypeCount, w->GlobalVersion);
             }
             last->Count = lastRow;
@@ -1041,6 +1046,7 @@ namespace Frent.Native
                 c->Count = start + take;
                 a->EntityCount += take;
                 w->EntityCount += take;
+                c->OrderVersion = gv;
                 MarkAllChanged(c, a->TypeCount, gv);
                 if (a->EnableableCount != 0) EnableOps.InitRange(a, c, start, take);
                 done += take;
@@ -1315,6 +1321,7 @@ namespace Frent.Native
                 ChunkHeader* c = src->Chunks[i];
                 c->Archetype = dst;
                 table[c->ChunkId].Archetype = dst;
+                c->OrderVersion = gv;
                 MarkAllChanged(c, dst->TypeCount, gv);
                 AppendChunk(dst, c);
             }
@@ -1421,6 +1428,7 @@ namespace Frent.Native
 
                 dc->Count = start + k;
                 dst->EntityCount += k;
+                dc->OrderVersion = gv;
                 MarkAllChanged(dc, dst->TypeCount, gv);
                 done += k;
             }
@@ -1516,7 +1524,7 @@ namespace Frent.Native
                 if (to != c || wr != from)
                 {
                     MoveRunWithin(w, a, c, from, to, wr, m);
-                    if (wi > markedUpTo) { MarkAllChanged(to, a->TypeCount, gv); markedUpTo = wi; }
+                    if (wi > markedUpTo) { to->OrderVersion = gv; MarkAllChanged(to, a->TypeCount, gv); markedUpTo = wi; }
                 }
                 from += m;
                 wr += m;
@@ -1602,6 +1610,7 @@ namespace Frent.Native
                 }
                 dc->Count = start + k;
                 dst->EntityCount += k;
+                dc->OrderVersion = gv;
                 MarkAllChanged(dc, dst->TypeCount, gv);
                 done += k;
             }
@@ -1749,7 +1758,7 @@ namespace Frent.Native
         private static void ChangeComponentForChangeFiltered(WorldData* w, QueryData* q, uint since, ArchetypeData** snapshot, int n,
             ArchFilter* filter, ulong* mask, ComponentType type, void* value, bool add)
         {
-            const byte Skip = 0, Whole = 1, PerEntity = 2, InPlace = 3, Rows = 4;
+            const byte Whole = 1, PerEntity = 2, InPlace = 3, Rows = 4;
             long total = 0;
             for (int i = 0; i < n; i++) total += snapshot[i]->EntityCount;
             long listBytes = Math.Max(1, total) * sizeof(Entity);
@@ -2010,9 +2019,13 @@ namespace Frent.Native
             for (int i = 0; i < desc.NoneCount; i++)
             {
                 int t = desc.GetNone(i);
-                // an enableable Without type excludes per row (when present and enabled), not per archetype
                 if (!ignore && IsEnableable(t)) AddFilter(q, t, EnableOps.KindDisabled);
                 else q->None[t >> 6] |= 1UL << (t & 63);
+            }
+            for (int i = 0; i < desc.AbsentCount; i++)
+            {
+                int t = desc.GetAbsent(i);
+                q->None[t >> 6] |= 1UL << (t & 63);
             }
             for (int i = 0; i < desc.AnyCount; i++)
             {
@@ -2022,6 +2035,7 @@ namespace Frent.Native
             }
             if (excludePrefab) q->None[w->PrefabTypeIndex >> 6] |= 1UL << (w->PrefabTypeIndex & 63);
             for (int i = 0; i < desc.ChangeFilterCount; i++) q->ChangeType[q->ChangeCount++] = desc.GetChangeFilter(i);
+            q->OrderFilter = desc.OrderFilter;
             q->HasAny = desc.AnyCount > 0 ? 1 : 0;
             q->FlatStructureVersion = -1;
             return q;
@@ -2042,7 +2056,7 @@ namespace Frent.Native
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool HasFilter(QueryData* q, ArchetypeData* a)
-            => q->ChangeCount != 0 || ((q->FilterCount | q->HasEnableableAny) != 0 && a->EnableableCount != 0);
+            => q->ChangeCount != 0 || q->OrderFilter != 0 || ((q->FilterCount | q->HasEnableableAny) != 0 && a->EnableableCount != 0);
 
         /// <summary>
         /// Job-callable: true when the chunk passes the query's change filter against <paramref name="since"/>: one of the
@@ -2050,7 +2064,8 @@ namespace Frent.Native
         /// </summary>
         public static bool ChunkPassesChange(QueryData* q, ArchetypeData* a, ChunkHeader* c, uint since)
         {
-            if (q->ChangeCount == 0) return true;
+            if (q->ChangeCount == 0 && q->OrderFilter == 0) return true;
+            if (q->OrderFilter != 0 && (int)(c->OrderVersion - since) > 0) return true;
             uint* versions = (uint*)((byte*)c + ChunkHeader.VersionsOffset);
             for (int i = 0; i < q->ChangeCount; i++)
             {

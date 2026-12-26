@@ -41,6 +41,7 @@ namespace Frent.Native
 
         private fixed int _all[MaxTypes];
         private fixed int _none[MaxTypes];
+        private fixed int _absent[MaxTypes];
         private fixed int _any[MaxTypes];
         private fixed int _disabled[MaxTypes];
         private fixed int _present[MaxTypes];
@@ -48,9 +49,11 @@ namespace Frent.Native
         private int _changeCount;
         private int _allCount;
         private int _noneCount;
+        private int _absentCount;
         private int _anyCount;
         private int _disabledCount;
         private int _presentCount;
+        private byte _orderFilter;
         private QueryOptions _options;
         // shared component value filters (Query.SharedComponents.cs); fields stay in this declaration for a defined layout
         private fixed int _sharedFilterType[MaxSharedFilters];
@@ -81,6 +84,20 @@ namespace Frent.Native
         public readonly int GetChangeFilter(int i) => _change[i];
         /// <summary>Adds a change-filter type: only chunks whose column of it changed after the handle's change version pass.</summary>
         public void AddChangeFilter(ComponentType type) { Check(type, _changeCount); _change[_changeCount++] = type.TypeIndex; }
+        /// <summary>Number of structurally absent types.</summary>
+        public readonly int AbsentCount => _absentCount;
+        /// <summary>True when chunks must also pass the order-version filter.</summary>
+        public readonly byte OrderFilter => _orderFilter;
+        /// <summary>Type index of the i-th structurally absent type.</summary>
+        public readonly int GetAbsent(int i) => _absent[i];
+        /// <summary>Adds a structurally absent component type (excludes archetypes even if enableable).</summary>
+        public void AddAbsent(ComponentType type) { Check(type, _absentCount); _absent[_absentCount++] = type.TypeIndex; }
+        /// <summary>Returns a copy with a structurally absent type added.</summary>
+        public readonly QueryDesc WithAbsent(ComponentType type) { var c = this; c.AddAbsent(type); return c; }
+        /// <summary>Enables order-version chunk filtering against the query handle's change version.</summary>
+        public void SetOrderVersionFilter() => _orderFilter = 1;
+        /// <summary>Returns a copy with the order-version filter enabled.</summary>
+        public readonly QueryDesc WithOrderVersionFilter() { var c = this; c._orderFilter = 1; return c; }
         /// <summary>Returns a copy with a change-filter type added.</summary>
         public readonly QueryDesc WithChangeFilter(ComponentType type) { var c = this; c.AddChangeFilter(type); return c; }
         /// <summary>Returns a copy with options set.</summary>
@@ -124,6 +141,7 @@ namespace Frent.Native
         {
             fixed (int* a = _all) _allCount = SortUnique(a, _allCount);
             fixed (int* a = _none) _noneCount = SortUnique(a, _noneCount);
+            fixed (int* a = _absent) _absentCount = SortUnique(a, _absentCount);
             fixed (int* a = _any) _anyCount = SortUnique(a, _anyCount);
             fixed (int* a = _disabled) _disabledCount = SortUnique(a, _disabledCount);
             fixed (int* a = _present) _presentCount = SortUnique(a, _presentCount);
@@ -131,6 +149,7 @@ namespace Frent.Native
             // zero the unused tail so equality can compare whole lists
             for (int i = _allCount; i < MaxTypes; i++) _all[i] = 0;
             for (int i = _noneCount; i < MaxTypes; i++) _none[i] = 0;
+            for (int i = _absentCount; i < MaxTypes; i++) _absent[i] = 0;
             for (int i = _anyCount; i < MaxTypes; i++) _any[i] = 0;
             for (int i = _disabledCount; i < MaxTypes; i++) _disabled[i] = 0;
             for (int i = _presentCount; i < MaxTypes; i++) _present[i] = 0;
@@ -154,14 +173,15 @@ namespace Frent.Native
 
         internal readonly bool EqualsNormalized(in QueryDesc other)
         {
-            if (_allCount != other._allCount || _noneCount != other._noneCount || _anyCount != other._anyCount) return false;
-            if (_disabledCount != other._disabledCount || _presentCount != other._presentCount || _options != other._options) return false;
+            if (_allCount != other._allCount || _noneCount != other._noneCount || _absentCount != other._absentCount || _anyCount != other._anyCount) return false;
+            if (_disabledCount != other._disabledCount || _presentCount != other._presentCount || _orderFilter != other._orderFilter || _options != other._options) return false;
             for (int i = 0; i < _disabledCount; i++) if (_disabled[i] != other._disabled[i]) return false;
             for (int i = 0; i < _presentCount; i++) if (_present[i] != other._present[i]) return false;
             if (_changeCount != other._changeCount) return false;
             for (int i = 0; i < _changeCount; i++) if (_change[i] != other._change[i]) return false;
             for (int i = 0; i < _allCount; i++) if (_all[i] != other._all[i]) return false;
             for (int i = 0; i < _noneCount; i++) if (_none[i] != other._none[i]) return false;
+            for (int i = 0; i < _absentCount; i++) if (_absent[i] != other._absent[i]) return false;
             for (int i = 0; i < _anyCount; i++) if (_any[i] != other._any[i]) return false;
             return SharedFiltersEqual(in other); // QueryDesc.SharedComponents.cs
         }
@@ -171,6 +191,7 @@ namespace Frent.Native
         {
             for (int i = 0; i < _allCount; i++) if (_all[i] == typeIndex) return true;
             for (int i = 0; i < _noneCount; i++) if (_none[i] == typeIndex) return true;
+            for (int i = 0; i < _absentCount; i++) if (_absent[i] == typeIndex) return true;
             for (int i = 0; i < _anyCount; i++) if (_any[i] == typeIndex) return true;
             for (int i = 0; i < _disabledCount; i++) if (_disabled[i] == typeIndex) return true;
             for (int i = 0; i < _presentCount; i++) if (_present[i] == typeIndex) return true;
@@ -182,6 +203,7 @@ namespace Frent.Native
             int m = 0;
             for (int i = 0; i < _allCount; i++) m = Math.Max(m, _all[i]);
             for (int i = 0; i < _noneCount; i++) m = Math.Max(m, _none[i]);
+            for (int i = 0; i < _absentCount; i++) m = Math.Max(m, _absent[i]);
             for (int i = 0; i < _anyCount; i++) m = Math.Max(m, _any[i]);
             for (int i = 0; i < _disabledCount; i++) m = Math.Max(m, _disabled[i]);
             for (int i = 0; i < _presentCount; i++) m = Math.Max(m, _present[i]);

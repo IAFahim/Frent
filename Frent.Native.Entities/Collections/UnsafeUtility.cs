@@ -1,0 +1,115 @@
+using System;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+namespace Unity.Collections.LowLevel.Unsafe
+{
+    public static unsafe class UnsafeUtility
+    {
+        private static long s_liveBytes;
+        private static long s_liveBlocks;
+
+        public static long LiveBytes => Interlocked.Read(ref s_liveBytes);
+        public static long LiveBlocks => Interlocked.Read(ref s_liveBlocks);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void* Malloc(long size, int alignment, Allocator allocator)
+        {
+            if (size <= 0) size = 1;
+            int align = alignment <= 16 ? 16 : (int)BitOperations.RoundUpToPowerOf2((uint)alignment);
+            void* raw = NativeMemory.AlignedAlloc((nuint)(size + align), (nuint)align);
+            byte* user = (byte*)raw + align;
+            ((long*)user)[-2] = size;
+            ((long*)user)[-1] = align;
+            Interlocked.Add(ref s_liveBytes, size);
+            Interlocked.Increment(ref s_liveBlocks);
+            return user;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void* MallocTracked(long size, int alignment, Allocator allocator, int callstacksToSkip)
+            => Malloc(size, alignment, allocator);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Free(void* memory, Allocator allocator)
+        {
+            if (memory == null) return;
+            long size = ((long*)memory)[-2];
+            long alignment = ((long*)memory)[-1];
+            NativeMemory.AlignedFree((byte*)memory - alignment);
+            Interlocked.Add(ref s_liveBytes, -size);
+            Interlocked.Decrement(ref s_liveBlocks);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void FreeTracked(void* memory, Allocator allocator) => Free(memory, allocator);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void MemCpy(void* destination, void* source, long size)
+        {
+            if (size > 0) Buffer.MemoryCopy(source, destination, size, size);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void MemMove(void* destination, void* source, long size)
+        {
+            if (size > 0) Buffer.MemoryCopy(source, destination, size, size);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void MemClear(void* destination, long size)
+        {
+            if (size > 0) NativeMemory.Clear(destination, (nuint)size);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void MemSet(void* destination, byte value, long size)
+        {
+            if (size > 0) NativeMemory.Fill(destination, (nuint)size, value);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int MemCmp(void* ptr1, void* ptr2, long size)
+            => new ReadOnlySpan<byte>(ptr1, (int)size).SequenceCompareTo(new ReadOnlySpan<byte>(ptr2, (int)size));
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int SizeOf<T>() where T : struct => System.Runtime.CompilerServices.Unsafe.SizeOf<T>();
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int AlignOf<T>() where T : struct
+        {
+            int size = System.Runtime.CompilerServices.Unsafe.SizeOf<T>();
+            if (size >= 16) return 16;
+            if (size >= 8) return 8;
+            if (size >= 4) return 4;
+            if (size >= 2) return 2;
+            return 1;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ref TTo As<TFrom, TTo>(ref TFrom from) => ref System.Runtime.CompilerServices.Unsafe.As<TFrom, TTo>(ref from);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ref T AsRef<T>(void* ptr) where T : struct => ref System.Runtime.CompilerServices.Unsafe.AsRef<T>(ptr);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void* AddressOf<T>(ref T output) where T : struct => System.Runtime.CompilerServices.Unsafe.AsPointer(ref output);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ref T ArrayElementAsRef<T>(void* ptr, int index) where T : struct
+            => ref System.Runtime.CompilerServices.Unsafe.Add(ref System.Runtime.CompilerServices.Unsafe.AsRef<T>(ptr), index);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static T ReadArrayElement<T>(void* source, int index) where T : struct
+            => System.Runtime.CompilerServices.Unsafe.Add(ref System.Runtime.CompilerServices.Unsafe.AsRef<T>(source), index);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void WriteArrayElement<T>(void* destination, int index, T value) where T : struct
+            => System.Runtime.CompilerServices.Unsafe.Add(ref System.Runtime.CompilerServices.Unsafe.AsRef<T>(destination), index) = value;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool IsUnmanaged<T>() => !RuntimeHelpers.IsReferenceOrContainsReferences<T>();
+    }
+}

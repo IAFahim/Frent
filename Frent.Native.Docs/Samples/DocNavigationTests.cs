@@ -31,6 +31,7 @@ public class DocNavigationTests
         ("Guides", "prefabs-and-blobs.md", "prefabs, linked entity groups and read-only blob assets"),
         ("Guides", "transforms.md", "the transform hierarchy and its math types"),
         ("Guides", "serialization.md", "saving and loading a world or part of one"),
+        ("Unity", "unity-entities.md", "write once in modern unmanaged Unity 7 ECS syntax and run unchanged on Unity 7 Burst and .NET 10"),
         ("Unity", "unity.md", "the com.frent.native package: scheduling, systems, Burst rules, Editor safety"),
         ("Reference", "performance.md", "measured numbers from the result files in the repository"),
         ("Reference", "migration.md", "moving code from managed Frent to Frent.Native"),

@@ -1,0 +1,13 @@
+{
+  "name": "com.frent.entities.benchmarks",
+  "version": "0.1.0",
+  "displayName": "Frent Entities Benchmarks",
+  "description": "Single-source Unity 7 Entities benchmark package for Burst vs Frent.Native.Entities parity.",
+  "unity": "7000.0",
+  "dependencies": {
+    "com.unity.entities": "7.0.0",
+    "com.unity.burst": "2.0.0",
+    "com.unity.collections": "7.0.0",
+    "com.unity.mathematics": "1.4.0"
+  }
+}
