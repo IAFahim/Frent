@@ -1,5 +1,8 @@
 using System;
+using System.Collections.Concurrent;
+using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Frent.Native;
 using Unity.Collections;
 
@@ -16,12 +19,26 @@ namespace Unity.Jobs.LowLevel.Unsafe
         }
 
         public static int MaxJobThreadCount => Math.Min(128, Math.Max(1, Environment.ProcessorCount));
+        public static int ThreadIndexCount => Math.Min(128, Math.Max(1, Environment.ProcessorCount));
 
         [ThreadStatic] internal static bool s_isExecutingJob;
+        [ThreadStatic] internal static int s_threadIndex;
 
         public static bool IsExecutingJob => s_isExecutingJob;
-    }
+        public static int ThreadIndex => s_threadIndex;
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int ClampThreadIndex(int threadIndex)
+        {
+            int count = ThreadIndexCount;
+            if ((uint)threadIndex < (uint)count) return threadIndex;
+            return Math.Abs(threadIndex) % count;
+        }
+    }
+}
+
+namespace Unity.Collections.LowLevel.Unsafe
+{
     [AttributeUsage(AttributeTargets.Field)]
     public sealed class NativeSetThreadIndexAttribute : Attribute
     {
@@ -35,6 +52,34 @@ namespace Unity.Jobs
     {
         public Type ConcreteType { get; }
         public RegisterGenericJobTypeAttribute(Type concreteType) => ConcreteType = concreteType;
+    }
+
+    internal static unsafe class ThreadIndexInjector<T> where T : struct
+    {
+        private static readonly int[] s_offsets = FindOffsets();
+
+        private static int[] FindOffsets()
+        {
+            var list = new System.Collections.Generic.List<int>();
+            foreach (FieldInfo f in typeof(T).GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+            {
+                if (f.FieldType != typeof(int)) continue;
+                if (f.GetCustomAttribute<Unity.Collections.LowLevel.Unsafe.NativeSetThreadIndexAttribute>() == null) continue;
+                list.Add((int)Marshal.OffsetOf<T>(f.Name));
+            }
+            return list.Count == 0 ? Array.Empty<int>() : list.ToArray();
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Inject(ref T job, int threadIndex)
+        {
+            int[] offsets = s_offsets;
+            if (offsets.Length == 0) return;
+            int clamped = LowLevel.Unsafe.JobsUtility.ClampThreadIndex(threadIndex);
+            byte* p = (byte*)Unsafe.AsPointer(ref job);
+            for (int i = 0; i < offsets.Length; i++)
+                *(int*)(p + offsets[i]) = clamped;
+        }
     }
 
     public readonly struct JobHandle : IEquatable<JobHandle>
@@ -97,6 +142,11 @@ namespace Unity.Jobs
         void Execute();
     }
 
+    public interface IJobFor
+    {
+        void Execute(int index);
+    }
+
     public interface IJobParallelFor
     {
         void Execute(int index);
@@ -119,9 +169,34 @@ namespace Unity.Jobs
         public void Execute(int start, int end, int threadIndex)
         {
             bool prev = LowLevel.Unsafe.JobsUtility.s_isExecutingJob;
+            int prevIdx = LowLevel.Unsafe.JobsUtility.s_threadIndex;
             LowLevel.Unsafe.JobsUtility.s_isExecutingJob = true;
-            try { Job.Execute(); }
-            finally { LowLevel.Unsafe.JobsUtility.s_isExecutingJob = prev; }
+            LowLevel.Unsafe.JobsUtility.s_threadIndex = threadIndex;
+            try
+            {
+                ThreadIndexInjector<T>.Inject(ref Job, threadIndex);
+                Job.Execute();
+            }
+            finally { LowLevel.Unsafe.JobsUtility.s_isExecutingJob = prev; LowLevel.Unsafe.JobsUtility.s_threadIndex = prevIdx; }
+        }
+    }
+
+    internal struct JobForAdapter<T> : IParallelForJob where T : struct, IJobFor
+    {
+        public T Job;
+
+        public void Execute(int start, int end, int threadIndex)
+        {
+            bool prev = LowLevel.Unsafe.JobsUtility.s_isExecutingJob;
+            int prevIdx = LowLevel.Unsafe.JobsUtility.s_threadIndex;
+            LowLevel.Unsafe.JobsUtility.s_isExecutingJob = true;
+            LowLevel.Unsafe.JobsUtility.s_threadIndex = threadIndex;
+            try
+            {
+                ThreadIndexInjector<T>.Inject(ref Job, threadIndex);
+                for (int i = start; i < end; i++) Job.Execute(i);
+            }
+            finally { LowLevel.Unsafe.JobsUtility.s_isExecutingJob = prev; LowLevel.Unsafe.JobsUtility.s_threadIndex = prevIdx; }
         }
     }
 
@@ -132,12 +207,15 @@ namespace Unity.Jobs
         public void Execute(int start, int end, int threadIndex)
         {
             bool prev = LowLevel.Unsafe.JobsUtility.s_isExecutingJob;
+            int prevIdx = LowLevel.Unsafe.JobsUtility.s_threadIndex;
             LowLevel.Unsafe.JobsUtility.s_isExecutingJob = true;
+            LowLevel.Unsafe.JobsUtility.s_threadIndex = threadIndex;
             try
             {
+                ThreadIndexInjector<T>.Inject(ref Job, threadIndex);
                 for (int i = start; i < end; i++) Job.Execute(i);
             }
-            finally { LowLevel.Unsafe.JobsUtility.s_isExecutingJob = prev; }
+            finally { LowLevel.Unsafe.JobsUtility.s_isExecutingJob = prev; LowLevel.Unsafe.JobsUtility.s_threadIndex = prevIdx; }
         }
     }
 
@@ -148,12 +226,15 @@ namespace Unity.Jobs
         public void Execute(int start, int end, int threadIndex)
         {
             bool prev = LowLevel.Unsafe.JobsUtility.s_isExecutingJob;
+            int prevIdx = LowLevel.Unsafe.JobsUtility.s_threadIndex;
             LowLevel.Unsafe.JobsUtility.s_isExecutingJob = true;
+            LowLevel.Unsafe.JobsUtility.s_threadIndex = threadIndex;
             try
             {
+                ThreadIndexInjector<T>.Inject(ref Job, threadIndex);
                 if (end > start) Job.Execute(start, end - start);
             }
-            finally { LowLevel.Unsafe.JobsUtility.s_isExecutingJob = prev; }
+            finally { LowLevel.Unsafe.JobsUtility.s_isExecutingJob = prev; LowLevel.Unsafe.JobsUtility.s_threadIndex = prevIdx; }
         }
     }
 
@@ -165,14 +246,52 @@ namespace Unity.Jobs
         public void Execute(int start, int end, int threadIndex)
         {
             int limit = *CountPtr;
-            if (end > limit) end = limit;
+            if (limit <= 0) return;
             bool prev = LowLevel.Unsafe.JobsUtility.s_isExecutingJob;
+            int prevIdx = LowLevel.Unsafe.JobsUtility.s_threadIndex;
             LowLevel.Unsafe.JobsUtility.s_isExecutingJob = true;
+            LowLevel.Unsafe.JobsUtility.s_threadIndex = threadIndex;
             try
             {
-                for (int i = start; i < end; i++) Job.Execute(i);
+                ThreadIndexInjector<T>.Inject(ref Job, threadIndex);
+                for (int i = 0; i < limit; i++) Job.Execute(i);
             }
-            finally { LowLevel.Unsafe.JobsUtility.s_isExecutingJob = prev; }
+            finally { LowLevel.Unsafe.JobsUtility.s_isExecutingJob = prev; LowLevel.Unsafe.JobsUtility.s_threadIndex = prevIdx; }
+        }
+    }
+
+    public static class IJobForExtensions
+    {
+        public static JobHandle Schedule<T>(this T jobData, int arrayLength, JobHandle dependsOn = default) where T : struct, IJobFor
+        {
+            if (arrayLength <= 0) return dependsOn;
+            return new JobHandle(NativeJobs.Schedule(new JobForAdapter<T> { Job = jobData }, arrayLength, dependsOn.Inner, new ScheduleOptions { MaxThreads = 1 }));
+        }
+
+        public static JobHandle ScheduleByRef<T>(this ref T jobData, int arrayLength, JobHandle dependsOn = default) where T : struct, IJobFor
+            => Schedule(jobData, arrayLength, dependsOn);
+
+        public static JobHandle ScheduleParallel<T>(this T jobData, int arrayLength, int innerloopBatchCount, JobHandle dependsOn = default) where T : struct, IJobFor
+        {
+            if (arrayLength <= 0) return dependsOn;
+            int maxT = Math.Max(1, LowLevel.Unsafe.JobsUtility.JobWorkerCount);
+            var opts = new ScheduleOptions { MaxThreads = maxT, MinItemsPerThread = Math.Max(1, innerloopBatchCount) };
+            return new JobHandle(NativeJobs.Schedule(new JobForAdapter<T> { Job = jobData }, arrayLength, dependsOn.Inner, opts));
+        }
+
+        public static JobHandle ScheduleParallelByRef<T>(this ref T jobData, int arrayLength, int innerloopBatchCount, JobHandle dependsOn = default) where T : struct, IJobFor
+            => ScheduleParallel(jobData, arrayLength, innerloopBatchCount, dependsOn);
+
+        public static void Run<T>(this T jobData, int arrayLength) where T : struct, IJobFor
+        {
+            ThreadIndexInjector<T>.Inject(ref jobData, 0);
+            for (int i = 0; i < arrayLength; i++) jobData.Execute(i);
+        }
+
+        public static void RunByRef<T>(this ref T jobData, int arrayLength) where T : struct, IJobFor
+        {
+            ThreadIndexInjector<T>.Inject(ref jobData, 0);
+            for (int i = 0; i < arrayLength; i++) jobData.Execute(i);
         }
     }
 
@@ -185,10 +304,16 @@ namespace Unity.Jobs
             => Schedule(jobData, dependsOn);
 
         public static void Run<T>(this T jobData) where T : struct, IJob
-            => jobData.Execute();
+        {
+            ThreadIndexInjector<T>.Inject(ref jobData, 0);
+            jobData.Execute();
+        }
 
         public static void RunByRef<T>(this ref T jobData) where T : struct, IJob
-            => jobData.Execute();
+        {
+            ThreadIndexInjector<T>.Inject(ref jobData, 0);
+            jobData.Execute();
+        }
 
         public static JobHandle Schedule<T>(this T jobData, int arrayLength, int innerloopBatchCount, JobHandle dependsOn = default) where T : struct, IJobParallelFor
         {
@@ -204,11 +329,13 @@ namespace Unity.Jobs
 
         public static void Run<T>(this T jobData, int arrayLength) where T : struct, IJobParallelFor
         {
+            ThreadIndexInjector<T>.Inject(ref jobData, 0);
             for (int i = 0; i < arrayLength; i++) jobData.Execute(i);
         }
 
         public static void RunByRef<T>(this ref T jobData, int arrayLength) where T : struct, IJobParallelFor
         {
+            ThreadIndexInjector<T>.Inject(ref jobData, 0);
             for (int i = 0; i < arrayLength; i++) jobData.Execute(i);
         }
 
@@ -223,13 +350,10 @@ namespace Unity.Jobs
         public static unsafe JobHandle Schedule<T, U>(this T jobData, NativeList<U> list, int innerloopBatchCount, JobHandle dependsOn = default)
             where T : struct, IJobParallelForDefer
             where U : unmanaged
-        {
-            dependsOn.Complete();
-            int n = list.Length;
-            if (n <= 0) return default;
-            int maxT = Math.Max(1, LowLevel.Unsafe.JobsUtility.JobWorkerCount);
-            var opts = new ScheduleOptions { MaxThreads = maxT, MinItemsPerThread = Math.Max(1, innerloopBatchCount) };
-            return new JobHandle(NativeJobs.Schedule(new ParallelForDeferAdapter<T> { Job = jobData, CountPtr = &list._data->Length }, n, default, opts));
-        }
+            => new JobHandle(NativeJobs.Schedule(new ParallelForDeferAdapter<T> { Job = jobData, CountPtr = &list._data->Length }, 1, dependsOn.Inner, new ScheduleOptions { MaxThreads = 1 }));
+
+        public static unsafe JobHandle Schedule<T>(this T jobData, int* forEachCount, int innerloopBatchCount, JobHandle dependsOn = default)
+            where T : struct, IJobParallelForDefer
+            => new JobHandle(NativeJobs.Schedule(new ParallelForDeferAdapter<T> { Job = jobData, CountPtr = forEachCount }, 1, dependsOn.Inner, new ScheduleOptions { MaxThreads = 1 }));
     }
 }

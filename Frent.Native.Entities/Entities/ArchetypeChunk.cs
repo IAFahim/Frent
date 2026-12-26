@@ -1,6 +1,7 @@
 using System;
 using System.Runtime.CompilerServices;
 using Frent.Native;
+using Unity.Burst.Intrinsics;
 using Unity.Collections;
 
 namespace Unity.Entities
@@ -202,6 +203,62 @@ namespace Unity.Entities
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool IsComponentEnabled(ref DynamicComponentTypeHandle typeHandle, int indexInChunk)
+        {
+            int col = WorldOps.ColumnOf(_archetype, typeHandle.NativeType.TypeIndex);
+            if (col < 0) return false;
+            int slot = _archetype->EnableSlot[col];
+            return slot < 0 || EnableOps.Get(EnableOps.BitsOf(_archetype, _chunk, slot), _baseRow + indexInChunk);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void SetComponentEnabled(ref DynamicComponentTypeHandle typeHandle, int indexInChunk, bool value)
+        {
+            int col = WorldOps.ColumnOf(_archetype, typeHandle.NativeType.TypeIndex);
+            if (col < 0) ThrowMissing();
+            int slot = _archetype->EnableSlot[col];
+            if (slot < 0) ThrowMissing();
+            if (EnableOps.SetAtomic(_archetype, _chunk, slot, _baseRow + indexInChunk, value))
+                ((uint*)((byte*)_chunk + ChunkHeader.VersionsOffset))[col] = typeHandle.GlobalVersion;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public v128 GetEnableableBits<T>(ref ComponentTypeHandle<T> typeHandle) where T : unmanaged, IEnableableComponent
+        {
+            typeHandle.EnsureCached(_archetype);
+            int slot = typeHandle.LastEnableSlot;
+            if (slot < 0) return new v128(ulong.MaxValue, ulong.MaxValue);
+            ulong* words = EnableOps.BitsOf(_archetype, _chunk, slot);
+            return ReadEnableBits(words, _baseRow, _count);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public v128 GetEnableableBits(ref DynamicComponentTypeHandle typeHandle)
+        {
+            int col = WorldOps.ColumnOf(_archetype, typeHandle.NativeType.TypeIndex);
+            if (col < 0) return default;
+            int slot = _archetype->EnableSlot[col];
+            if (slot < 0) return new v128(ulong.MaxValue, ulong.MaxValue);
+            ulong* words = EnableOps.BitsOf(_archetype, _chunk, slot);
+            return ReadEnableBits(words, _baseRow, _count);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static v128 ReadEnableBits(ulong* words, int baseRow, int count)
+        {
+            int w0 = baseRow >> 6;
+            int shift = baseRow & 63;
+            ulong lo = shift == 0 ? words[w0] : ((words[w0] >> shift) | (words[w0 + 1] << (64 - shift)));
+            ulong hi = 0UL;
+            if (count > 64)
+            {
+                int w1 = w0 + 1;
+                hi = shift == 0 ? words[w1] : ((words[w1] >> shift) | (words[w1 + 1] << (64 - shift)));
+            }
+            return new v128(lo, hi);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public uint GetChangeVersion<T>(ref ComponentTypeHandle<T> typeHandle) where T : unmanaged
         {
             int col = typeHandle.ResolveColumn(_archetype);
@@ -238,11 +295,25 @@ namespace Unity.Entities
         public bool DidOrderChange(uint version) => (int)(_chunk->OrderVersion - version) > 0;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool HasChunkComponent<T>(ref ComponentTypeHandle<T> typeHandle) where T : unmanaged, IComponentData
+            => typeHandle.ResolveColumn(_archetype) >= 0;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public T GetChunkComponentData<T>(ref ComponentTypeHandle<T> typeHandle) where T : unmanaged, IComponentData
         {
             int off = typeHandle.ResolveOffset(_archetype);
             if (off < 0) ThrowMissing();
             return *(T*)((byte*)_chunk + off);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public ref T GetChunkComponentDataRW<T>(ref ComponentTypeHandle<T> typeHandle) where T : unmanaged, IComponentData
+        {
+            typeHandle.EnsureCached(_archetype);
+            int col = typeHandle.LastCol;
+            if (col < 0) ThrowMissing();
+            ((uint*)((byte*)_chunk + ChunkHeader.VersionsOffset))[col] = typeHandle.GlobalVersion;
+            return ref *(T*)((byte*)_chunk + typeHandle.LastOffset);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -261,6 +332,82 @@ namespace Unity.Entities
             int col = typeHandle.ResolveColumn(_archetype);
             if (col >= 0) ((uint*)((byte*)_chunk + ChunkHeader.VersionsOffset))[col] = typeHandle.GlobalVersion;
         }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public NativeArray<T> GetDynamicComponentDataArrayReinterpret<T>(ref DynamicComponentTypeHandle typeHandle, int expectedTypeSize) where T : struct
+        {
+            int col = WorldOps.ColumnOf(_archetype, typeHandle.NativeType.TypeIndex);
+            if (col < 0) return default;
+            if (typeHandle.ReadOnlyFlag == 0)
+                ((uint*)((byte*)_chunk + ChunkHeader.VersionsOffset))[col] = typeHandle.GlobalVersion;
+            int stride = _archetype->Sizes[col];
+            byte* ptr = (byte*)_chunk + _archetype->Offsets[col] + (long)_baseRow * stride;
+            int elemCount = (int)((long)_count * stride / expectedTypeSize);
+            return new NativeArray<T>(ptr, elemCount, Allocator.None);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void* GetDynamicComponentDataPtrRO(ref DynamicComponentTypeHandle typeHandle)
+        {
+            int col = WorldOps.ColumnOf(_archetype, typeHandle.NativeType.TypeIndex);
+            if (col < 0) return null;
+            return (byte*)_chunk + _archetype->Offsets[col] + (long)_baseRow * _archetype->Sizes[col];
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void* GetDynamicComponentDataPtrRW(ref DynamicComponentTypeHandle typeHandle)
+        {
+            int col = WorldOps.ColumnOf(_archetype, typeHandle.NativeType.TypeIndex);
+            if (col < 0) return null;
+            ((uint*)((byte*)_chunk + ChunkHeader.VersionsOffset))[col] = typeHandle.GlobalVersion;
+            return (byte*)_chunk + _archetype->Offsets[col] + (long)_baseRow * _archetype->Sizes[col];
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public LowLevel.Unsafe.UnsafeUntypedBufferAccessor GetUntypedBufferAccessor(ref DynamicComponentTypeHandle typeHandle)
+        {
+            int col = WorldOps.ColumnOf(_archetype, typeHandle.NativeType.TypeIndex);
+            if (col < 0) return default;
+            if (typeHandle.ReadOnlyFlag == 0)
+                ((uint*)((byte*)_chunk + ChunkHeader.VersionsOffset))[col] = typeHandle.GlobalVersion;
+            int stride = _archetype->Sizes[col];
+            int elemSize = typeHandle.NativeType.BufferElementSize;
+            byte* ptr = (byte*)_chunk + _archetype->Offsets[col] + (long)_baseRow * stride;
+            return new LowLevel.Unsafe.UnsafeUntypedBufferAccessor(ptr, _archetype->World, stride, elemSize, _count);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public EnabledMask GetEnabledMask(ref DynamicComponentTypeHandle typeHandle)
+        {
+            int col = WorldOps.ColumnOf(_archetype, typeHandle.NativeType.TypeIndex);
+            if (col < 0) return default;
+            int slot = _archetype->EnableSlot[col];
+            if (slot < 0) return default;
+            ulong* words = EnableOps.BitsOf(_archetype, _chunk, slot);
+            int* disabled = EnableOps.Counts(_archetype, _chunk) + slot;
+            uint* verPtr = typeHandle.ReadOnlyFlag == 0 ? (uint*)((byte*)_chunk + ChunkHeader.VersionsOffset) + col : null;
+            return new EnabledMask(words, disabled, verPtr, typeHandle.GlobalVersion, _baseRow);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public uint GetChangeVersion(ref DynamicComponentTypeHandle typeHandle)
+        {
+            int col = WorldOps.ColumnOf(_archetype, typeHandle.NativeType.TypeIndex);
+            return col < 0 ? 0u : ((uint*)((byte*)_chunk + ChunkHeader.VersionsOffset))[col];
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool DidChange(ref DynamicComponentTypeHandle typeHandle, uint version)
+        {
+            int col = WorldOps.ColumnOf(_archetype, typeHandle.NativeType.TypeIndex);
+            return col >= 0 && (int)(((uint*)((byte*)_chunk + ChunkHeader.VersionsOffset))[col] - version) > 0;
+        }
+
+        public bool Equals(ArchetypeChunk other) => _chunk == other._chunk && _baseRow == other._baseRow && _count == other._count;
+        public override bool Equals(object? obj) => obj is ArchetypeChunk o && Equals(o);
+        public override int GetHashCode() => HashCode.Combine((nint)_chunk, _baseRow, _count);
+        public static bool operator ==(ArchetypeChunk a, ArchetypeChunk b) => a.Equals(b);
+        public static bool operator !=(ArchetypeChunk a, ArchetypeChunk b) => !a.Equals(b);
 
         private static void ThrowMissing() => throw new InvalidOperationException("Chunk lacks component type.");
     }

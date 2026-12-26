@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NoWarn>$(NoWarn);CS0162;CS0219;CS0414;CS0649;CS0169;CS0618;CA1050;CA1416;CA1822;CA2014</NoWarn>
+    <StudioLibsRoot Condition="'$(StudioLibsRoot)' == ''">/home/i/GitHub/studio-new/libs</StudioLibsRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Frent.Native.Entities/Frent.Native.Entities.csproj" />
+    <ProjectReference Include="../Frent.Native.Entities.Generator/Frent.Native.Entities.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <ItemGroup Condition="Exists('$(StudioLibsRoot)/bond/packages/com.bond.unity/Runtime/Core')">
+    <Compile Include="$(StudioLibsRoot)/bond/packages/com.bond.unity/Runtime/Core/**/*.cs" Exclude="$(StudioLibsRoot)/**/Editor/**;$(StudioLibsRoot)/**/Tests/**" />
+  </ItemGroup>
+</Project>

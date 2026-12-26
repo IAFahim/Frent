@@ -58,6 +58,23 @@ namespace Unity.Entities
         public static ComponentType ReadOnly(Type type)
             => new ComponentType(Frent.Native.ComponentType.FromType(type), AccessMode.ReadOnly);
 
+        public static ComponentType FromTypeIndex(TypeIndex typeIndex)
+        {
+            Type? t = TypeManager.GetType(typeIndex);
+            if (t == null) throw new ArgumentException($"Unknown TypeIndex {typeIndex.Value}.", nameof(typeIndex));
+            return new ComponentType(Frent.Native.ComponentType.FromType(t), AccessMode.ReadWrite);
+        }
+
+        public static ComponentType ReadWrite(TypeIndex typeIndex)
+            => FromTypeIndex(typeIndex);
+
+        public static ComponentType ReadOnly(TypeIndex typeIndex)
+        {
+            Type? t = TypeManager.GetType(typeIndex);
+            if (t == null) throw new ArgumentException($"Unknown TypeIndex {typeIndex.Value}.", nameof(typeIndex));
+            return new ComponentType(Frent.Native.ComponentType.FromType(t), AccessMode.ReadOnly);
+        }
+
         public static implicit operator ComponentType(Type type) => ReadWrite(type);
 
         public bool Equals(ComponentType other)
@@ -76,5 +93,10 @@ namespace Unity.Entities
         public ComponentTypeSet(ComponentType t1, ComponentType t2, ComponentType t3) => Types = new[] { t1, t2, t3 };
         public ComponentTypeSet(ComponentType t1, ComponentType t2, ComponentType t3, ComponentType t4) => Types = new[] { t1, t2, t3, t4 };
         public ComponentTypeSet(params ComponentType[] types) => Types = types;
+        public ComponentTypeSet(in Unity.Collections.FixedList128Bytes<ComponentType> types)
+        {
+            Types = new ComponentType[types.Length];
+            for (int i = 0; i < types.Length; i++) Types[i] = types[i];
+        }
     }
 }

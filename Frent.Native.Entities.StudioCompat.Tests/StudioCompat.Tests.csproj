@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <StudioLibsRoot Condition="'$(StudioLibsRoot)' == ''">/home/i/GitHub/studio-new/libs</StudioLibsRoot>
+    <DefineConstants Condition="Exists('$(StudioLibsRoot)/py/unity/com.iafahim.py/Runtime/Py')">$(DefineConstants);STUDIO_LIBS_PRESENT</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageReference Include="NUnit" Version="4.2.2" />
+    <PackageReference Include="NUnit3TestAdapter" Version="4.6.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Frent.Native.Entities/Frent.Native.Entities.csproj" />
+    <ProjectReference Include="../Frent.Native.Entities.Generator/Frent.Native.Entities.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <ItemGroup Condition="Exists('$(StudioLibsRoot)/py/unity/com.iafahim.py/Runtime/Py')">
+    <ProjectReference Include="../Frent.Native.Entities.StudioCompat/StudioPy.csproj" />
+    <ProjectReference Include="../Frent.Native.Entities.StudioCompat/StudioBondCore.csproj" />
+    <ProjectReference Include="../Frent.Native.Entities.StudioCompat/StudioInp.csproj" />
+    <ProjectReference Include="../Frent.Native.Entities.StudioCompat/StudioNeedle.csproj" />
+    <ProjectReference Include="../Frent.Native.Entities.StudioCompat/StudioSvColumns.csproj" />
+    <ProjectReference Include="../Frent.Native.Entities.StudioCompat/StudioSvV4.csproj" />
+    <ProjectReference Include="../Frent.Native.Entities.StudioCompat/StudioGi.csproj" />
+    <ProjectReference Include="../Frent.Native.Entities.StudioCompat/StudioTlCore.csproj" />
+    <ProjectReference Include="../Frent.Native.Entities.StudioCompat/StudioTl.csproj" />
+    <ProjectReference Include="../Frent.Native.Entities.StudioCompat/StudioSa.csproj" />
+  </ItemGroup>
+</Project>

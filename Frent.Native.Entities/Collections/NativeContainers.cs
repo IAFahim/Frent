@@ -7,7 +7,21 @@ using Unity.Jobs;
 
 namespace Unity.Collections
 {
-    public unsafe struct NativeList<T> : IDisposable where T : unmanaged
+    public interface IIndexable<T> where T : struct
+    {
+        int Length { get; set; }
+        ref T ElementAt(int index);
+    }
+
+    public interface INativeList<T> : IIndexable<T> where T : struct
+    {
+        int Capacity { get; set; }
+        bool IsEmpty { get; }
+        T this[int index] { get; set; }
+        void Clear();
+    }
+
+    public unsafe struct NativeList<T> : IDisposable, INativeList<T> where T : unmanaged
     {
         internal struct Header
         {
@@ -143,6 +157,22 @@ namespace Unity.Collections
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public readonly T* GetUnsafeReadOnlyPtr() => _data->Ptr;
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public readonly ParallelWriter AsParallelWriter() => new ParallelWriter(_data);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public readonly NativeArray<T>.Enumerator GetEnumerator() => AsArray().GetEnumerator();
+
+        public readonly void InsertRange(int index, int count)
+        {
+            if (count <= 0) return;
+            Header* d = _data;
+            EnsureCapacity(d->Length + count);
+            int tail = d->Length - index;
+            if (tail > 0) UnsafeUtility.MemMove(d->Ptr + index + count, d->Ptr + index, (long)tail * sizeof(T));
+            d->Length += count;
+        }
+
         public void Dispose()
         {
             if (_data == null) return;
@@ -154,9 +184,34 @@ namespace Unity.Collections
 
         public JobHandle Dispose(JobHandle inputDeps)
         {
-            inputDeps.Complete();
-            Dispose();
-            return default;
+            if (_data == null) return inputDeps;
+            Header* d = _data;
+            _data = null;
+            return new DisposeListJob { Data = d }.Schedule(inputDeps);
+        }
+
+        private struct DisposeListJob : IJob
+        {
+            public Header* Data;
+            public void Execute()
+            {
+                Allocator a = Data->Allocator;
+                if (Data->Ptr != null) UnsafeUtility.Free(Data->Ptr, a);
+                UnsafeUtility.Free(Data, a);
+            }
+        }
+
+        public readonly struct ParallelWriter
+        {
+            private readonly Header* _data;
+            internal ParallelWriter(Header* data) => _data = data;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void AddNoResize(T value)
+            {
+                int idx = Interlocked.Increment(ref _data->Length) - 1;
+                _data->Ptr[idx] = value;
+            }
         }
     }
 
@@ -196,9 +251,12 @@ namespace Unity.Collections
 
         public JobHandle Dispose(JobHandle inputDeps)
         {
-            inputDeps.Complete();
-            Dispose();
-            return default;
+            if (_ptr == null) return inputDeps;
+            void* p = _ptr;
+            Allocator a = _allocator;
+            _ptr = null;
+            _allocator = Allocator.Invalid;
+            return new DeferredFreeJob { Ptr = p, Allocator = a }.Schedule(inputDeps);
         }
 
         public readonly struct ReadOnly
@@ -287,6 +345,60 @@ namespace Unity.Collections
         {
             UnsafeUtility.MemClear(_t->States, _t->Capacity);
             _t->Count = 0;
+        }
+
+        public readonly ReadOnly AsReadOnly() => new ReadOnly(_t);
+
+        public readonly Enumerator GetEnumerator() => new Enumerator(_t);
+
+        public struct KVPair<TK, TV> where TK : unmanaged where TV : unmanaged
+        {
+            public TK Key;
+            public TV Value;
+            public KVPair(TK key, TV value) { Key = key; Value = value; }
+        }
+
+        public struct Enumerator : IDisposable
+        {
+            private readonly Table* _t;
+            private int _index;
+            internal Enumerator(Table* t) { _t = t; _index = -1; }
+            public bool MoveNext()
+            {
+                if (_t == null) return false;
+                while (++_index < _t->Capacity)
+                    if (_t->States[_index] == 1) return true;
+                return false;
+            }
+            public readonly KVPair<TKey, TValue> Current => new KVPair<TKey, TValue>(_t->Keys[_index], _t->Values[_index]);
+            public void Reset() => _index = -1;
+            public void Dispose() { }
+        }
+
+        public readonly struct ReadOnly
+        {
+            private readonly Table* _t;
+            internal ReadOnly(Table* t) => _t = t;
+            public bool IsCreated => _t != null;
+            public int Count => _t == null ? 0 : _t->Count;
+            public bool IsEmpty => _t == null || _t->Count == 0;
+            public bool ContainsKey(TKey key) => FindSlot(_t, key) >= 0;
+            public bool TryGetValue(TKey key, out TValue item)
+            {
+                int slot = FindSlot(_t, key);
+                if (slot >= 0) { item = _t->Values[slot]; return true; }
+                item = default;
+                return false;
+            }
+            public TValue this[TKey key]
+            {
+                get
+                {
+                    if (TryGetValue(key, out TValue v)) return v;
+                    throw new KeyNotFoundException();
+                }
+            }
+            public Enumerator GetEnumerator() => new Enumerator(_t);
         }
 
         private static int FindSlot(Table* t, TKey key)

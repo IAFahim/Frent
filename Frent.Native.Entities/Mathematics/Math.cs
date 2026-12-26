@@ -85,7 +85,15 @@ namespace Unity.Mathematics
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static float lerp(float a, float b, float s) => a + s * (b - a);
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float2 lerp(float2 a, float2 b, float s) => a + s * (b - a);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static float3 lerp(float3 a, float3 b, float s) => a + s * (b - a);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float4 lerp(float4 a, float4 b, float s) => a + s * (b - a);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool isfinite(float x) => float.IsFinite(x);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool isfinite(double x) => double.IsFinite(x);
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static float mad(float a, float b, float c) => a * b + c;
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -182,6 +190,8 @@ namespace Unity.Mathematics
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static float length(float4 x) => sqrt(dot(x, x));
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float distancesq(float2 a, float2 b) => lengthsq(b - a);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static float distancesq(float3 a, float3 b) => lengthsq(b - a);
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static float distance(float3 a, float3 b) => length(b - a);
@@ -205,11 +215,50 @@ namespace Unity.Mathematics
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static quaternion normalizesafe(quaternion q, quaternion defaultValue = default)
+        {
+            float lenSq = dot(q.value, q.value);
+            return lenSq > FLT_MIN_NORMAL ? new quaternion(q.value * rsqrt(lenSq)) : defaultValue;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static quaternion nlerp(quaternion q1, quaternion q2, float t)
+        {
+            float dt = dot(q1.value, q2.value);
+            if (dt < 0f) q2.value = -q2.value;
+            return normalize(new quaternion(lerp(q1.value, q2.value, t)));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static quaternion conjugate(quaternion q) => new quaternion(-q.value.x, -q.value.y, -q.value.z, q.value.w);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static quaternion inverse(quaternion q)
             => new quaternion(conjugate(q).value * (1f / dot(q.value, q.value)));
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int ceilpow2(int x)
+        {
+            x -= 1;
+            x |= x >> 1;
+            x |= x >> 2;
+            x |= x >> 4;
+            x |= x >> 8;
+            x |= x >> 16;
+            return x + 1;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static uint ceilpow2(uint x)
+        {
+            x -= 1;
+            x |= x >> 1;
+            x |= x >> 2;
+            x |= x >> 4;
+            x |= x >> 8;
+            x |= x >> 16;
+            return x + 1;
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static quaternion mul(quaternion a, quaternion b)
@@ -232,6 +281,10 @@ namespace Unity.Mathematics
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static float3 transform(float4x4 a, float3 b)
             => a.c0.xyz * b.x + a.c1.xyz * b.y + a.c2.xyz * b.z + a.c3.xyz;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float3x3 mul(float3x3 a, float3x3 b)
+            => new float3x3(mul(a, b.c0), mul(a, b.c1), mul(a, b.c2));
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static float3 rotate(float4x4 a, float3 b)

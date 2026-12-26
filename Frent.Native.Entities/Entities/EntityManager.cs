@@ -17,6 +17,12 @@ namespace Unity.Entities
         }
 
         public readonly World World => Runtime->ManagedWorld;
+        public readonly WorldUnmanaged WorldUnmanaged => new WorldUnmanaged(Runtime);
+        public readonly uint GlobalSystemVersion => NativeWorld.GlobalVersion;
+
+        public readonly string GetName(Entity entity) => Runtime->ManagedWorld.GetEntityName(entity);
+        public readonly void SetName(Entity entity, string name) => Runtime->ManagedWorld.SetEntityName(entity, name);
+        public readonly void SetName(Entity entity, in FixedString64Bytes name) => Runtime->ManagedWorld.SetEntityName(entity, name.ToString());
 
         public readonly void CompleteAllTrackedJobs() => Runtime->CompleteAllJobs();
         public readonly void CompleteDependencyBeforeRO<T>() where T : unmanaged => Runtime->CompleteAllJobs();
@@ -115,11 +121,24 @@ namespace Unity.Entities
         public readonly void RemoveComponent(Entity entity, ComponentType componentType)
             => NativeWorld.RemoveComponent(entity.ToNative(), componentType.Native);
 
+        public readonly void RemoveComponent(Entity entity, in ComponentTypeSet types)
+        {
+            for (int i = 0; i < types.Types.Length; i++)
+                NativeWorld.RemoveComponent(entity.ToNative(), types.Types[i].Native);
+        }
+
         public readonly void RemoveComponent<T>(EntityQuery query) where T : unmanaged
             => NativeWorld.RemoveComponent<T>(query.Native);
 
         public readonly bool HasComponent<T>(Entity entity) where T : unmanaged
             => NativeWorld.HasComponent<T>(entity.ToNative());
+
+        public readonly bool HasComponent(Entity entity, ComponentType componentType)
+        {
+            EntityRecord* r = WorldOps.GetRecordChecked(NativeWorld._data, entity.ToNative());
+            ChunkSlot s = NativeWorld._data->ChunkTable[r->ChunkId];
+            return WorldOps.ColumnOf(s.Archetype, componentType.Native.TypeIndex) >= 0;
+        }
 
         public readonly bool HasBuffer<T>(Entity entity) where T : unmanaged, IBufferElementData
             => NativeWorld.HasBuffer<T>(entity.ToNative());
@@ -148,6 +167,42 @@ namespace Unity.Entities
             NativeWorld.SetComponentEnabled<T>(entity.ToNative(), value);
         }
 
+        public readonly void SetComponentEnabled(Entity entity, ComponentType componentType, bool value)
+        {
+            Runtime->CompleteAllJobs();
+            EntityRecord* r = WorldOps.GetRecordChecked(NativeWorld._data, entity.ToNative());
+            ChunkSlot s = NativeWorld._data->ChunkTable[r->ChunkId];
+            int col = WorldOps.ColumnOf(s.Archetype, componentType.Native.TypeIndex);
+            if (col < 0) throw new InvalidOperationException("Entity lacks component type.");
+            int slot = s.Archetype->EnableSlot[col];
+            if (slot < 0) throw new InvalidOperationException("Component type is not enableable.");
+            if (EnableOps.SetAtomic(s.Archetype, s.Chunk, slot, r->Row, value))
+                ((uint*)((byte*)s.Chunk + ChunkHeader.VersionsOffset))[col] = NativeWorld.GlobalVersion;
+        }
+
+        public readonly bool IsComponentEnabled(Entity entity, ComponentType componentType)
+        {
+            Runtime->CompleteAllJobs();
+            EntityRecord* r = WorldOps.GetRecordChecked(NativeWorld._data, entity.ToNative());
+            ChunkSlot s = NativeWorld._data->ChunkTable[r->ChunkId];
+            int col = WorldOps.ColumnOf(s.Archetype, componentType.Native.TypeIndex);
+            if (col < 0) return false;
+            int slot = s.Archetype->EnableSlot[col];
+            return slot < 0 || EnableOps.Get(EnableOps.BitsOf(s.Archetype, s.Chunk, slot), r->Row);
+        }
+
+        public readonly void AddComponentData<T>(SystemHandle system, T componentData) where T : unmanaged, IComponentData
+            => AddComponentData(Runtime->ManagedWorld.GetOrCreateSystemEntity(system), componentData);
+
+        public readonly T GetComponentData<T>(SystemHandle system) where T : unmanaged, IComponentData
+            => GetComponentData<T>(Runtime->ManagedWorld.GetOrCreateSystemEntity(system));
+
+        public readonly void SetComponentData<T>(SystemHandle system, T componentData) where T : unmanaged, IComponentData
+            => SetComponentData(Runtime->ManagedWorld.GetOrCreateSystemEntity(system), componentData);
+
+        public readonly bool HasComponent<T>(SystemHandle system) where T : unmanaged
+            => HasComponent<T>(Runtime->ManagedWorld.GetOrCreateSystemEntity(system));
+
         public readonly DynamicBuffer<T> AddBuffer<T>(Entity entity) where T : unmanaged, IBufferElementData
         {
             Runtime->CompleteAllJobs();
@@ -167,6 +222,13 @@ namespace Unity.Entities
             int off = WorldOps.OffsetOf(s.Archetype, ChunkComponentType<T>.Value.TypeIndex);
             if (off < 0) throw new InvalidOperationException("Chunk lacks chunk component.");
             return *(T*)((byte*)s.Chunk + off);
+        }
+
+        public readonly T GetChunkComponentData<T>(ArchetypeChunk chunk) where T : unmanaged, IComponentData
+        {
+            int off = WorldOps.OffsetOf(chunk._archetype, ChunkComponentType<T>.Value.TypeIndex);
+            if (off < 0) throw new InvalidOperationException("Chunk lacks chunk component.");
+            return *(T*)((byte*)chunk._chunk + off);
         }
 
         public readonly void SetChunkComponentData<T>(Entity entity, T value) where T : unmanaged, IComponentData
@@ -199,6 +261,17 @@ namespace Unity.Entities
         public readonly EntityQuery CreateEntityQuery(EntityQueryDesc desc)
             => new EntityQuery(NativeWorld.CreateQuery(desc.ToNativeDesc()), Runtime);
 
+        public readonly EntityQuery CreateEntityQuery(params EntityQueryDesc[] descs)
+        {
+            if (descs == null || descs.Length == 0) return CreateEntityQuery(Array.Empty<ComponentType>());
+            if (descs.Length == 1) return CreateEntityQuery(descs[0]);
+            var queries = new NativeQuery[descs.Length];
+            for (int i = 0; i < descs.Length; i++)
+                queries[i] = NativeWorld.CreateQuery(descs[i].ToNativeDesc());
+            int slot = Runtime->ManagedWorld.RegisterMultiQuery(queries);
+            return new EntityQuery(queries[0], Runtime, slot);
+        }
+
         public readonly EntityQuery CreateEntityQuery(in QueryDesc desc)
             => new EntityQuery(NativeWorld.CreateQuery(desc), Runtime);
 
@@ -222,6 +295,139 @@ namespace Unity.Entities
 
         public readonly BufferLookup<T> GetBufferLookup<T>(bool isReadOnly = false) where T : unmanaged, IBufferElementData
             => new BufferLookup<T>(NativeWorld._data, ComponentType<T>.Value, NativeWorld.GlobalVersion, isReadOnly);
+
+        public readonly DynamicComponentTypeHandle GetDynamicComponentTypeHandle(ComponentType type)
+            => new DynamicComponentTypeHandle(type.Native, NativeWorld.GlobalVersion, type.IsReadOnly);
+
+        public readonly int GetComponentOrderVersion<T>() where T : unmanaged => (int)NativeWorld.GlobalVersion;
+        public readonly int GetComponentOrderVersion(ComponentType type) => (int)NativeWorld.GlobalVersion;
+
+        public readonly bool HasChunkComponent<T>(Entity entity) where T : unmanaged, IComponentData
+        {
+            EntityRecord* r = WorldOps.GetRecordChecked(NativeWorld._data, entity.ToNative());
+            ChunkSlot s = NativeWorld._data->ChunkTable[r->ChunkId];
+            return WorldOps.ColumnOf(s.Archetype, ChunkComponentType<T>.Value.TypeIndex) >= 0;
+        }
+
+        public readonly void AddChunkComponentData<T>(Entity entity, T value = default) where T : unmanaged, IComponentData
+        {
+            Runtime->CompleteAllJobs();
+            NativeWorld.AddComponent(entity.ToNative(), ChunkComponentType<T>.Value, &value);
+        }
+
+        public readonly void AddComponent(EntityQuery query, ComponentType componentType)
+        {
+            Runtime->CompleteAllJobs();
+            NativeWorld.AddComponent(query.Native, componentType.Native, null);
+        }
+
+        public readonly void RemoveComponent(EntityQuery query, ComponentType componentType)
+        {
+            Runtime->CompleteAllJobs();
+            NativeWorld.RemoveComponent(query.Native, componentType.Native);
+        }
+
+        public readonly void AddComponent(EntityQuery query, in ComponentTypeSet types)
+        {
+            Runtime->CompleteAllJobs();
+            for (int i = 0; i < types.Types.Length; i++)
+                NativeWorld.AddComponent(query.Native, types.Types[i].Native, null);
+        }
+
+        public readonly void RemoveComponent(EntityQuery query, in ComponentTypeSet types)
+        {
+            Runtime->CompleteAllJobs();
+            for (int i = 0; i < types.Types.Length; i++)
+                NativeWorld.RemoveComponent(query.Native, types.Types[i].Native);
+        }
+
+        public readonly void CopyEntitiesFrom(EntityManager src, NativeArray<Entity> srcEntities, NativeArray<Entity> outputEntities)
+        {
+            src.Runtime->CompleteAllJobs();
+            Runtime->CompleteAllJobs();
+            for (int i = 0; i < srcEntities.Length; i++)
+                outputEntities[i] = CloneEntityFrom(src, srcEntities[i]);
+        }
+
+        public readonly void MoveEntitiesFrom(out NativeArray<Entity> movedEntities, EntityManager src, EntityQuery query)
+        {
+            src.Runtime->CompleteAllJobs();
+            Runtime->CompleteAllJobs();
+            using NativeArray<Entity> srcEntities = query.ToEntityArray(Allocator.Temp);
+            movedEntities = new NativeArray<Entity>(srcEntities.Length, Allocator.Temp);
+            for (int i = 0; i < srcEntities.Length; i++)
+                movedEntities[i] = CloneEntityFrom(src, srcEntities[i]);
+            src.DestroyEntity(query);
+        }
+
+        private readonly Entity CloneEntityFrom(EntityManager src, Entity srcEntity)
+        {
+            EntityRecord* sr = WorldOps.GetRecordChecked(src.NativeWorld._data, srcEntity.ToNative());
+            ChunkSlot sc = src.NativeWorld._data->ChunkTable[sr->ChunkId];
+            ArchetypeData* sa = sc.Archetype;
+            var rawTypes = stackalloc Frent.Native.ComponentType[sa->TypeCount];
+            for (int c = 0; c < sa->TypeCount; c++)
+            {
+                var info = TypeManager.GetTypeInfo(new TypeIndex { Value = sa->Types[c] });
+                Type? t = TypeManager.GetType(info.TypeIndex);
+                rawTypes[c] = t != null ? Frent.Native.ComponentType.FromType(t) : default;
+            }
+            Entity dstEntity = Entity.FromNative(NativeWorld.CreateEntity(NativeWorld.GetOrCreateArchetype(rawTypes, sa->TypeCount)));
+            EntityRecord* dr = WorldOps.GetRecordChecked(NativeWorld._data, dstEntity.ToNative());
+            ChunkSlot dc = NativeWorld._data->ChunkTable[dr->ChunkId];
+            for (int c = 0; c < sa->TypeCount; c++)
+            {
+                int typeIdx = sa->Types[c];
+                int dCol = WorldOps.ColumnOf(dc.Archetype, typeIdx);
+                if (dCol < 0) continue;
+                int sz = sa->Sizes[c];
+                if (sz <= 0) continue;
+                byte* sp = (byte*)sc.Chunk + sa->Offsets[c] + (long)sr->Row * sz;
+                byte* dp = (byte*)dc.Chunk + dc.Archetype->Offsets[dCol] + (long)dr->Row * sz;
+                TypeInfo tInfo = TypeManager.GetTypeInfo(new TypeIndex { Value = typeIdx });
+                if (tInfo.Category == TypeCategory.BufferData)
+                {
+                    var sh = (BufferHeader*)sp;
+                    var dh = (BufferHeader*)dp;
+                    int elemSz = tInfo.ElementSize;
+                    int len = sh->Length;
+                    byte* srcData = sh->Pointer != null ? sh->Pointer : sp + BufferHeader.Size;
+                    int inlineCap = (sz - BufferHeader.Size) / elemSz;
+                    if (len <= inlineCap)
+                    {
+                        if (len > 0) Buffer.MemoryCopy(srcData, dp + BufferHeader.Size, (long)len * elemSz, (long)len * elemSz);
+                        dh->Pointer = null; dh->Length = len; dh->Capacity = inlineCap;
+                    }
+                    else
+                    {
+                        byte* mem = (byte*)Mem.Alloc(NativeWorld._data->Allocator, (long)len * elemSz, 16);
+                        Buffer.MemoryCopy(srcData, mem, (long)len * elemSz, (long)len * elemSz);
+                        dh->Pointer = mem; dh->Length = len; dh->Capacity = len;
+                    }
+                }
+                else
+                {
+                    Buffer.MemoryCopy(sp, dp, sz, sz);
+                }
+                int sSlot = sa->EnableSlot[c];
+                int dSlot = dc.Archetype->EnableSlot[dCol];
+                if (sSlot >= 0 && dSlot >= 0)
+                    EnableOps.SetAtomic(dc.Archetype, dc.Chunk, dSlot, dr->Row, EnableOps.Get(EnableOps.BitsOf(sa, sc.Chunk, sSlot), sr->Row));
+            }
+            return dstEntity;
+        }
+
+        public readonly NativeArray<Entity> GetAllEntities(Allocator allocator)
+        {
+            using EntityQuery q = CreateEntityQuery(Array.Empty<ComponentType>());
+            return q.ToEntityArray(allocator);
+        }
+
+        public readonly NativeArray<ArchetypeChunk> GetAllChunks(Allocator allocator)
+        {
+            using EntityQuery q = CreateEntityQuery(Array.Empty<ComponentType>());
+            return q.ToArchetypeChunkArray(allocator);
+        }
 
         public readonly EntityStorageInfoLookup GetEntityStorageInfoLookup()
             => new EntityStorageInfoLookup(NativeWorld._data);

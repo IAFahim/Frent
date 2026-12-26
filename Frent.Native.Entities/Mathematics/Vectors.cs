@@ -236,6 +236,8 @@ namespace Unity.Mathematics
         public static bool2 operator ==(float2 a, float2 b) => new bool2(a.x == b.x, a.y == b.y);
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool2 operator !=(float2 a, float2 b) => new bool2(a.x != b.x, a.y != b.y);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static implicit operator float2(float v) => new float2(v);
 
         public readonly bool Equals(float2 o) => x == o.x && y == o.y;
         public override readonly bool Equals(object? o) => o is float2 v && Equals(v);
@@ -258,6 +260,8 @@ namespace Unity.Mathematics
         public float3(float v) { x = v; y = v; z = v; }
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public float3(float2 xy, float z) { x = xy.x; y = xy.y; this.z = z; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public float3(half3 v) { x = v.x; y = v.y; z = v.z; }
 
         public float2 xy
         {
@@ -296,6 +300,10 @@ namespace Unity.Mathematics
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool3 operator !=(float3 a, float3 b) => new bool3(a.x != b.x, a.y != b.y, a.z != b.z);
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool3 operator >(float3 a, float3 b) => new bool3(a.x > b.x, a.y > b.y, a.z > b.z);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool3 operator <(float3 a, float3 b) => new bool3(a.x < b.x, a.y < b.y, a.z < b.z);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static implicit operator float3(float v) => new float3(v);
 
         public readonly bool Equals(float3 o) => x == o.x && y == o.y && z == o.z;
@@ -320,6 +328,8 @@ namespace Unity.Mathematics
         public float4(float3 xyz, float w) { x = xyz.x; y = xyz.y; z = xyz.z; this.w = w; }
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public float4(float v) { x = v; y = v; z = v; w = v; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public float4(half4 v) { x = v.x; y = v.y; z = v.z; w = v.w; }
 
         public float3 xyz
         {
@@ -349,6 +359,8 @@ namespace Unity.Mathematics
         public static bool4 operator ==(float4 a, float4 b) => new bool4(a.x == b.x, a.y == b.y, a.z == b.z, a.w == b.w);
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool4 operator !=(float4 a, float4 b) => new bool4(a.x != b.x, a.y != b.y, a.z != b.z, a.w != b.w);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static implicit operator float4(float v) => new float4(v);
 
         public readonly bool Equals(float4 o) => x == o.x && y == o.y && z == o.z && w == o.w;
         public override readonly bool Equals(object? o) => o is float4 v && Equals(v);

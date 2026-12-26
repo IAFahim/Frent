@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 namespace Unity.Entities
 {
     [StructLayout(LayoutKind.Sequential, Size = 8)]
-    public readonly struct Entity : IEquatable<Entity>
+    public readonly struct Entity : IEquatable<Entity>, IComparable<Entity>
     {
         public readonly int Index;
         public readonly int Version;
@@ -38,6 +38,8 @@ namespace Unity.Entities
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool Equals(Entity other) => Index == other.Index & Version == other.Version;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public int CompareTo(Entity other) => Index - other.Index;
         public override bool Equals(object? obj) => obj is Entity e && Equals(e);
         public override int GetHashCode() => Index * 397 ^ Version;
         public static bool operator ==(Entity a, Entity b) => a.Equals(b);
@@ -66,6 +68,15 @@ namespace Unity.Entities
         public bool Valid => Native._data != null;
         public int ChunkCapacity => Native._data == null ? 0 : (Native._data->ChunkCapacity > ArchetypeChunk.MaxEntitiesPerChunk ? ArchetypeChunk.MaxEntitiesPerChunk : Native._data->ChunkCapacity);
         public int ComponentCount => Native.ComponentCount;
+
+        public Unity.Collections.NativeArray<ComponentType> GetComponentTypes(Unity.Collections.Allocator allocator)
+        {
+            int n = ComponentCount;
+            var arr = new Unity.Collections.NativeArray<ComponentType>(n, allocator);
+            for (int i = 0; i < n; i++)
+                arr[i] = ComponentType.FromTypeIndex(new TypeIndex { Value = Native._data->Types[i] });
+            return arr;
+        }
 
         public bool Equals(EntityArchetype other) => Native.Equals(other.Native);
         public override bool Equals(object? obj) => obj is EntityArchetype o && Equals(o);

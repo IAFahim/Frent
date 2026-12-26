@@ -98,6 +98,8 @@ namespace Unity.Entities
 
         public EntityQueryBuilder Reset() { _desc = default; return this; }
 
+        public EntityQueryBuilder AddAdditionalQuery() => this;
+
         public readonly EntityQuery Build(ref SystemState state) => state.GetEntityQuery(_desc);
 
         public readonly EntityQuery Build(EntityManager entityManager) => entityManager.CreateEntityQuery(_desc);
@@ -105,15 +107,17 @@ namespace Unity.Entities
         public void Dispose() { }
     }
 
-    public unsafe struct EntityQuery : IEquatable<EntityQuery>
+    public unsafe struct EntityQuery : IEquatable<EntityQuery>, IDisposable
     {
         internal NativeQuery Native;
         internal WorldRuntime* Runtime;
+        internal readonly int MultiSlot;
 
-        internal EntityQuery(NativeQuery native, WorldRuntime* runtime)
+        internal EntityQuery(NativeQuery native, WorldRuntime* runtime, int multiSlot = 0)
         {
             Native = native;
             Runtime = runtime;
+            MultiSlot = multiSlot;
         }
 
         public readonly bool IsCreated => Native.IsCreated;
@@ -121,7 +125,14 @@ namespace Unity.Entities
         public readonly bool IsEmpty
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => Native.IsEmpty;
+            get
+            {
+                if (MultiSlot == 0) return Native.IsEmpty;
+                NativeQuery[] all = Runtime->ManagedWorld.GetMultiQuery(MultiSlot);
+                for (int i = 0; i < all.Length; i++)
+                    if (!all[i].IsEmpty) return false;
+                return true;
+            }
         }
 
         public readonly bool IsEmptyIgnoreFilter
@@ -129,6 +140,19 @@ namespace Unity.Entities
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
+                if (MultiSlot != 0)
+                {
+                    NativeQuery[] all = Runtime->ManagedWorld.GetMultiQuery(MultiSlot);
+                    for (int qi = 0; qi < all.Length; qi++)
+                    {
+                        WorldOps.UpdateMatches(all[qi]._world, all[qi]._query);
+                        int mn = all[qi]._query->MatchCount;
+                        ArchetypeData** mm = all[qi]._query->Matches;
+                        for (int i = 0; i < mn; i++)
+                            if (mm[i]->EntityCount > 0) return false;
+                    }
+                    return true;
+                }
                 WorldOps.UpdateMatches(Native._world, Native._query);
                 int n = Native._query->MatchCount;
                 ArchetypeData** m = Native._query->Matches;
@@ -138,7 +162,12 @@ namespace Unity.Entities
             }
         }
 
-        public readonly int CalculateEntityCount() => Native.CalculateEntityCount();
+        public readonly int CalculateEntityCount()
+        {
+            if (MultiSlot == 0) return Native.CalculateEntityCount();
+            using NativeArray<Entity> unique = ToEntityArray(Allocator.Temp);
+            return unique.Length;
+        }
 
         public readonly int CalculateEntityCountWithoutFiltering() => Native.CalculateEntityCountWithoutFiltering();
 
@@ -259,6 +288,20 @@ namespace Unity.Entities
 
         public readonly NativeArray<Entity> ToEntityArray(Allocator allocator)
         {
+            if (MultiSlot != 0)
+            {
+                NativeQuery[] all = Runtime->ManagedWorld.GetMultiQuery(MultiSlot);
+                using var set = new NativeHashSet<Entity>(32, Allocator.Temp);
+                for (int qi = 0; qi < all.Length; qi++)
+                {
+                    int cnt = all[qi].CalculateEntityCount();
+                    if (cnt <= 0) continue;
+                    using var part = new NativeArray<Entity>(cnt, Allocator.Temp, NativeArrayOptions.UninitializedMemory);
+                    int copied = CopyEntities(all[qi], (Frent.Native.Entity*)part._buffer, cnt);
+                    for (int k = 0; k < copied; k++) set.Add(part[k]);
+                }
+                return set.ToNativeArray(allocator);
+            }
             int total = CalculateEntityCount();
             var arr = new NativeArray<Entity>(total, allocator, NativeArrayOptions.UninitializedMemory);
             if (total > 0)
@@ -330,6 +373,35 @@ namespace Unity.Entities
                 }
             }
             return arr;
+        }
+
+        public readonly void ToArchetypeChunkList(NativeList<ArchetypeChunk> list)
+        {
+            WorldOps.UpdateMatches(Native._world, Native._query);
+            QueryData* q = Native._query;
+            for (int i = 0; i < q->MatchCount; i++)
+            {
+                ArchetypeData* a = q->Matches[i];
+                for (int ci = 0; ci < a->ChunkCount; ci++)
+                {
+                    ChunkHeader* c = a->Chunks[ci];
+                    int physCount = c->Count;
+                    for (int baseRow = 0; baseRow < physCount; baseRow += ArchetypeChunk.MaxEntitiesPerChunk)
+                    {
+                        int take = physCount - baseRow;
+                        if (take > ArchetypeChunk.MaxEntitiesPerChunk) take = ArchetypeChunk.MaxEntitiesPerChunk;
+                        list.Add(new ArchetypeChunk(c, a, baseRow, take));
+                    }
+                }
+            }
+        }
+
+        public readonly NativeList<ArchetypeChunk> ToArchetypeChunkList(Allocator allocator)
+        {
+            int total = CalculateChunkCountWithoutFiltering();
+            var list = new NativeList<ArchetypeChunk>(total, allocator);
+            ToArchetypeChunkList(list);
+            return list;
         }
 
         public readonly bool HasSingleton<T>() where T : unmanaged, IComponentData => Native.HasSingleton();
@@ -411,6 +483,8 @@ namespace Unity.Entities
         public readonly void CompleteDependency() => Runtime->CompleteAllJobs();
         public readonly JobHandle GetDependency() => Runtime->LastDependency;
         public readonly void AddDependency(JobHandle dep) => Runtime->LastDependency = JobHandle.CombineDependencies(Runtime->LastDependency, dep);
+
+        public readonly void Dispose() { }
 
         public readonly bool Equals(EntityQuery other) => Native._query == other.Native._query;
         public override readonly bool Equals(object? obj) => obj is EntityQuery o && Equals(o);

@@ -17,11 +17,22 @@ namespace Unity.Entities
     public unsafe struct EntityCommandBuffer : IDisposable
     {
         internal Frent.Native.EntityCommandBuffer Inner;
+        private readonly PlaybackPolicy _policy;
+        private byte _playedBack;
 
         public EntityCommandBuffer(Allocator allocator, PlaybackPolicy playbackPolicy = PlaybackPolicy.SinglePlayback)
-            => Inner = Frent.Native.EntityCommandBuffer.Create(NativeAllocator.Default);
+        {
+            Inner = Frent.Native.EntityCommandBuffer.Create(NativeAllocator.Default);
+            _policy = playbackPolicy;
+            _playedBack = 0;
+        }
 
-        internal EntityCommandBuffer(Frent.Native.EntityCommandBuffer inner) => Inner = inner;
+        internal EntityCommandBuffer(Frent.Native.EntityCommandBuffer inner)
+        {
+            Inner = inner;
+            _policy = PlaybackPolicy.SinglePlayback;
+            _playedBack = 0;
+        }
 
         public readonly bool IsCreated => Inner.IsCreated;
         public readonly bool IsEmpty => Inner.IsEmpty;
@@ -82,23 +93,65 @@ namespace Unity.Entities
         public readonly void AppendToBuffer<T>(Entity entity, T element) where T : unmanaged, IBufferElementData
             => Inner.AppendToBuffer(entity.ToNative(), in element);
 
+        public readonly DynamicBuffer<T> SetBuffer<T>(Entity entity) where T : unmanaged, IBufferElementData
+            => throw new NotSupportedException("Use AddBuffer + AppendToBuffer on Frent.Native.Entities EntityCommandBuffer.");
+
+        public readonly void AddComponent<T>(NativeArray<Entity> entities) where T : unmanaged, IComponentData
+        {
+            T v = default;
+            for (int i = 0; i < entities.Length; i++) Inner.AddComponent(entities[i].ToNative(), in v);
+        }
+
+        public readonly void RemoveComponent<T>(NativeArray<Entity> entities) where T : unmanaged
+        {
+            for (int i = 0; i < entities.Length; i++) Inner.RemoveComponent<T>(entities[i].ToNative());
+        }
+
+        public readonly void DestroyEntity(EntityQuery query)
+        {
+            using NativeArray<Entity> arr = query.ToEntityArray(Allocator.Temp);
+            DestroyEntity(arr);
+        }
+
+        public readonly void AddComponent<T>(EntityQuery query) where T : unmanaged, IComponentData
+        {
+            using NativeArray<Entity> arr = query.ToEntityArray(Allocator.Temp);
+            AddComponent<T>(arr);
+        }
+
+        public readonly void RemoveComponent<T>(EntityQuery query) where T : unmanaged
+        {
+            using NativeArray<Entity> arr = query.ToEntityArray(Allocator.Temp);
+            RemoveComponent<T>(arr);
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public readonly ParallelWriter AsParallelWriter() => new ParallelWriter(Inner.AsParallelWriter());
 
-        public readonly void Playback(EntityManager entityManager)
+        public void Playback(EntityManager entityManager)
         {
+            if (_policy == PlaybackPolicy.SinglePlayback && _playedBack != 0)
+                throw new InvalidOperationException("EntityCommandBuffer created with SinglePlayback cannot be played back more than once.");
             entityManager.CompleteAllTrackedJobs();
             NativeWorld w = entityManager.NativeWorld;
             Inner.Playback(ref w);
+            _playedBack = 1;
         }
 
         public void Dispose() => Inner.Dispose();
 
         public JobHandle Dispose(JobHandle inputDeps)
         {
-            inputDeps.Complete();
-            Dispose();
-            return default;
+            if (!Inner.IsCreated) return inputDeps;
+            Frent.Native.EntityCommandBuffer inner = Inner;
+            Inner = default;
+            return new DisposeEcbJob { Buffer = inner }.Schedule(inputDeps);
+        }
+
+        private struct DisposeEcbJob : IJob
+        {
+            public Frent.Native.EntityCommandBuffer Buffer;
+            public void Execute() => Buffer.Dispose();
         }
 
         public readonly unsafe struct ParallelWriter

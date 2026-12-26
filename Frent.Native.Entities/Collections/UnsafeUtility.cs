@@ -110,6 +110,23 @@ namespace Unity.Collections.LowLevel.Unsafe
             => System.Runtime.CompilerServices.Unsafe.Add(ref System.Runtime.CompilerServices.Unsafe.AsRef<T>(destination), index) = value;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int SizeOf(Type type) => Marshal.SizeOf(type);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool IsUnmanaged<T>() => !RuntimeHelpers.IsReferenceOrContainsReferences<T>();
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool IsBlittable<T>() where T : struct => !RuntimeHelpers.IsReferenceOrContainsReferences<T>();
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int EnumToInt<T>(T enumValue) where T : struct, IConvertible => System.Runtime.CompilerServices.Unsafe.As<T, int>(ref enumValue);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void CopyPtrToStructure<T>(void* ptr, out T output) where T : struct
+            => output = System.Runtime.CompilerServices.Unsafe.ReadUnaligned<T>(ptr);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void CopyStructureToPtr<T>(ref T input, void* ptr) where T : struct
+            => System.Runtime.CompilerServices.Unsafe.WriteUnaligned(ptr, input);
     }
 }
