@@ -293,6 +293,15 @@ The same loops against Unity's own Entities 7, with the same job as an `IJobEnti
   them; jobs that only copy one value of a row; components of more than 4 values that depend on each other;
   `ScheduleForEachWithEntity`. `ForEachKernels.g.cs` says it for each job.
 
+Scheduling a single job takes a little longer than in Entities. Microseconds on the main thread for one job over 4 entities,
+scheduled and completed (`Frent.Unity/results/schedule-cost.md`):
+
+| Call | IL2CPP | CoreCLR |
+|---|---:|---:|
+| `job.Schedule(query).Complete()` | 1.40 to 1.52 | 1.74 to 2.18 |
+| ten jobs, each after the one before, per job | 0.56 to 0.58 | 0.71 to 0.73 |
+| Entities 7: a system that schedules and completes one `IJobEntity` | 1.17 to 1.21 | 1.37 to 1.96 |
+
 ### Version 0.1
 
 Measured in a Unity 7 Editor and an IL2CPP player with Burst on, with version 0.1 of
