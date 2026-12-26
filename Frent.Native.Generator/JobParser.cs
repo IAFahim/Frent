@@ -157,6 +157,7 @@ namespace Frent.Native.Generator
 
             string[] vectorLoop = System.Array.Empty<string>();
             LoopTarget loops = ForEachKernelGenerator.Target(compilation);
+            bool unity = loops == LoopTarget.Burst;
             if (diags.Count == 0 && loops != LoopTarget.None) vectorLoop = VectorLoop(compilation, loops, executes[0], parameters, ct);
 
             // QueryDesc capacity
@@ -168,6 +169,9 @@ namespace Frent.Native.Generator
             CheckCount(withAny.Count, "Any", display, nameLoc, diags);
             CheckCount(withDisabled.Count, "Disabled", display, nameLoc, diags);
             CheckCount(withPresent.Count, "Present", display, nameLoc, diags);
+
+            if (unity && !diags.Any(d => Diagnostics.ById(d.Id).DefaultSeverity == DiagnosticSeverity.Error) && !UnityJobInfo.Reachable(compilation, job))
+                diags.Add(DiagnosticInfo.Create(Diagnostics.UnityCannotReachJob, nameLoc, display));
 
             DiagnosticInfo? unsafeDiag = DiagnosticInfo.Create(Diagnostics.UnsafeRequired, nameLoc, display);
 
@@ -182,7 +186,8 @@ namespace Frent.Native.Generator
                 diags.ToEquatable(),
                 unsafeDiag,
                 new EquatableArray<string>(vectorLoop),
-                loops == LoopTarget.Burst);
+                unity,
+                unity ? UnityJobInfo.Of(compilation, job) : UnityJobInfo.None);
         }
 
         private static string[] VectorLoop(Compilation compilation, LoopTarget target, IMethodSymbol execute, List<ParamModel> parameters, CancellationToken ct)

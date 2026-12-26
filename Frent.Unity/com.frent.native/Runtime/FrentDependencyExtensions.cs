@@ -32,6 +32,9 @@ namespace Frent.Native.UnityBridge
         public static void AddDependency(this NativeWorld world, in ComponentAccess access, JobHandle job)
             => FrentJobHost.Instance.Add(in world, in access, job);
 
+        /// <summary>How many Unity jobs of <paramref name="world"/> were scheduled and not completed since.</summary>
+        public static int CountRunningJobs(this NativeWorld world) => FrentJobHost.Instance.CountRunning(in world);
+
         /// <summary>Completes the jobs that touch the types of <paramref name="query"/>.</summary>
         public static void CompleteDependency(this NativeQuery query)
             => query.World.CompleteJobs(ComponentAccess.FromChunkJob(query.Desc));

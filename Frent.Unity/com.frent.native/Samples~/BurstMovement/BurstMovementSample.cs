@@ -4,9 +4,6 @@ using Frent.Native.UnityBridge.Samples;
 using Unity.Jobs;
 using UnityEngine;
 
-[assembly: RegisterGenericJobType(typeof(ForEachJob<MoveByVelocityThisFrame, SamplePosition, SampleVelocity>))]
-[assembly: RegisterGenericJobType(typeof(ChunkJobParallel<DespawnOutsideRadius>))]
-
 namespace Frent.Native.UnityBridge.Samples
 {
     using JobHandle = global::Unity.Jobs.JobHandle;

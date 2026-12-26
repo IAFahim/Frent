@@ -28,6 +28,7 @@ namespace Frent.Native.UnityBridge
 {
     public unsafe interface IForEachKernel<TJob, T1> where T1 : unmanaged { int Rows(ref TJob job, T1* rows1, int count); }
     public unsafe interface IForEachKernel<TJob, T1, T2> where T1 : unmanaged where T2 : unmanaged { int Rows(ref TJob job, T1* rows1, T2* rows2, int count); }
+    public unsafe interface IForEachKernel<TJob, T1, T2, T3, T4> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged { int Rows(ref TJob job, T1* rows1, T2* rows2, T3* rows3, T4* rows4, int count); }
     public struct ForEachKernelJob<TJob, TKernel, T1> where TKernel : IForEachKernel<TJob, T1> where T1 : unmanaged { }
     public struct ForEachKernelJob<TJob, TKernel, T1, T2> where TKernel : IForEachKernel<TJob, T1, T2> where T1 : unmanaged where T2 : unmanaged { }
     public static class BurstForEachKernels
@@ -273,9 +274,16 @@ public struct Cell { public int3 Value; }
     [TestCase("float3 a = new float3(c.Value.x); v.Value = a;", "IForEach<Vel, Cell>", "ref Vel v, ref Cell c")] // float3(int)
     [TestCase("v.Value.x = v.Value[1];", "IForEach<Vel>", "ref Vel v")]
     [TestCase("w.A = w.B * 2f;", "IForEach<Wide>", "ref Wide w")] // six values that depend on each other
-    [TestCase("v.Value += p.Value; h.Value += 1f; if (o.Value.x > 0f) h.Value = 0f;", "IForEach<Vel, Pos, Hp, Old>", "ref Vel v, ref Pos p, ref Hp h, ref Old o")] // four components
     public void NotTakenApart(string body, string loop, string args)
         => Assert.That(Generate(Job(body, "", loop, args)).GeneratedText, Does.Contain("// Job: row by row, ").And.Not.Contain("Kernel0"));
+
+    [Test]
+    public void FourComponentsAreTakenApartToo()
+    {
+        string text = Generate(Job("v.Value += p.Value; h.Value += 1f; if (o.Value.x > 0f) h.Value = 0f;", "", "IForEach<Vel, Pos, Hp, Old>", "ref Vel v, ref Pos p, ref Hp h, ref Old o")).GeneratedText;
+        Assert.That(text, Does.Contain("int Rows(").And.Contain("BurstForEachKernels.Register<global::Job, "), text);
+        Assert.That(text, Does.Contain("global::Old* c4"));
+    }
 
     [Test]
     public void LoopShapes()

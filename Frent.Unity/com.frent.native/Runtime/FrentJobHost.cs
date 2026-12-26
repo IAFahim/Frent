@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using Unity.Collections;
+using Unity.Collections.LowLevel.Unsafe;
 using Unity.Jobs;
 using Unity.Profiling;
 
@@ -137,21 +139,39 @@ namespace Frent.Native.UnityBridge
     }
 
     /// <summary>Everything the start of a wrapper job needs besides the wrapper.</summary>
-    readonly struct FrentJobStart
+    readonly unsafe struct FrentJobStart
     {
         public readonly NativeWorld World;
         public readonly ComponentAccess Access;
         public readonly int BatchCount;
         public readonly FrentJobMode Mode;
         public readonly JobHandle DependsOn;
+        /// <summary>A <c>TempJob</c> block the job reads, freed after it, or null.</summary>
+        readonly void* block;
 
-        public FrentJobStart(in NativeWorld world, in ComponentAccess access, int batchCount, FrentJobMode mode, JobHandle dependsOn)
+        public FrentJobStart(in NativeWorld world, in ComponentAccess access, int batchCount, FrentJobMode mode, JobHandle dependsOn, void* block = null)
         {
             World = world;
             Access = access;
             BatchCount = batchCount;
             Mode = mode;
             DependsOn = dependsOn;
+            this.block = block;
+        }
+
+        /// <summary>Frees the payload and the job's block after <paramref name="work"/>.</summary>
+        public JobHandle FreeAfter(ref JobPayload payload, JobHandle work)
+        {
+            JobHandle done = payload.FreeAfter(work);
+            return block == null ? done : new FreeJobBlockJob { Memory = (byte*)block, Allocator = Allocator.TempJob }.Schedule(done);
+        }
+
+        /// <summary>Frees both now: the job ran on the main thread, or Unity refused it.</summary>
+        public void FreeNow(ref JobPayload payload)
+        {
+            payload.FreeNow();
+            if (block != null)
+                UnsafeUtility.Free(block, Allocator.TempJob);
         }
     }
 }

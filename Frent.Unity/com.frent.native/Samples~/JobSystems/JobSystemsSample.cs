@@ -4,10 +4,6 @@ using Frent.Native.UnityBridge.Samples.JobSystems;
 using Unity.Jobs;
 using UnityEngine;
 
-[assembly: RegisterGenericJobType(typeof(ForEachJob<Integrate, SystemsPosition, SystemsVelocity>))]
-[assembly: RegisterGenericJobType(typeof(ForEachJob<Age, SystemsLifetime>))]
-[assembly: RegisterGenericJobType(typeof(ChunkJobParallel<DespawnExpiredOrFar>))]
-
 namespace Frent.Native.UnityBridge.Samples.JobSystems
 {
     using JobHandle = global::Unity.Jobs.JobHandle;

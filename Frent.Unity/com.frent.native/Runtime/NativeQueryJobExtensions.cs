@@ -150,28 +150,7 @@ namespace Frent.Native.UnityBridge
         public static JobHandle StartJobEntity<TChunkJob>(NativeQuery query, ref TChunkJob job, in SystemDesc access, int* entityIndexBases, FrentJobMode mode, JobHandle dependsOn)
             where TChunkJob : unmanaged, IChunkJob
         {
-            JobPayload bases = default;
-            if (entityIndexBases != null)
-            {
-                bases.External = (byte*)entityIndexBases;
-                bases.ExternalAllocator = Allocator.TempJob;
-            }
-            JobHandle done;
-            try
-            {
-                done = StartChunks(query, ref job, ComponentAccess.FromSystem(in access), mode, mode == FrentJobMode.MainThread, dependsOn);
-            }
-            catch
-            {
-                bases.FreeNow();
-                throw;
-            }
-            if (mode == FrentJobMode.MainThread || query.CachedChunkCount == 0)
-            {
-                bases.FreeNow();
-                return done;
-            }
-            return bases.FreeAfter(done);
+            return StartChunks(query, ref job, ComponentAccess.FromSystem(in access), mode, mode == FrentJobMode.MainThread, dependsOn, entityIndexBases);
         }
 
         /// <summary>Room for the <c>[EntityIndexInQuery]</c> bases of <paramref name="query"/>'s chunks.</summary>
@@ -182,22 +161,31 @@ namespace Frent.Native.UnityBridge
             return (int*)global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Malloc(bytes, 64, Allocator.TempJob);
         }
 
+        /// <summary>Frees memory from <see cref="AllocateEntityIndexBases"/> that no job got.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public static void FreeEntityIndexBases(int* bases)
+            => global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Free(bases, Allocator.TempJob);
+
         // ---- shared ----
 
-        static JobHandle StartChunks<TJob>(NativeQuery query, ref TJob job, in ComponentAccess access, FrentJobMode mode, bool copyBack, JobHandle dependsOn)
+        static JobHandle StartChunks<TJob>(NativeQuery query, ref TJob job, in ComponentAccess access, FrentJobMode mode, bool copyBack, JobHandle dependsOn, int* block = null)
             where TJob : unmanaged, IChunkJob
         {
             if (!JobPayload.TryCreate(query, in job, Allocator.TempJob, copyBack, out JobPayload payload, out int chunkCount))
+            {
+                if (block != null)
+                    FreeEntityIndexBases(block);
                 return dependsOn;
+            }
             NativeWorld world = query.World;
             byte filtered = query.HasChangeFilter ? (byte)1 : (byte)0;
             if (mode == FrentJobMode.Parallel)
             {
                 int chunksPerBatch = FrentJobBatching.GetChunksPerBatch(chunkCount);
-                FrentJobStart parallel = new FrentJobStart(in world, in access, FrentJobBatching.BatchCount(chunkCount, chunksPerBatch), mode, dependsOn);
+                FrentJobStart parallel = new FrentJobStart(in world, in access, FrentJobBatching.BatchCount(chunkCount, chunksPerBatch), mode, dependsOn, block);
                 return Start(new ChunkJobParallel<TJob> { Payload = payload, ChunkCount = chunkCount, ChunksPerBatch = chunksPerBatch, Filtered = filtered }, ref payload, in parallel);
             }
-            FrentJobStart start = new FrentJobStart(in world, in access, 1, mode, dependsOn);
+            FrentJobStart start = new FrentJobStart(in world, in access, 1, mode, dependsOn, block);
             return StartSingle(new ChunkJob<TJob> { Payload = payload, ChunkCount = chunkCount, Filtered = filtered }, ref payload, in start, ref job, copyBack);
         }
 
@@ -251,7 +239,7 @@ namespace Frent.Native.UnityBridge
                 FrentJobSafety.End(ref pending);
 #endif
                 if (!scheduled)
-                    payload.FreeNow();
+                    start.FreeNow(ref payload);
             }
             return scheduled ? Track(host, ref payload, in start, work) : work;
         }
@@ -292,7 +280,7 @@ namespace Frent.Native.UnityBridge
                 FrentJobSafety.End(ref pending);
 #endif
                 if (!scheduled)
-                    payload.FreeNow();
+                    start.FreeNow(ref payload);
             }
             return scheduled ? Track(host, ref payload, in start, work) : work;
         }
@@ -314,14 +302,14 @@ namespace Frent.Native.UnityBridge
             }
             catch
             {
-                payload.FreeNow();
+                start.FreeNow(ref payload);
                 throw;
             }
         }
 
         static JobHandle Track(FrentJobHost host, ref JobPayload payload, in FrentJobStart start, JobHandle work)
         {
-            JobHandle done = payload.FreeAfter(work);
+            JobHandle done = start.FreeAfter(ref payload, work);
             host.Add(in start.World, in start.Access, done);
             return done;
         }

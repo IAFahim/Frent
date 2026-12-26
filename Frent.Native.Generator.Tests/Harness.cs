@@ -25,6 +25,9 @@ internal static class Harness
         return refs.ToArray();
     });
 
+    /// <summary>.NET and Frent.Native.</summary>
+    public static MetadataReference[] References => s_references.Value;
+
     public sealed record Result(
         CSharpCompilation Input,
         Compilation Output,

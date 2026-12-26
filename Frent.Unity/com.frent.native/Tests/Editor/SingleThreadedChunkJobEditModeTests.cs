@@ -5,9 +5,6 @@ using Frent.Native.UnityBridge.EditorTests;
 using NUnit.Framework;
 using Unity.Jobs;
 
-[assembly: RegisterGenericJobType(typeof(ChunkJob<NumberRowsInVisitOrder>))]
-[assembly: RegisterGenericJobType(typeof(ChunkJob<TouchPositionsReadOnly>))]
-
 namespace Frent.Native.UnityBridge.EditorTests
 {
     using JobHandle = global::Unity.Jobs.JobHandle;

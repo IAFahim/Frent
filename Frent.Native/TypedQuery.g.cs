@@ -125,14 +125,17 @@ namespace Frent.Native
         void Execute(in ChunkRun<T1> run, int chunkIndexInQuery);
     }
 
-    /// <summary>Wraps an <see cref="IChunkJob{T1}"/> as an <see cref="IChunkJob"/>.</summary>
-    internal unsafe struct ChunkRunJob<TJob, T1> : IChunkJob where TJob : struct, IChunkJob<T1> where T1 : unmanaged
+    /// <summary>Wraps an <see cref="IChunkJob{T1}"/> as an <see cref="IChunkJob"/>. The typed schedule calls build it for you.</summary>
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    public unsafe struct ChunkRunJob<TJob, T1> : IChunkJob where TJob : struct, IChunkJob<T1> where T1 : unmanaged
     {
+        /// <summary>The wrapped job. After a serial run it holds the job's field changes.</summary>
         public TJob Job;
-        public ComponentType Type1;
-        public uint Version;
-        public int ReadOnly;
+        internal ComponentType Type1;
+        internal uint Version;
+        internal int ReadOnly;
 
+        /// <summary>Wraps <paramref name="job"/>. Main thread: it reads the component types' indices.</summary>
         public ChunkRunJob(TJob job, uint version, int readOnly)
         {
             Job = job;
@@ -141,6 +144,7 @@ namespace Frent.Native
             Version = version;
         }
 
+        /// <inheritdoc/>
         [SkipLocalsInit]
         public void Execute(in ChunkView chunk, int chunkIndexInQuery)
         {
@@ -451,15 +455,18 @@ namespace Frent.Native
         void Execute(in ChunkRun<T1, T2> run, int chunkIndexInQuery);
     }
 
-    /// <summary>Wraps an <see cref="IChunkJob{T1, T2}"/> as an <see cref="IChunkJob"/>.</summary>
-    internal unsafe struct ChunkRunJob<TJob, T1, T2> : IChunkJob where TJob : struct, IChunkJob<T1, T2> where T1 : unmanaged where T2 : unmanaged
+    /// <summary>Wraps an <see cref="IChunkJob{T1, T2}"/> as an <see cref="IChunkJob"/>. The typed schedule calls build it for you.</summary>
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    public unsafe struct ChunkRunJob<TJob, T1, T2> : IChunkJob where TJob : struct, IChunkJob<T1, T2> where T1 : unmanaged where T2 : unmanaged
     {
+        /// <summary>The wrapped job. After a serial run it holds the job's field changes.</summary>
         public TJob Job;
-        public ComponentType Type1;
-        public ComponentType Type2;
-        public uint Version;
-        public int ReadOnly;
+        internal ComponentType Type1;
+        internal ComponentType Type2;
+        internal uint Version;
+        internal int ReadOnly;
 
+        /// <summary>Wraps <paramref name="job"/>. Main thread: it reads the component types' indices.</summary>
         public ChunkRunJob(TJob job, uint version, int readOnly)
         {
             Job = job;
@@ -469,6 +476,7 @@ namespace Frent.Native
             Version = version;
         }
 
+        /// <inheritdoc/>
         [SkipLocalsInit]
         public void Execute(in ChunkView chunk, int chunkIndexInQuery)
         {
@@ -795,16 +803,19 @@ namespace Frent.Native
         void Execute(in ChunkRun<T1, T2, T3> run, int chunkIndexInQuery);
     }
 
-    /// <summary>Wraps an <see cref="IChunkJob{T1, T2, T3}"/> as an <see cref="IChunkJob"/>.</summary>
-    internal unsafe struct ChunkRunJob<TJob, T1, T2, T3> : IChunkJob where TJob : struct, IChunkJob<T1, T2, T3> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged
+    /// <summary>Wraps an <see cref="IChunkJob{T1, T2, T3}"/> as an <see cref="IChunkJob"/>. The typed schedule calls build it for you.</summary>
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    public unsafe struct ChunkRunJob<TJob, T1, T2, T3> : IChunkJob where TJob : struct, IChunkJob<T1, T2, T3> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged
     {
+        /// <summary>The wrapped job. After a serial run it holds the job's field changes.</summary>
         public TJob Job;
-        public ComponentType Type1;
-        public ComponentType Type2;
-        public ComponentType Type3;
-        public uint Version;
-        public int ReadOnly;
+        internal ComponentType Type1;
+        internal ComponentType Type2;
+        internal ComponentType Type3;
+        internal uint Version;
+        internal int ReadOnly;
 
+        /// <summary>Wraps <paramref name="job"/>. Main thread: it reads the component types' indices.</summary>
         public ChunkRunJob(TJob job, uint version, int readOnly)
         {
             Job = job;
@@ -815,6 +826,7 @@ namespace Frent.Native
             Version = version;
         }
 
+        /// <inheritdoc/>
         [SkipLocalsInit]
         public void Execute(in ChunkView chunk, int chunkIndexInQuery)
         {
@@ -1157,17 +1169,20 @@ namespace Frent.Native
         void Execute(in ChunkRun<T1, T2, T3, T4> run, int chunkIndexInQuery);
     }
 
-    /// <summary>Wraps an <see cref="IChunkJob{T1, T2, T3, T4}"/> as an <see cref="IChunkJob"/>.</summary>
-    internal unsafe struct ChunkRunJob<TJob, T1, T2, T3, T4> : IChunkJob where TJob : struct, IChunkJob<T1, T2, T3, T4> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged
+    /// <summary>Wraps an <see cref="IChunkJob{T1, T2, T3, T4}"/> as an <see cref="IChunkJob"/>. The typed schedule calls build it for you.</summary>
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    public unsafe struct ChunkRunJob<TJob, T1, T2, T3, T4> : IChunkJob where TJob : struct, IChunkJob<T1, T2, T3, T4> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged
     {
+        /// <summary>The wrapped job. After a serial run it holds the job's field changes.</summary>
         public TJob Job;
-        public ComponentType Type1;
-        public ComponentType Type2;
-        public ComponentType Type3;
-        public ComponentType Type4;
-        public uint Version;
-        public int ReadOnly;
+        internal ComponentType Type1;
+        internal ComponentType Type2;
+        internal ComponentType Type3;
+        internal ComponentType Type4;
+        internal uint Version;
+        internal int ReadOnly;
 
+        /// <summary>Wraps <paramref name="job"/>. Main thread: it reads the component types' indices.</summary>
         public ChunkRunJob(TJob job, uint version, int readOnly)
         {
             Job = job;
@@ -1179,6 +1194,7 @@ namespace Frent.Native
             Version = version;
         }
 
+        /// <inheritdoc/>
         [SkipLocalsInit]
         public void Execute(in ChunkView chunk, int chunkIndexInQuery)
         {
@@ -1537,18 +1553,21 @@ namespace Frent.Native
         void Execute(in ChunkRun<T1, T2, T3, T4, T5> run, int chunkIndexInQuery);
     }
 
-    /// <summary>Wraps an <see cref="IChunkJob{T1, T2, T3, T4, T5}"/> as an <see cref="IChunkJob"/>.</summary>
-    internal unsafe struct ChunkRunJob<TJob, T1, T2, T3, T4, T5> : IChunkJob where TJob : struct, IChunkJob<T1, T2, T3, T4, T5> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged
+    /// <summary>Wraps an <see cref="IChunkJob{T1, T2, T3, T4, T5}"/> as an <see cref="IChunkJob"/>. The typed schedule calls build it for you.</summary>
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    public unsafe struct ChunkRunJob<TJob, T1, T2, T3, T4, T5> : IChunkJob where TJob : struct, IChunkJob<T1, T2, T3, T4, T5> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged
     {
+        /// <summary>The wrapped job. After a serial run it holds the job's field changes.</summary>
         public TJob Job;
-        public ComponentType Type1;
-        public ComponentType Type2;
-        public ComponentType Type3;
-        public ComponentType Type4;
-        public ComponentType Type5;
-        public uint Version;
-        public int ReadOnly;
+        internal ComponentType Type1;
+        internal ComponentType Type2;
+        internal ComponentType Type3;
+        internal ComponentType Type4;
+        internal ComponentType Type5;
+        internal uint Version;
+        internal int ReadOnly;
 
+        /// <summary>Wraps <paramref name="job"/>. Main thread: it reads the component types' indices.</summary>
         public ChunkRunJob(TJob job, uint version, int readOnly)
         {
             Job = job;
@@ -1561,6 +1580,7 @@ namespace Frent.Native
             Version = version;
         }
 
+        /// <inheritdoc/>
         [SkipLocalsInit]
         public void Execute(in ChunkView chunk, int chunkIndexInQuery)
         {
@@ -1935,19 +1955,22 @@ namespace Frent.Native
         void Execute(in ChunkRun<T1, T2, T3, T4, T5, T6> run, int chunkIndexInQuery);
     }
 
-    /// <summary>Wraps an <see cref="IChunkJob{T1, T2, T3, T4, T5, T6}"/> as an <see cref="IChunkJob"/>.</summary>
-    internal unsafe struct ChunkRunJob<TJob, T1, T2, T3, T4, T5, T6> : IChunkJob where TJob : struct, IChunkJob<T1, T2, T3, T4, T5, T6> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged where T6 : unmanaged
+    /// <summary>Wraps an <see cref="IChunkJob{T1, T2, T3, T4, T5, T6}"/> as an <see cref="IChunkJob"/>. The typed schedule calls build it for you.</summary>
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    public unsafe struct ChunkRunJob<TJob, T1, T2, T3, T4, T5, T6> : IChunkJob where TJob : struct, IChunkJob<T1, T2, T3, T4, T5, T6> where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged where T6 : unmanaged
     {
+        /// <summary>The wrapped job. After a serial run it holds the job's field changes.</summary>
         public TJob Job;
-        public ComponentType Type1;
-        public ComponentType Type2;
-        public ComponentType Type3;
-        public ComponentType Type4;
-        public ComponentType Type5;
-        public ComponentType Type6;
-        public uint Version;
-        public int ReadOnly;
+        internal ComponentType Type1;
+        internal ComponentType Type2;
+        internal ComponentType Type3;
+        internal ComponentType Type4;
+        internal ComponentType Type5;
+        internal ComponentType Type6;
+        internal uint Version;
+        internal int ReadOnly;
 
+        /// <summary>Wraps <paramref name="job"/>. Main thread: it reads the component types' indices.</summary>
         public ChunkRunJob(TJob job, uint version, int readOnly)
         {
             Job = job;
@@ -1961,6 +1984,7 @@ namespace Frent.Native
             Version = version;
         }
 
+        /// <inheritdoc/>
         [SkipLocalsInit]
         public void Execute(in ChunkView chunk, int chunkIndexInQuery)
         {

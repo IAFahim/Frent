@@ -3,7 +3,8 @@
 
   Runtime/ForEachJobs.cs                       the Unity jobs that run an IForEach<...> or IForEachWithEntity<...>
   Runtime/ForEachKernels.cs                    what Frent.Native.Generator needs to give Burst its own row loops
-  Runtime/NativeQueryJobExtensions.ForEach.cs  the schedule methods
+  Runtime/NativeQueryJobExtensions.ForEach.cs  their schedule methods
+  Runtime/TypedChunkJobExtensions.cs           the schedule methods of IChunkJob<...>
 
 Run it after a change here; do not edit those files by hand."""
 import os
@@ -332,7 +333,73 @@ namespace Frent.Native.UnityBridge
     return "\n".join(o) + "\n"
 
 
-for name, text in (("ForEachJobs.cs", jobs()), ("ForEachKernels.cs", kernels()), ("NativeQueryJobExtensions.ForEach.cs", schedules())):
+def typed_chunks():
+    o = []
+    w = o.append
+    w(HEADER)
+    w("""using System;
+using Unity.Jobs;
+
+namespace Frent.Native.UnityBridge
+{
+    using JobHandle = global::Unity.Jobs.JobHandle;
+
+    /// <summary>
+    /// Runs <c>IChunkJob&lt;T1, ...&gt;</c> jobs over a typed query on Unity's job system, as Burst code. They read the
+    /// query's types and write its type arguments, except those that the query declares with <c>ReadOnly&lt;T&gt;()</c>.
+    /// </summary>
+    public static class TypedChunkJobExtensions
+    {""")
+    for n in rng(MAX):
+        T = types(n)
+        where = f"            where TJob : unmanaged, IChunkJob<{T}>\n{unmanaged(n, 12)}"
+        body = f"new ChunkRunJob<TJob, {T}>(job, query.Query.World.GlobalVersion, query.ReadOnlyMask)"
+        access = f"Access(query.Query.Desc, query.ReadOnlyMask, stackalloc ComponentType[] {{ {join(n, 'ComponentType<T{i}>.Value')} }})"
+        w(f"""        /// <summary>Schedules the job over the chunks of <paramref name="query"/>, many at the same time on Unity's workers.</summary>
+        public static JobHandle ScheduleParallel<TJob, {T}>(this TJob job, NativeQuery<{T}> query, JobHandle dependsOn = default)
+{where}
+        {{
+            ComponentAccess access = {access};
+            return {body}.ScheduleParallel(query.Query, in access, dependsOn);
+        }}
+
+        /// <summary>Schedules the job on one worker: every chunk in order, with one copy of the job struct.</summary>
+        public static JobHandle Schedule<TJob, {T}>(this TJob job, NativeQuery<{T}> query, JobHandle dependsOn = default)
+{where}
+        {{
+            ComponentAccess access = {access};
+            return {body}.Schedule(query.Query, in access, dependsOn);
+        }}
+
+        /// <summary>Runs the job now on the main thread over every chunk in order.</summary>
+        public static void Run<TJob, {T}>(this TJob job, NativeQuery<{T}> query)
+{where}
+            => RunByRef(ref job, query);
+
+        /// <summary>The same, and hands you back the job struct as <c>Execute</c> left it.</summary>
+        public static void RunByRef<TJob, {T}>(this ref TJob job, NativeQuery<{T}> query)
+{where}
+        {{
+            ComponentAccess access = {access};
+            ChunkRunJob<TJob, {T}> runs = {body};
+            runs.RunByRef(query.Query, in access);
+            job = runs.Job;
+        }}
+""")
+    w("""        static ComponentAccess Access(in QueryDesc query, int readOnly, ReadOnlySpan<ComponentType> arguments)
+        {
+            ComponentAccess access = ComponentAccess.FromQuery(in query);
+            for (int i = 0; i < arguments.Length; i++)
+                if ((readOnly >> i & 1) == 0)
+                    access.AddWrite(arguments[i]);
+            return access;
+        }
+    }
+}""")
+    return "\n".join(o) + "\n"
+
+
+for name, text in (("TypedChunkJobExtensions.cs", typed_chunks()), ("ForEachJobs.cs", jobs()), ("ForEachKernels.cs", kernels()), ("NativeQueryJobExtensions.ForEach.cs", schedules())):
     with open(os.path.join(out_dir, name), "w", newline="\n") as f:
         f.write(text)
     print("wrote", os.path.normpath(os.path.join(out_dir, name)))

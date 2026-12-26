@@ -76,11 +76,16 @@ namespace Frent.Native.Generator
             "Field '{0}' of IJobEntity struct '{1}' has managed type '{2}'; the job then cannot be compiled by Burst or scheduled by the Unity glue (it still runs on .NET)",
             Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
 
+        public static readonly DiagnosticDescriptor UnityCannotReachJob = new("FNJE017",
+            "Unity cannot register a private job",
+            "IJobEntity struct '{0}' is private, so it cannot be registered with Unity's job system and would not run as Burst code; declare it (and the types around it) internal or public",
+            Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
         public static readonly DiagnosticDescriptor[] All =
         {
             NotPartial, GenericJob, ContainingNotPartial, NoExecute, BadExecute, ManagedParameter, UnsupportedParameter,
             ComponentByValue, TagParameter, DuplicateParameter, BadAttributeType, ParameterConflict, TooManyTypes,
-            ReadonlyOrRefStruct, UnsafeRequired, ManagedField,
+            ReadonlyOrRefStruct, UnsafeRequired, ManagedField, UnityCannotReachJob,
         };
 
         private static readonly Dictionary<string, DiagnosticDescriptor> s_byId = Build();

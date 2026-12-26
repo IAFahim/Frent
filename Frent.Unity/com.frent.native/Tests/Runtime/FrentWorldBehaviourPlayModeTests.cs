@@ -8,8 +8,6 @@ using Unity.Jobs;
 using UnityEngine;
 using UnityEngine.TestTools;
 
-[assembly: RegisterGenericJobType(typeof(ChunkJobParallel<RecordWhetherJobRanManaged>))]
-
 namespace Frent.Native.UnityBridge.PlayModeTests
 {
     using JobHandle = global::Unity.Jobs.JobHandle;

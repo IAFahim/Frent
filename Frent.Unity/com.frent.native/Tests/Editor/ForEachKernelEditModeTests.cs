@@ -5,9 +5,6 @@ using NUnit.Framework;
 using Unity.Burst;
 using Unity.Jobs;
 
-[assembly: RegisterGenericJobType(typeof(ForEachJob<CountRowExecutes, EditorTestExecutes, EditorTestKernelRows>))]
-[assembly: RegisterGenericJobType(typeof(ForEachKernelJob<CountRowExecutes, CountKernelRows, EditorTestExecutes, EditorTestKernelRows>))]
-
 namespace Frent.Native.UnityBridge.EditorTests
 {
     public struct EditorTestExecutes { public int Count; }

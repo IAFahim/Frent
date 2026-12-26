@@ -31,6 +31,11 @@ namespace Frent.Native.Generator
             w.Line("#pragma warning disable CS1591");
             if (m.VectorLoop.Length > 0 && !m.Burst)
                 foreach (string u in LaneEmitter.Usings) w.Line(u);
+            if (m.Burst && m.Unity.IsReachable)
+            {
+                w.Line($"[assembly: {UnityJobs.Register}(typeof({UnityJobs.Bridge}ChunkJobParallel<{m.FullName}.ChunkJob>))]");
+                w.Line($"[assembly: {UnityJobs.Register}(typeof({UnityJobs.Bridge}ChunkJob<{m.FullName}.ChunkJob>))]");
+            }
             w.Line();
             if (m.Namespace.Length > 0)
             {
@@ -92,6 +97,8 @@ namespace Frent.Native.Generator
             w.Line($"var desc = {N}SystemDesc.FromQuery(GetQueryDesc());");
             foreach (ParamModel p in columns)
                 w.Line(p.Writes ? $"desc.Write({CT(p.TypeName)});" : $"desc.Read({CT(p.TypeName)});");
+            foreach (string t in m.Unity.LookupReads) w.Line($"desc.Read({CT(t)}); // a [ReadOnly] lookup in the job struct");
+            foreach (string t in m.Unity.LookupWrites) w.Line($"desc.Write({CT(t)}); // a lookup in the job struct");
             w.Line("return desc;");
             w.Close();
             w.Line();
@@ -124,6 +131,51 @@ namespace Frent.Native.Generator
             w.Line();
 
             // ---- Run / ScheduleParallel
+            if (m.Burst) EmitUnitySchedule(w, eiq);
+            else EmitDotNetSchedule(w, eiq);
+
+            EmitChunkJob(w, m, columns, eiq);
+            w.Close();
+        }
+
+        private static void EmitUnitySchedule(Writer w, bool eiq)
+        {
+            const string handle = "global::Unity.Jobs.JobHandle", mode = UnityJobs.Bridge + "FrentJobMode";
+            void Verb(string returns, string name, string summary, string how, bool depends)
+            {
+                string more = depends ? $", {handle} dependsOn = default" : "", pass = depends ? "dependsOn" : "default";
+                w.Line($"/// <summary>{summary} <paramref name=\"query\"/>{how}</summary>");
+                w.Line($"public {returns} {name}({N}NativeQuery query{more}) => __Start(query, {mode}.{(name == "ScheduleParallel" ? "Parallel" : name == "Schedule" ? "SingleWorker" : "MainThread")}, {pass});");
+                w.Line();
+                w.Line($"/// <summary>The same over <see cref=\"CreateQuery\"/> of <paramref name=\"world\"/>.</summary>");
+                w.Line($"public {returns} {name}({N}NativeWorld world{more}) => {name}(CreateQuery(world){(depends ? ", dependsOn" : "")});");
+                w.Line();
+            }
+
+            Verb(handle, "ScheduleParallel", "Schedules the job for every entity of", ", many chunks at the same time on Unity's workers, as Burst code. Each chunk gets its own copy of the job struct.", true);
+            Verb(handle, "Schedule", "Schedules the job for every entity of", ", in order on one worker, as Burst code. One copy of the job struct sees them all.", true);
+            Verb("void", "Run", "Runs the job now, on the main thread and as Burst code, for every entity of", ". Changes that Execute makes to the job's fields stay in this struct.", false);
+
+            w.Line($"private {handle} __Start({N}NativeQuery query, {mode} mode, {handle} dependsOn)");
+            w.Open();
+            string start = $"{UnityJobs.Bridge}NativeQueryJobExtensions.StartJobEntity(query, ref chunkJob, GetSystemDesc(), {(eiq ? "bases" : "null")}, mode, dependsOn);";
+            if (eiq)
+            {
+                w.Line($"int* bases = {UnityJobs.Bridge}NativeQueryJobExtensions.AllocateEntityIndexBases(query);");
+                w.Line("ChunkJob chunkJob;");
+                w.Line("try { chunkJob = Prepare(query, bases); }");
+                w.Line($"catch {{ {UnityJobs.Bridge}NativeQueryJobExtensions.FreeEntityIndexBases(bases); throw; }}");
+            }
+            else w.Line("ChunkJob chunkJob = Prepare(query);");
+            w.Line($"{handle} done = {start}");
+            w.Line($"if (mode == {mode}.MainThread) this = chunkJob.Job;");
+            w.Line("return done;");
+            w.Close();
+            w.Line();
+        }
+
+        private static void EmitDotNetSchedule(Writer w, bool eiq)
+        {
             w.Line("/// <summary>Runs the job over every entity of <paramref name=\"query\"/> on the calling thread (main thread). Field changes the job makes are copied back into this struct.</summary>");
             w.Line($"public void Run({N}NativeQuery query)");
             w.Open();
@@ -149,6 +201,10 @@ namespace Frent.Native.Generator
             w.Line($"public void ScheduleParallel({N}NativeWorld world, in {N}ScheduleOptions options) => ScheduleParallel(CreateQuery(world), options);");
             w.Line();
 
+        }
+
+        private static void EmitChunkJob(Writer w, JobModel m, List<ParamModel> columns, bool eiq)
+        {
             // ---- the chunk job (job-callable)
             w.Line($"/// <summary>The job as a chunk job (see <see cref=\"Prepare\"/>). Job-callable; Burst-compatible when <see cref=\"Job\"/> is.</summary>");
             w.Line($"public unsafe struct ChunkJob : {N}IChunkJob");
@@ -253,9 +309,7 @@ namespace Frent.Native.Generator
 
             w.Line("private static void ThrowNotPrepared()");
             w.Line("    => throw new global::System.InvalidOperationException(\"IJobEntity: get the chunk job from Prepare(query) before executing chunks.\");");
-            w.Close(); // ChunkJob
-
-            w.Close(); // job
+            w.Close();
         }
 
         /// <summary>1-based position of <paramref name="p"/> among the component (not buffer) parameters: the kernel's column number.</summary>
