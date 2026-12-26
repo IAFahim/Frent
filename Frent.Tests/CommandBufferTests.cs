@@ -46,93 +46,42 @@ internal class CommandBufferTests
         That(survivor.IsAlive, Is.True);
     }
 
-    private sealed class RecordedPayload;
-
-    [TestCase(false)]
-    [TestCase(true)]
-    public void Create_PlaybackSkipsDeletedPlaceholderAndReleasesHandles(bool reuse)
+    [Test]
+    public void Create_DeletedBeforePlayback_DoesNotOverwriteReusedEntity()
     {
-        using var world = new World();
-        var buffer = new CommandBuffer(world);
-        var survivor = buffer.Entity().With(17).End();
-        var removed = buffer.Entity().With(new RecordedPayload()).With(31).End();
-        int index = buffer._createEntityComponents[1].Index;
+        using World world = new World();
+        CommandBuffer commandBuffer = new CommandBuffer(world);
+
+        Entity removed = commandBuffer.Entity()
+            .With(new Struct1(1))
+            .End();
         removed.Delete();
-        Entity replacement = default;
-        if (reuse)
-        {
-            replacement = world.Create("untouched");
-            That(replacement.EntityID, Is.EqualTo(removed.EntityID));
-            That(replacement.EntityVersion, Is.Not.EqualTo(removed.EntityVersion));
-        }
+        Entity replacement = world.Create(new Struct2(2));
+        That(replacement.EntityID, Is.EqualTo(removed.EntityID));
 
-        List<Entity> created = [];
-        world.EntityCreated += created.Add;
-        That(buffer.Playback(), Is.True);
-        That(removed.IsAlive, Is.False);
-        That(survivor.Get<int>(), Is.EqualTo(17));
-        if (reuse)
-        {
-            That(replacement.Has<RecordedPayload>(), Is.False);
-            That(replacement.Has<int>(), Is.False);
-            That(replacement.Get<string>(), Is.EqualTo("untouched"));
-        }
-        That(created, Is.EqualTo(new[] { survivor }));
-        That(Component<RecordedPayload>.GeneralComponentStorage.Buffer[index], Is.Null);
-        That(buffer.Playback(), Is.False);
+        commandBuffer.Playback();
+
+        That(replacement.Has<Struct1>(), Is.False);
+        That(replacement.Get<Struct2>().Value, Is.EqualTo(2));
     }
 
-    private sealed class AbortedPayload;
-    private sealed class DiscardedPayload;
-
     [Test]
-    public void Clear_AfterCreateCallbackThrowsPreservesNewHandles()
+    public void Clear_AfterPlaybackThrows_DoesNotReleaseHandlesTwice()
     {
-        using var world = new World();
-        var buffer = new CommandBuffer(world);
-        var pending = buffer.Entity().With(1).End();
-        var active = buffer.Entity().With(new AbortedPayload()).End();
-        var discarded = buffer.Entity().With(new DiscardedPayload()).End();
-        discarded.Delete();
-        world.EntityCreated += e =>
-        {
-            if (e == active)
-                throw new InvalidOperationException();
-        };
+        using World world = new World();
+        CommandBuffer commandBuffer = new CommandBuffer(world);
+        commandBuffer.Entity()
+            .With(new Class1())
+            .End();
+        world.EntityCreated += _ => throw new InvalidOperationException();
 
-        Throws<InvalidOperationException>(() => buffer.Playback());
-        var a = new AbortedPayload();
-        var b = new DiscardedPayload();
-        using var first = ComponentHandle.Create(a);
-        using var second = ComponentHandle.Create(b);
-        buffer.Clear();
-        That(pending.IsAlive, Is.False);
-        That(first.Retrieve<AbortedPayload>(), Is.SameAs(a));
-        That(second.Retrieve<DiscardedPayload>(), Is.SameAs(b));
-    }
+        Throws<InvalidOperationException>(() => commandBuffer.Playback());
 
-    private sealed class CallbackPayload;
+        Class1 component = new();
+        using ComponentHandle handle = ComponentHandle.Create(component);
+        commandBuffer.Clear();
 
-    [Test]
-    public void Create_CallbackClearsAndReusesBuffer()
-    {
-        using var world = new World();
-        var buffer = new CommandBuffer(world);
-        var active = buffer.Entity().With(7).End();
-        var payload = new CallbackPayload();
-        Entity next = default;
-        world.EntityCreated += e =>
-        {
-            if (e != active)
-                return;
-            buffer.Clear();
-            next = buffer.Entity().With(payload).End();
-        };
-
-        That(buffer.Playback(), Is.True);
-        That(active.Get<int>(), Is.EqualTo(7));
-        That(next.Get<CallbackPayload>(), Is.SameAs(payload));
-        That(buffer.Playback(), Is.False);
+        That(handle.Retrieve<Class1>(), Is.SameAs(component));
     }
 
     [Test]

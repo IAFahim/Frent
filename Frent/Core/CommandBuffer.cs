@@ -347,7 +347,7 @@ public class CommandBuffer
 
         while (_createEntityBuffer.TryPop(out CreateCommand createCommand))
         {
-            if (createCommand.BufferLength != 0)
+            if (createCommand.BufferLength > 0)
                 PlaybackCreate(createCommand);
         }
         _createEntityComponents.Clear();
@@ -520,16 +520,13 @@ public class CommandBuffer
     private void PlaybackCreate(CreateCommand command)
     {
         var recorded = _createEntityComponents.AsSpan().Slice(command.BufferIndex, command.BufferLength);
-        Span<ComponentHandle> owned = recorded.Length <= MemoryHelpers.MaxComponentCount
-            ? stackalloc ComponentHandle[recorded.Length]
-            : new ComponentHandle[recorded.Length];
-        recorded.CopyTo(owned);
+        using ComponentHandleArray handles = stackalloc ComponentHandle[recorded.Length];
+        recorded.CopyTo(handles.Span);
         recorded.Clear();
-        using ComponentHandleArray handles = owned;
 
         var entity = command.Entity;
         ref var lookup = ref _world.EntityTable.UnsafeIndexNoResize(entity.EntityID);
-        if (lookup.Archetype is null || lookup.Version != entity.EntityVersion)
+        if (lookup.Archetype is null || lookup.Version != entity.EntityVersion /*the user created the entity, then deleted it before playback*/)
             return;
 
         _world.RemoveEntityPlaceholder(ref lookup);
