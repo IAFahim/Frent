@@ -141,6 +141,32 @@ public unsafe class SerializationTests : WorldTest
     }
 
     [Test]
+    public void LargeCollectedLoadKeepsCrossArchetypeReferences()
+    {
+        Entity anchor = World.CreateEntity(new SerId(-1), new SerNested());
+        for (int i = 0; i < 4097; i++)
+        {
+            var row = World.CreateEntity(new SerId(i), new SerRef { Pad = i, Target = anchor });
+            if (i == 4096) World.SetComponent(anchor, new SerNested { Second = row });
+        }
+
+        using var target = NativeWorld.Create();
+        Entity existing = target.CreateEntity(new SerId(-2), new SerRef { Pad = -2 });
+        var result = RoundTrip(World, target);
+        Assert.That(result.EntityCount, Is.EqualTo(4098));
+        Assert.That(target.EntityCount, Is.EqualTo(4099));
+        var rows = ById(target, result.Entities!);
+        Assert.That(rows[-1], Is.Not.EqualTo(anchor));
+        Assert.That(target.GetComponent<SerNested>(rows[-1]).Second, Is.EqualTo(rows[4096]));
+        for (int i = 0; i < 4097; i++)
+        {
+            var value = target.GetComponent<SerRef>(rows[i]);
+            if (value.Target != rows[-1] || value.Pad != i) Assert.Fail($"Incorrect loaded row {i}");
+        }
+        Assert.That(target.GetComponent<SerRef>(existing).Pad, Is.EqualTo(-2));
+    }
+
+    [Test]
     public void EntityReferencesAreRemappedInNestedFieldsBuffersAndRegisteredOffsets()
     {
         EntityReferences.Register<SerRawRef>(0); // Index and Version form an Entity
