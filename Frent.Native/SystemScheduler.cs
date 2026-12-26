@@ -60,7 +60,6 @@ namespace Frent.Native
         private ComponentAccess* _access;         // [_accessCount] built with the graph: what each system touches
         private int _accessCount;
         private SystemGraphData* _graph;
-        private int[] _serial = Array.Empty<int>(); // one-worker order (FIFO Kahn over the graph), built with it
         private int _generation;
         private uint[] _lastVersion = new uint[8]; // per system: the world version when it last finished
 #if FRENT_SAFETY
@@ -73,7 +72,6 @@ namespace Frent.Native
         private int _running;
         private int _finished;
         private long _readyCost;  // sum of CostOf over _ready
-        private long[] _cost = Array.Empty<long>(); // per system: moving average of its run time in Stopwatch ticks, -1 unknown
         private int _signal;  // bumped (under the lock) whenever a system finishes; spinning workers watch it
         private int _workers; // live worker count (helpers + caller); not reset between runs
         private int _maxWorkers;
@@ -181,21 +179,19 @@ namespace Frent.Native
             for (int i = 0; i < n; i++) _access[i] = ComponentAccess.FromSystem(_descs[i]);
 
             // the order the dispatcher produces with one worker: ready systems in FIFO order, starting in registration order
-            _serial = new int[n];
-            _cost = new long[n];
-            for (int i = 0; i < n; i++) _cost[i] = -1;
-            int[] rem = new int[n];
+            for (int i = 0; i < n; i++) _graph->Cost[i] = -1;
+            int* rem = _graph->Remaining;
             int head = 0, tail = 0;
             for (int i = 0; i < n; i++)
             {
                 rem[i] = _graph->DepStart[i + 1] - _graph->DepStart[i];
-                if (rem[i] == 0) _serial[tail++] = i;
+                if (rem[i] == 0) _graph->Serial[tail++] = i;
             }
             while (head < tail)
             {
-                int sys = _serial[head++];
+                int sys = _graph->Serial[head++];
                 for (int k = _graph->SuccStart[sys]; k < _graph->SuccStart[sys + 1]; k++)
-                    if (--rem[_graph->Succs[k]] == 0) _serial[tail++] = _graph->Succs[k];
+                    if (--rem[_graph->Succs[k]] == 0) _graph->Serial[tail++] = _graph->Succs[k];
             }
         }
 
@@ -419,7 +415,7 @@ namespace Frent.Native
                 lock (_lock)
                 {
                     _running--;
-                    _cost[sys] = _cost[sys] < 0 ? took : (_cost[sys] * 3 + took) >> 2; // moving average
+                    _graph->Cost[sys] = _graph->Cost[sys] < 0 ? took : (_graph->Cost[sys] * 3 + took) >> 2; // moving average
                     if (failure != null)
                     {
                         _error ??= failure;
@@ -478,7 +474,7 @@ namespace Frent.Native
         /// <summary>About what a helper's wake-up costs (10 µs): ready work below this is not worth another thread.</summary>
         private static readonly long KickTicks = Math.Max(1, System.Diagnostics.Stopwatch.Frequency / 100_000);
 
-        private long CostOf(int sys) => _cost[sys] < 0 ? KickTicks : _cost[sys];
+        private long CostOf(int sys) => _graph->Cost[sys] < 0 ? KickTicks : _graph->Cost[sys];
 
         private void RunOne(int sys)
         {
@@ -527,7 +523,7 @@ namespace Frent.Native
         private void RunSerial()
         {
             int n = _systems.Count;
-            int[] order = _serial;
+            int* order = _graph->Serial;
             Exception? failure = null;
             for (int k = 0; k < n; k++)
             {

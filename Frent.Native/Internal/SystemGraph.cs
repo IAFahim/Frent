@@ -21,6 +21,8 @@ namespace Frent.Native
         public int* LevelStart;  // [LevelCount + 1]
         public int* Identity;    // [Count] 0..Count-1 (handles over all or single systems)
         public int* Done;        // [Count] generation that last completed each system
+        public int* Serial;
+        public long* Cost;
         public int* Remaining;   // [Count] predecessors left in the current run
     }
 
@@ -85,11 +87,12 @@ namespace Frent.Native
                 }
 
                 long bytes = Mem.AlignUp(sizeof(SystemGraphData), 16)
-                    + (long)sizeof(int) * (2 * (n + 1) + 2 * edges + 6L * n + (n + 1));
+                    + (long)sizeof(long) * n + (long)sizeof(int) * (2L * (n + 1) + 2 * edges + 6L * n + (n + 1));
                 var g = (SystemGraphData*)Mem.AllocZeroed(alloc, bytes, 64);
                 g->Bytes = bytes;
                 g->Count = n;
-                int* p = (int*)((byte*)g + Mem.AlignUp(sizeof(SystemGraphData), 16));
+                g->Cost = (long*)((byte*)g + Mem.AlignUp(sizeof(SystemGraphData), 16));
+                int* p = (int*)(g->Cost + n);
                 g->DepStart = p; p += n + 1;
                 g->Deps = p; p += edges;
                 g->SuccStart = p; p += n + 1;
@@ -99,6 +102,7 @@ namespace Frent.Native
                 g->Identity = p; p += n;
                 g->Done = p; p += n;
                 g->Remaining = p; p += n;
+                g->Serial = p; p += n;
                 g->LevelStart = p; // n + 1 at most
 
                 int e = 0;
@@ -123,14 +127,13 @@ namespace Frent.Native
 
                 // successors (CSR from the counts)
                 for (int i = 0; i < n; i++) g->SuccStart[i + 1] += g->SuccStart[i];
-                int* fill = (int*)Mem.AllocZeroed(alloc, Math.Max(4, n * sizeof(int)));
+                int* fill = g->Remaining;
                 for (int j = 0; j < n; j++)
                     for (int k = g->DepStart[j]; k < g->DepStart[j + 1]; k++)
                     {
                         int i = g->Deps[k];
                         g->Succs[g->SuccStart[i] + fill[i]++] = j;
                     }
-                Mem.Free(alloc, fill, Math.Max(4, n * sizeof(int)));
 
                 // systems grouped by level (counting sort keeps registration order within a level)
                 g->LevelCount = maxLevel + 1;
