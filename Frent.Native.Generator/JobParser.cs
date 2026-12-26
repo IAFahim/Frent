@@ -155,6 +155,9 @@ namespace Frent.Native.Generator
                 ParseParameters(compilation, exec, parameters, diags, withNone, withAny, withDisabled, withPresent);
             }
 
+            string[] vectorLoop = System.Array.Empty<string>();
+            if (diags.Count == 0 && ForEachKernelGenerator.CanEmit(compilation)) vectorLoop = VectorLoop(compilation, executes[0], parameters, ct);
+
             // QueryDesc capacity
             var all = new HashSet<string>(withAll);
             foreach (ParamModel p in parameters)
@@ -176,7 +179,25 @@ namespace Frent.Native.Generator
                 withAll.ToEquatable(), withNone.ToEquatable(), withAny.ToEquatable(), withDisabled.ToEquatable(), withPresent.ToEquatable(),
                 options, hasOptions,
                 diags.ToEquatable(),
-                unsafeDiag);
+                unsafeDiag,
+                new EquatableArray<string>(vectorLoop));
+        }
+
+        private static string[] VectorLoop(Compilation compilation, IMethodSymbol execute, List<ParamModel> parameters, CancellationToken ct)
+        {
+            var columns = new List<IParameterSymbol>();
+            for (int i = 0; i < parameters.Count; i++)
+                if (parameters[i].Kind == ParamKind.Component) columns.Add(execute.Parameters[i]);
+            if (columns.Count == 0) return System.Array.Empty<string>();
+            try
+            {
+                LaneProgram program = LaneEvaluator.Evaluate(compilation, execute, columns, insideJob: true, ct);
+                return LaneEmitter.Emit(program, columns.Select(c => c.Type.ToDisplayString(TypeFormat)).ToArray());
+            }
+            catch (NotVectorizable)
+            {
+                return System.Array.Empty<string>();
+            }
         }
 
         private static void CheckCount(int n, string list, string display, Location loc, List<DiagnosticInfo> diags)

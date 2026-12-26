@@ -30,6 +30,20 @@ for n in range(1, MAXN + 1):
 # columns the loop walks pointers and calls the job four rows per iteration (the same calls in the same order), which
 # halves the loop overhead against an indexed loop that recomputes row * size per column; DynamicBuffer columns take
 # the indexed path through ForEachArg.Get.
+w("#if NET8_0_OR_GREATER")
+for n in range(1, MAXN + 1):
+    tps = ", ".join(f"T{i}" for i in range(1, n+1))
+    cons = " ".join(f"where T{i} : unmanaged" for i in range(1, n+1))
+    ptrs = ", ".join(f"T{i}*" for i in range(1, n+1))
+    fp = f"delegate*<ref TJob, {ptrs}, int, int>"
+    w(f"    /// <summary>The generated kernel of a job over {n} component(s), or null (see <see cref=\"ForEachKernels\"/>).</summary>")
+    w(f"    internal static unsafe class ForEachKernel<TJob, {tps}> where TJob : struct, IForEach<{tps}> {cons}")
+    w("    {")
+    w("        /// <summary>Handles the first rows of a run and returns how many.</summary>")
+    w(f"        public static readonly {fp} Rows = ({fp})ForEachKernels.Find(typeof(TJob), typeof(IForEach<{tps}>));")
+    w("    }")
+    w("")
+w("#endif")
 w("    /// <summary>Row loops of the generated ForEach and ScheduleParallelForEach bodies: rows [first, last) of one chunk.</summary>")
 w("    internal static unsafe class ForEachRows")
 w("    {")
@@ -52,6 +66,15 @@ for withEntity in (False, True):
             w(f"                T{i}* r{i} = (T{i}*)p{i} + first;")
         if withEntity:
             w("                int* re = pe + first;")
+        if not withEntity:
+            w("#if NET8_0_OR_GREATER")
+            w(f"                if (ForEachKernel<TJob, {tps}>.Rows != null)")
+            w("                {")
+            w(f"                    int done = ForEachKernel<TJob, {tps}>.Rows(ref job, {', '.join(f'r{i}' for i in range(1, n+1))}, last - first);")
+            w("                    first += done;")
+            w("                    " + " ".join(f"r{i} += done;" for i in range(1, n+1)))
+            w("                }")
+            w("#endif")
         w("                T1* end = (T1*)p1 + last;")
         w("                T1* end4 = r1 + ((last - first) & ~3);")
         bumps4 = ", ".join([f"r{i} += 4" for i in range(1, n+1)] + (["re += 4"] if withEntity else []))

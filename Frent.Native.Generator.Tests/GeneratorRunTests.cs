@@ -230,7 +230,7 @@ public static class Other { public static int F() => 1; }
         var edited = r.Input.ReplaceSyntaxTree(tree, tree.WithChangedText(Microsoft.CodeAnalysis.Text.SourceText.From(
             tree.ToString().Replace("=> 1;", "=> 2;"))));
         GeneratorDriver second = r.Driver.RunGenerators(edited);
-        var steps = second.GetRunResult().Results.Single().TrackedSteps[JobEntityGenerator.TrackingName];
+        var steps = second.GetRunResult().Results.Single(r => r.Generator.GetGeneratorType() == typeof(JobEntityGenerator)).TrackedSteps[JobEntityGenerator.TrackingName];
         Assert.That(steps.SelectMany(s => s.Outputs), Is.Not.Empty);
         Assert.That(steps.SelectMany(s => s.Outputs).Select(o => o.Reason),
             Is.All.EqualTo(IncrementalStepRunReason.Unchanged).Or.All.EqualTo(IncrementalStepRunReason.Cached));

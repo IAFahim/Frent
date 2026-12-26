@@ -7,7 +7,7 @@ using Microsoft.CodeAnalysis.CSharp;
 
 namespace Frent.Native.Generator.Tests;
 
-/// <summary>Compiles C# snippets with the IJobEntity generator and runs them against the real Frent.Native.</summary>
+/// <summary>Compiles C# snippets with the generators and runs them against the real Frent.Native.</summary>
 internal static class Harness
 {
     private static readonly Lazy<MetadataReference[]> s_references = new(() =>
@@ -54,7 +54,7 @@ internal static class Harness
     {
         CSharpCompilation input = Compilation(source, version, allowUnsafe);
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
-            new[] { new JobEntityGenerator().AsSourceGenerator() },
+            new[] { new JobEntityGenerator().AsSourceGenerator(), new ForEachKernelGenerator().AsSourceGenerator() },
             parseOptions: Parse(version),
             driverOptions: new GeneratorDriverOptions(IncrementalGeneratorOutputKind.None, trackIncrementalGeneratorSteps: true));
         driver = driver.RunGeneratorsAndUpdateCompilation(input, out Compilation output, out ImmutableArray<Diagnostic> diags);
