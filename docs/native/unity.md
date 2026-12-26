@@ -393,7 +393,7 @@ runs, so breakpoints in it work.
 
 ## What was tested in Unity
 
-Unity 7000.0.0a22 on Linux (x64), Burst 2.0.0, Entities 7.0.0:
+Unity 7000.0.0a22 on Linux and on Windows (both x64), Burst 2.0.0, Entities 7.0.0, with the same result on both:
 
 | What | Result |
 |---|---|
@@ -405,7 +405,7 @@ Unity 7000.0.0a22 on Linux (x64), Burst 2.0.0, Entities 7.0.0:
 The Editor tests and both players check that each kind of job, started with each of the three verbs, really runs as Burst
 code, and that a Frent world inside an ECS world runs in step with Unity's own systems.
 
-Not tested: Windows, macOS, ARM, consoles, and play mode options that skip the domain reload. The results of the row
+Not tested: macOS, ARM, consoles, and play mode options that skip the domain reload. The results of the row
 loops and their speed are in [Performance](performance.md#in-unity).
 
 ## Managed Frent in Unity
