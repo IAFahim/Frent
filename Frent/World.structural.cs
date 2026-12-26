@@ -184,7 +184,8 @@ partial class World
         EntityFlags check = entityLocation.Flags | WorldEventFlags;
         if ((check & EntityFlags.Events) != 0)
         {
-            if (!InvokeDeleteEvents(entity, entityLocation))
+            InvokeDeleteEvents(entity, entityLocation);
+            if (!entity.IsAlive)
                 return;
             entityLocation = ref EntityTable.UnsafeIndexNoResize(entity.EntityID);
         }
@@ -192,23 +193,19 @@ partial class World
     }
 
     //let the jit decide whether or not to inline
-    private bool InvokeDeleteEvents(Entity entity, EntityLocation entityLocation)
+    private void InvokeDeleteEvents(Entity entity, EntityLocation entityLocation)
     {
         EntityDeletedEvent.Invoke(entity);
-        if (EntityTable.UnsafeIndexNoResize(entity.EntityID).Version != entity.EntityVersion)
-            return false;
-
-        if (entityLocation.HasFlag(EntityFlags.OnDelete))
+        if (entityLocation.HasFlag(EntityFlags.OnDelete) && entity.IsAlive)
         {
             foreach (var @event in EventLookup.GetValueRefOrNullRef(entity.EntityIDOnly).Delete.AsSpan())
             {
                 @event.Invoke(entity);
-                if (EntityTable.UnsafeIndexNoResize(entity.EntityID).Version != entity.EntityVersion)
-                    return false;
+                if (!entity.IsAlive)
+                    return;
             }
         }
         EventLookup.Remove(entity.EntityIDOnly);
-        return true;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
