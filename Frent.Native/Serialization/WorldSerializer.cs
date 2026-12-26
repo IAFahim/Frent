@@ -325,14 +325,7 @@ namespace Frent.Native
                 byte* dst = writer.Allocate(total);
                 fixed (byte* h = header) Mem.Copy(dst, h, header.Length);
                 long done = header.Length;
-                var buffer = new byte[(int)Math.Min(total, 1 << 20)];
-                while (done < total)
-                {
-                    int n = stream.Read(buffer, 0, (int)Math.Min(buffer.Length, total - done));
-                    if (n <= 0) break;
-                    fixed (byte* b = buffer) Mem.Copy(dst + done, b, n);
-                    done += n;
-                }
+                done += ReadPayload(stream, dst + done, total - done);
                 if (done < total)
                 {
                     failure.Error = WorldReadError.Truncated;
@@ -342,6 +335,34 @@ namespace Frent.Native
                 return SerializeOps.Read(world._data, ref reader, options, out result, out failure);
             }
             finally { writer.Dispose(); }
+        }
+
+        private static long ReadPayload(Stream stream, byte* destination, long count)
+        {
+            const int maxRead = 1 << 20;
+            var type = stream.GetType();
+            if (type == typeof(MemoryStream) || type == typeof(FileStream) || type == typeof(UnmanagedMemoryStream))
+            {
+                long read = 0;
+                while (read < count)
+                {
+                    int n = stream.Read(new Span<byte>(destination + read, (int)Math.Min(maxRead, count - read)));
+                    if (n <= 0) break;
+                    read += n;
+                }
+                return read;
+            }
+
+            var buffer = new byte[(int)Math.Min(count + SerializeOps.HeaderSize, maxRead)];
+            long copied = 0;
+            while (copied < count)
+            {
+                int n = stream.Read(buffer, 0, (int)Math.Min(buffer.Length, count - copied));
+                if (n <= 0) break;
+                fixed (byte* b = buffer) Mem.Copy(destination + copied, b, n);
+                copied += n;
+            }
+            return copied;
         }
 
         private static int ReadFully(Stream s, byte[] buffer, int offset, int count)
