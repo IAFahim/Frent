@@ -36,6 +36,9 @@ namespace Frent.Native
         /// <summary><see cref="EntityReferences.CopyOffsets"/> for such callers.</summary>
         public delegate* unmanaged[Cdecl]<int, int*, int> EntityOffsets;
 
+        /// <summary><see cref="TypeRegistry.CopyFieldMask"/> for such callers: type index, value size, output; returns 0 or 1.</summary>
+        public delegate* unmanaged[Cdecl]<int, int, byte*, int> FieldMask;
+
         /// <summary><see cref="EntityReferences.Version"/>.</summary>
         public int EntityRefsVersion;
 
@@ -58,6 +61,7 @@ namespace Frent.Native
 #if FRENT_BURST
             s.CompleteOwn = ManagedCalls.CompleteOwn();
             s.EntityOffsets = ManagedCalls.EntityOffsets();
+            s.FieldMask = ManagedCalls.FieldMask();
 #endif
             return s.Epoch;
         }
@@ -156,6 +160,17 @@ namespace Frent.Native
 
         [AOT.MonoPInvokeCallback(typeof(EntityOffsetsFn))]
         private static int CopyEntityOffsets(int typeIndex, int* output) => EntityReferences.CopyOffsets(typeIndex, output);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int FieldMaskFn(int typeIndex, int size, byte* output);
+
+        private static readonly FieldMaskFn s_fieldMask = CopyFieldMask;
+
+        public static delegate* unmanaged[Cdecl]<int, int, byte*, int> FieldMask()
+            => (delegate* unmanaged[Cdecl]<int, int, byte*, int>)Marshal.GetFunctionPointerForDelegate(s_fieldMask);
+
+        [AOT.MonoPInvokeCallback(typeof(FieldMaskFn))]
+        private static int CopyFieldMask(int typeIndex, int size, byte* output) => TypeRegistry.CopyFieldMask(TypeRegistry.Get(typeIndex), output) ? 1 : 0;
 
         [AOT.MonoPInvokeCallback(typeof(CompleteOwnFn))]
         private static int CompleteOwnJobs(void* world, ComponentAccess* access)

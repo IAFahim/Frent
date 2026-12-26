@@ -1,3 +1,4 @@
+using Unity.Burst;
 using Unity.Entities;
 
 namespace Frent.Native.UnityBridge
@@ -23,7 +24,7 @@ namespace Frent.Native.UnityBridge
     /// version for change filters, and disposes it with the ECS world. Made by
     /// <see cref="FrentEntitiesExtensions.GetOrCreateFrentWorld"/>.
     /// </summary>
-    [DisableAutoCreation]
+    [DisableAutoCreation, BurstCompile]
     [global::Unity.Entities.UpdateInGroup(typeof(InitializationSystemGroup), OrderFirst = true)]
     public partial struct FrentWorldSystem : global::Unity.Entities.ISystem
     {
@@ -35,6 +36,7 @@ namespace Frent.Native.UnityBridge
             state.EntityManager.AddComponentData(state.SystemHandle, new FrentWorldSingleton { World = frentWorld });
         }
 
+        [BurstCompile]
         public void OnUpdate(ref SystemState state)
         {
             frentWorld.CompleteAllJobs();

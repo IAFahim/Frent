@@ -363,6 +363,21 @@ namespace Frent.Native
             return mask;
         }
 
+        /// <summary>Writes the type's <see cref="FieldByteMask"/>; false when it has none. Any code on the main thread.</summary>
+        public static bool CopyFieldMask(ComponentType type, byte* output)
+        {
+            int found = -1;
+            CopyFieldMaskManaged(type, output, ref found);
+            return (found >= 0 ? found : SharedState.Data.FieldMask(type.TypeIndex, type.ElementSize, output)) != 0;
+        }
+
+        [BurstDiscard]
+        private static void CopyFieldMaskManaged(ComponentType type, byte* output, ref int found)
+        {
+            byte[]? mask = FieldByteMask(type.TypeIndex, type.ElementSize);
+            found = mask == null ? 0 : 1;
+            for (int i = 0; mask != null && i < mask.Length; i++) output[i] = mask[i];
+        }
 
         private static void RememberOps<[DynamicallyAccessedMembers(TypeRegistry.ReflectedFields)] T>() where T : unmanaged
         {

@@ -68,9 +68,15 @@ namespace Frent.Native
             if (!type.IsShared) throw new ArgumentException("ComponentType is not a shared component.", nameof(type));
             NativeAllocator a = w->Allocator;
             byte* fieldMask = null;
-            bool managed = false;
-            CopyFieldMask(a, type, ref fieldMask, ref managed);
-            if (!managed) throw new InvalidOperationException("Frent: a world's first use of a shared component type must be in managed code, not in Burst code.");
+            if (type.ElementSize > 0)
+            {
+                fieldMask = (byte*)Mem.Alloc(a, type.ElementSize);
+                if (!TypeRegistry.CopyFieldMask(type, fieldMask))
+                {
+                    Mem.Free(a, fieldMask, type.ElementSize);
+                    fieldMask = null;
+                }
+            }
             s = (SharedTypeStore*)Mem.AllocZeroed(a, sizeof(SharedTypeStore));
             s->TypeIndex = type.TypeIndex;
             s->ValueSize = type.ElementSize;
@@ -97,16 +103,6 @@ namespace Frent.Native
             s->Live = 1;
             w->SharedStores.Set(a, type.TypeIndex, (long)s);
             return s;
-        }
-
-        [BurstDiscard]
-        private static void CopyFieldMask(in NativeAllocator a, ComponentType type, ref byte* fieldMask, ref bool managed)
-        {
-            managed = true;
-            byte[]? mask = TypeRegistry.FieldByteMask(type.TypeIndex, type.ElementSize);
-            if (mask == null) return;
-            fieldMask = (byte*)Mem.Alloc(a, mask.Length);
-            fixed (byte* m = mask) Mem.CopySmall(fieldMask, m, mask.Length);
         }
 
         private static SharedTypeStore* GetOrCreateStore(WorldData* w, int typeIndex)
@@ -242,22 +238,22 @@ namespace Frent.Native
             {
                 bool isDefault = true;
                 for (int i = 0; i < n; i++) isDefault &= ((byte*)value)[i] == 0;
-                if (!isDefault) CompareFieldsToDefault(type, (byte*)value, n, ref isDefault);
+                if (!isDefault)
+                {
+                    // look past the padding bytes, which may hold anything
+                    byte* mask = (byte*)Mem.Alloc(w->Allocator, n);
+                    if (TypeRegistry.CopyFieldMask(type, mask))
+                    {
+                        isDefault = true;
+                        for (int i = 0; i < n; i++) isDefault &= ((byte*)value)[i] == 0 || mask[i] == 0;
+                    }
+                    Mem.Free(w->Allocator, mask, n);
+                }
                 return isDefault ? 0 : -1;
             }
             if (n == 0) return 0;
             value = Canonical(s, value);
             return Find(s, (byte*)value, Hash((byte*)value, n));
-        }
-
-        /// <summary>Looks past the padding bytes, which may hold anything. Burst code leaves it out and may miss a default value.</summary>
-        [BurstDiscard]
-        private static void CompareFieldsToDefault(ComponentType type, byte* value, int n, ref bool isDefault)
-        {
-            byte[]? mask = TypeRegistry.FieldByteMask(type.TypeIndex, n);
-            if (mask == null) return;
-            isDefault = true;
-            for (int i = 0; i < n; i++) isDefault &= value[i] == 0 || mask[i] == 0;
         }
 
         /// <summary>
