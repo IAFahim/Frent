@@ -128,6 +128,7 @@ namespace Frent.Native
         public static int FillEntityIndexBases(in NativeQuery query, int* bases)
         {
             QueryData* q = query._query;
+            if (HostSync.Running(query._world)) HostSync.Entities(query._world, q); // reads the enable bits the query filters on
             int count = WorldOps.UpdateChunkCache(query._world, q);
             FilterScratch scratch;
             ArchetypeData* resolved = null;

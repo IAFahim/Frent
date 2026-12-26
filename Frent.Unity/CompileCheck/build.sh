@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export DOTNET_ROLL_FORWARD="${DOTNET_ROLL_FORWARD:-Major}" # the net8.0 smoke programs run on whatever newer .NET is installed
 here="$(cd "$(dirname "$0")" && pwd)"
-mode="${1:-stub}"
+mode="${1:-compile}"
 extra=()
 copy_core() {
   core_copy="$(mktemp -d)"
@@ -9,10 +10,9 @@ copy_core() {
   (cd "$here/../../Frent.Native" && tar --exclude=./bin --exclude=./obj -cf - .) | tar -xf - -C "$core_copy"
 }
 case "$mode" in
-  stub) extra=(-p:UseRealFrentNative=false) ;;
-  real)
+  compile)
     copy_core
-    extra=(-p:UseRealFrentNative=true "-p:FrentNativeProject=$core_copy/Frent.Native.csproj")
+    extra=("-p:FrentNativeProject=$core_copy/Frent.Native.csproj")
     ;;
   smoke)
     # Runs the EditMode tests on .NET against a copy of the real core with working Unity fakes (Smoke/), with and
@@ -37,16 +37,16 @@ case "$mode" in
     fi
     exit $status
     ;;
-  *) echo "usage: build.sh [stub|real|smoke]" >&2; exit 1 ;;
+  *) echo "usage: build.sh [compile|smoke]" >&2; exit 1 ;;
 esac
 status=0
 # com.frent.native compiles twice: as the Editor sees it (ENABLE_UNITY_COLLECTIONS_CHECKS) and as a player build does.
 for checks in true false; do
   for project in "$here/Runtime/CompileCheck.Runtime.csproj" "$here/TestsAndSamples/CompileCheck.TestsAndSamples.csproj"; do
     if dotnet build "$project" -c Release "${extra[@]}" -p:UnityCollectionsChecks=$checks -nologo -v:q; then
-      echo "ok   $(basename "$project") against $mode Frent.Native, collections checks $checks"
+      echo "ok   $(basename "$project"), collections checks $checks"
     else
-      echo "FAIL $(basename "$project") against $mode Frent.Native, collections checks $checks"
+      echo "FAIL $(basename "$project"), collections checks $checks"
       status=1
     fi
   done

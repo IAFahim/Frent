@@ -144,3 +144,23 @@ namespace Unity.Collections.LowLevel.Unsafe
         public static int AlignOf<T>() where T : struct => throw new NotImplementedException();
     }
 }
+
+namespace Unity.Scripting.LifecycleManagement
+{
+    // Unity 7: every type with statics says whether they start over with each play session.
+    [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Field)]
+    public sealed class AutoStaticsCleanupAttribute : Attribute { }
+
+    [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Field)]
+    public sealed class NoAutoStaticsCleanupAttribute : Attribute { }
+}
+
+namespace Unity.Profiling
+{
+    public readonly struct ProfilerMarker
+    {
+        public ProfilerMarker(string name) { }
+        public AutoScope Auto() => default;
+        public readonly struct AutoScope : IDisposable { public void Dispose() { } }
+    }
+}

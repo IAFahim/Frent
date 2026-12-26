@@ -10,8 +10,8 @@ namespace Frent.Native.UnityBridge
     /// Runs an <see cref="IChunkJob"/> once per chunk of a query. Each parallel-for index is one batch of
     /// <see cref="ChunksPerBatch"/> consecutive chunks (see <see cref="FrentJobBatching"/>); <c>Execute(batch)</c> calls
     /// your job for chunks <c>batch * ChunksPerBatch</c> up to <see cref="ChunkCount"/>, each with a fresh copy of your
-    /// job struct and its own <c>chunkIndexInQuery</c>. Schedule it through
-    /// <see cref="NativeQueryJobExtensions.ScheduleBurst{TJob}(NativeQuery, TJob, in NativeWorld, JobHandle)"/>.
+    /// job struct and its own <c>chunkIndexInQuery</c>. You get it from
+    /// <see cref="NativeQueryJobExtensions.ScheduleParallel{TJob}(TJob, NativeQuery, JobHandle)"/>.
     /// The chunk's <see cref="ChunkView.ThreadIndex"/> is Unity's worker thread index, for
     /// <see cref="EntityCommandBuffer.ParallelWriter.ForThread"/>.
     /// </summary>
@@ -28,6 +28,8 @@ namespace Frent.Native.UnityBridge
         public int ChunkCount;
         /// <summary>Chunks per parallel-for index.</summary>
         public int ChunksPerBatch;
+        /// <summary>1 when the query has a change filter: chunks it rejects are skipped (their index still counts).</summary>
+        public byte Filtered;
         [NativeSetThreadIndex] public int WorkerThreadIndex;
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
         public FrentJobSafetySlots Safety;
@@ -49,8 +51,10 @@ namespace Frent.Native.UnityBridge
                 int threadIndex = WorkerThreadIndex;
                 for (int chunkIndexInQuery = begin; chunkIndexInQuery < end; chunkIndexInQuery++)
                 {
-                    TJob jobForThisChunk = *job;
                     ChunkView chunk = query->GetChunk(chunkIndexInQuery);
+                    if (Filtered != 0 && !query->DidChunkChange(in chunk))
+                        continue;
+                    TJob jobForThisChunk = *job;
                     chunk.ThreadIndex = threadIndex;
                     jobForThisChunk.Execute(in chunk, chunkIndexInQuery);
                 }

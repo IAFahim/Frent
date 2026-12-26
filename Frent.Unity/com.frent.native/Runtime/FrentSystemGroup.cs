@@ -38,7 +38,7 @@ namespace Frent.Native.UnityBridge
         public SystemId System;
 
         /// <summary>
-        /// What the system declared. Pass it to <c>ScheduleBurst(job, world, context.Access, context.Dependency)</c> so that
+        /// What the system declared. Pass it to <c>job.ScheduleParallel(query, context.Access, context.Dependency)</c> so that
         /// the job safety checks use the same access as the dependency graph.
         /// </summary>
         public SystemDesc Access;
@@ -151,7 +151,6 @@ namespace Frent.Native.UnityBridge
             ThrowIfDisposed();
             if (frameScheduled)
                 throw new InvalidOperationException("FrentSystemGroup.Add while a frame is scheduled; call CompleteAndPlayBack first.");
-            FrentJobSafety.CheckStructuralChange(in world);
             SystemId id = graph.Add(new GraphNode(), in access);
             SystemBox<T> box = new SystemBox<T>
             {
@@ -246,8 +245,8 @@ namespace Frent.Native.UnityBridge
 
         /// <summary>
         /// The sync point: completes every job of the last <see cref="Update"/>, then plays every system's command buffer back
-        /// in registration order (each buffer keeps its memory for the next frame). With job safety checks on, throws
-        /// before the playback when another job of the world is still scheduled.
+        /// in registration order (each buffer keeps its memory for the next frame). The playback waits for every other job
+        /// of the world too.
         /// </summary>
         public void CompleteAndPlayBack()
         {
@@ -255,9 +254,6 @@ namespace Frent.Native.UnityBridge
             frameHandle.Complete();
             frameHandle = default;
             frameScheduled = false;
-            if (systems.Count == 0)
-                return;
-            FrentJobSafety.CheckStructuralChange(in world);
             for (int i = 0; i < systems.Count; i++)
                 systems[i].CommandBuffer.Playback(ref world);
         }

@@ -20,6 +20,5 @@
   <ItemGroup>
     <ProjectReference Include="../Runtime/CompileCheck.Runtime.csproj" />
     <ProjectReference Include="../UnityStubs/UnityStubs.csproj" />
-    <ProjectReference Include="../FrentNativeContractStub/FrentNativeContractStub.csproj" Condition="'$(UseRealFrentNative)' != 'true'" />
   </ItemGroup>
 </Project>

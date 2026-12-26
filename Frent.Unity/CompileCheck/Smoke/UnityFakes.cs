@@ -1,8 +1,8 @@
 using System;
 using System.Runtime.InteropServices;
 
-// Working stand-ins for the Unity APIs the glue and its EditMode tests call, for a .NET smoke run only. Jobs run at once
-// on the calling thread; there is no Burst and no job safety system.
+// Working stand-ins for the Unity APIs the glue and its EditMode tests call, for a .NET smoke run only. Jobs run on the
+// calling thread when they are completed; there is no Burst, and the job safety system is a model (FakeSafety).
 namespace UnityEngine
 {
     public class Object
@@ -122,8 +122,8 @@ namespace Unity.Jobs
     public interface IJobParallelFor { void Execute(int index); }
 
     /// <summary>
-    /// A fake job runs inside Schedule, but stays "not synced" until Complete is called on a handle that covers it, as
-    /// Unity's safety system sees it. IsCompleted is always true (the work is done).
+    /// A fake job runs as late as Unity allows: when Complete is called on a handle that covers it, after the jobs it
+    /// depends on. So code that forgets to complete a job sees that the work has not happened.
     /// </summary>
     public struct JobHandle
     {
@@ -132,10 +132,11 @@ namespace Unity.Jobs
         public void Complete()
         {
             if (jobs == null) return;
-            foreach (var job in jobs) job.Synced = true;
+            Array.Sort(jobs, (a, b) => a.Order.CompareTo(b.Order)); // a job only depends on jobs scheduled before it
+            foreach (var job in jobs) job.Finish();
         }
 
-        public bool IsCompleted => true;
+        public bool IsCompleted => jobs == null || Array.TrueForAll(jobs, j => j.Synced);
 
         public static JobHandle CombineDependencies(JobHandle job0, JobHandle job1) => Union(job0.jobs, job1.jobs);
         public static JobHandle CombineDependencies(JobHandle job0, JobHandle job1, JobHandle job2) => CombineDependencies(CombineDependencies(job0, job1), job2);
@@ -157,7 +158,7 @@ namespace Unity.Jobs
         public static JobHandle Schedule<T>(this T jobData, JobHandle dependsOn = default) where T : struct, IJob
         {
             var job = Unity.Collections.LowLevel.Unsafe.FakeSafety.Register(jobData, typeof(T).Name, dependsOn);
-            jobData.Execute();
+            job.Work = () => jobData.Execute();
             return JobHandle.Union(new[] { job }, dependsOn.jobs);
         }
 
@@ -173,8 +174,11 @@ namespace Unity.Jobs
         public static JobHandle Schedule<T>(this T jobData, int arrayLength, int innerloopBatchCount, JobHandle dependsOn = default) where T : struct, IJobParallelFor
         {
             var job = Unity.Collections.LowLevel.Unsafe.FakeSafety.Register(jobData, typeof(T).Name, dependsOn);
-            for (int i = 0; i < arrayLength; i++)
-                jobData.Execute(i);
+            job.Work = () =>
+            {
+                for (int i = 0; i < arrayLength; i++)
+                    jobData.Execute(i);
+            };
             return JobHandle.Union(new[] { job }, dependsOn.jobs);
         }
 
@@ -281,8 +285,19 @@ namespace Unity.Collections.LowLevel.Unsafe
     /// <summary>A scheduled fake job and the handles it uses.</summary>
     public sealed class FakeJob
     {
+        static int s_count;
+        public readonly int Order = ++s_count;
         public string Name;
+        public Action Work;
         public bool Synced;
+
+        public void Finish()
+        {
+            if (Synced) return;
+            Synced = true;
+            Work?.Invoke();
+        }
+
         public System.Collections.Generic.HashSet<FakeJob> DependsOn = new System.Collections.Generic.HashSet<FakeJob>();
     }
 
@@ -417,5 +432,25 @@ namespace Unity.Collections.LowLevel.Unsafe
 
         public static int SizeOf<T>() where T : struct => Marshal.SizeOf<T>();
         public static int AlignOf<T>() where T : struct => IntPtr.Size;
+    }
+}
+
+namespace Unity.Scripting.LifecycleManagement
+{
+    // Unity 7: every type with statics says whether they start over with each play session.
+    [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Field)]
+    public sealed class AutoStaticsCleanupAttribute : Attribute { }
+
+    [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Field)]
+    public sealed class NoAutoStaticsCleanupAttribute : Attribute { }
+}
+
+namespace Unity.Profiling
+{
+    public readonly struct ProfilerMarker
+    {
+        public ProfilerMarker(string name) { }
+        public AutoScope Auto() => default;
+        public readonly struct AutoScope : IDisposable { public void Dispose() { } }
     }
 }

@@ -170,6 +170,7 @@ namespace Frent.Native
 #if FRENT_SAFETY
             SafetyRegistry.CheckCommandBuffer(_data, dispose: false);
 #endif
+            if (HostSync.Running(world._data)) HostSync.CompleteAll(world._data); // one of them may still record into this buffer
             EcbOps.Playback(_data, world._data);
         }
 

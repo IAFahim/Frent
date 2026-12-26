@@ -141,7 +141,7 @@ namespace Frent.Native
         public static void Run(WorldData* w, QueryData* q, int t1, int t2 = 0, int t3 = 0, int t4 = 0, int t5 = 0, int t6 = 0)
         {
             var access = default(ComponentAccess);
-            if (AddQuery(ref access, q, writes: false))
+            if (AddQuery(ref access, q))
             {
                 if (t1 > 0) access.AddWriteIndexInternal(t1);
                 if (t2 > 0) access.AddWriteIndexInternal(t2);
@@ -157,9 +157,7 @@ namespace Frent.Native
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static void Chunks(WorldData* w, QueryData* q)
         {
-            var access = default(ComponentAccess);
-            AddQuery(ref access, q, writes: true);
-            Complete(w, access);
+            Complete(w, ComponentAccess.FromChunkJob(q->Desc));
         }
 
         /// <summary>Before the calling thread counts or lists the entities of <paramref name="q"/>: it reads the filtered enable bits only.</summary>
@@ -178,12 +176,12 @@ namespace Frent.Native
         public static void BeforeOwnJob(WorldData* w, in ComponentAccess access, QueryData* q)
         {
             ComponentAccess all = access;
-            if (!all.IsEverything && q != null) AddQuery(ref all, q, writes: false);
+            if (!all.IsEverything && q != null) AddQuery(ref all, q);
             Complete(w, all);
         }
 
         /// <summary>Adds the query's types; false (and <see cref="ComponentAccess.Everything"/>) when they do not fit the set.</summary>
-        private static bool AddQuery(ref ComponentAccess access, QueryData* q, bool writes)
+        private static bool AddQuery(ref ComponentAccess access, QueryData* q)
         {
             QueryDesc* d = &q->Desc;
             int types = d->AllCount + d->AnyCount + d->DisabledCount + d->PresentCount + d->NoneCount;
@@ -191,11 +189,6 @@ namespace Frent.Native
             {
                 access = ComponentAccess.Everything;
                 return false;
-            }
-            if (writes)
-            {
-                for (int i = 0; i < d->AllCount; i++) access.AddWriteIndexInternal(d->GetAll(i));
-                for (int i = 0; i < d->AnyCount; i++) access.AddWriteIndexInternal(d->GetAny(i));
             }
             access.AddQuery(*d);
             return true;

@@ -30,12 +30,12 @@ namespace Frent.Native.UnityBridge
     /// <c>Update</c>.</item>
     /// <item><c>LateUpdate</c> (also first): <see cref="Systems"/> schedule their jobs, depending on the jobs registered
     /// with <see cref="CompleteAtSyncPoint"/>.</item>
-    /// <item>The sync point, at <see cref="SyncPoint"/>: complete every registered job and the systems' jobs, play the
-    /// systems' command buffers back in registration order, then the buffers from
-    /// <see cref="CreateCommandBufferPlayedBackAtSyncPoint"/> in creation order.</item>
+    /// <item>The sync point, at <see cref="SyncPoint"/>: complete every job of the world, play the systems' command buffers
+    /// back in registration order, then the buffers from <see cref="CreateCommandBufferPlayedBackAtSyncPoint"/> in creation
+    /// order.</item>
     /// </list>
-    /// With job safety checks on, the sync point throws when a job that uses the world was scheduled but not registered
-    /// (it would still run while the buffers change the world), and so does destroying the behaviour.
+    /// You need not collect job handles: the world knows the jobs scheduled on it. <see cref="CompleteAtSyncPoint"/> is for
+    /// jobs it cannot know, such as an <c>IJob</c> of your own that fills a command buffer.
     /// </summary>
     [DefaultExecutionOrder(-10000)]
     [DisallowMultipleComponent]
@@ -61,13 +61,16 @@ namespace Frent.Native.UnityBridge
         bool enabledForSync;
         readonly List<EntityCommandBuffer> commandBuffersToPlayBackAtSyncPoint = new List<EntityCommandBuffer>();
 
+        /// <summary>The world, created in <c>Awake</c>.</summary>
         public ref NativeWorld World => ref world;
 
+        /// <summary>True from <c>Awake</c> until the behaviour is destroyed.</summary>
         public bool IsCreated => world.IsCreated;
 
         /// <summary>The systems scheduled every <c>LateUpdate</c>. Add systems in <c>Start</c> or later.</summary>
         public FrentSystemGroup Systems => systems;
 
+        /// <summary>The jobs handed to <see cref="CompleteAtSyncPoint"/> since the last sync point.</summary>
         public JobHandle JobsToCompleteAtSyncPoint => jobsToCompleteAtSyncPoint;
 
         /// <summary>Where the sync point runs. A change takes effect from the next sync.</summary>
@@ -84,11 +87,16 @@ namespace Frent.Native.UnityBridge
             }
         }
 
+        /// <summary>
+        /// Has the next sync point complete <paramref name="scheduledJobs"/> as well, and this frame's systems wait for them.
+        /// Only needed for jobs that were not scheduled through a query of this world.
+        /// </summary>
         public void CompleteAtSyncPoint(JobHandle scheduledJobs)
         {
             jobsToCompleteAtSyncPoint = JobHandle.CombineDependencies(jobsToCompleteAtSyncPoint, scheduledJobs);
         }
 
+        /// <summary>A command buffer that the next sync point plays back and disposes.</summary>
         public EntityCommandBuffer CreateCommandBufferPlayedBackAtSyncPoint()
         {
             EntityCommandBuffer commandBuffer = world.CreateCommandBuffer();
@@ -97,16 +105,14 @@ namespace Frent.Native.UnityBridge
         }
 
         /// <summary>
-        /// The sync point, callable at any time on the main thread: complete the registered jobs and the systems' jobs, then
-        /// play the command buffers back. Read component data on the main thread only after it.
+        /// The sync point, callable at any time on the main thread: complete every job of the world, then play the command
+        /// buffers back.
         /// </summary>
         public void CompleteJobsAndPlayBackCommandBuffers()
         {
             jobsToCompleteAtSyncPoint.Complete();
             jobsToCompleteAtSyncPoint = default;
-            systems.Complete();
-            // throws when a job of this world was scheduled and never handed to CompleteAtSyncPoint
-            FrentJobSafety.CheckStructuralChange(in world);
+            world.CompleteAllJobs();
             systems.CompleteAndPlayBack();
             for (int i = 0; i < commandBuffersToPlayBackAtSyncPoint.Count; i++)
             {
@@ -176,9 +182,8 @@ namespace Frent.Native.UnityBridge
                 commandBuffer.Dispose();
             }
             commandBuffersToPlayBackAtSyncPoint.Clear();
-            // With checks on this throws, and leaks the world instead of freeing memory a job still uses, when a job that
-            // was never registered with CompleteAtSyncPoint is still running.
-            FrentJobSafety.DisposeWorld(ref world);
+            if (world.IsCreated)
+                world.Dispose();
             allocatorKeptAliveForWorld = null;
         }
     }
