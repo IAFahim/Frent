@@ -68,7 +68,8 @@ namespace Frent.Native
 
         // run state (guarded by _lock)
         private readonly object _lock = new object();
-        private readonly Queue<int> _ready = new Queue<int>();
+        private int _readyHead;
+        private int _readyTail;
         private int _running;
         private int _finished;
         private long _readyCost;  // sum of CostOf over _ready
@@ -278,6 +279,7 @@ namespace Frent.Native
             lock (_lock)
             {
                 error = _error;
+                _readyHead = _readyTail = 0;
                 _error = null;
                 _inRun = false;
             }
@@ -326,7 +328,7 @@ namespace Frent.Native
             {
                 _generation = unchecked(_generation + 1); // handles compare with wrap-around arithmetic
                 if (_generation == 0) _generation = 1;     // 0 is the initial Done value
-                _ready.Clear();
+                _readyHead = _readyTail = 0;
                 _readyCost = 0;
                 _running = 0;
                 _finished = 0;
@@ -335,7 +337,7 @@ namespace Frent.Native
                 for (int i = 0; i < n; i++)
                 {
                     _graph->Remaining[i] = _graph->DepStart[i + 1] - _graph->DepStart[i];
-                    if (_graph->Remaining[i] == 0) { _ready.Enqueue(i); _readyCost += CostOf(i); }
+                    if (_graph->Remaining[i] == 0) { _graph->Ready[_readyTail++] = i; _readyCost += CostOf(i); }
                 }
                 if (n > 0) _allDone.Reset();
             }
@@ -351,7 +353,8 @@ namespace Frent.Native
             int toStart;
             lock (_lock)
             {
-                toStart = Math.Min(_ready.Count - reserve, _maxWorkers - _workers);
+                if (!_inRun) return;
+                toStart = Math.Min((_readyTail - _readyHead) - reserve, _maxWorkers - _workers);
                 if (toStart <= 0) return;
                 long worth = _readyCost / KickTicks;
                 if (worth < toStart) toStart = (int)worth;
@@ -368,20 +371,19 @@ namespace Frent.Native
 
         private void Work(bool helper)
         {
-            int n = _systems.Count;
             bool spun = false;
             while (true)
             {
                 int sys = -1, seen = 0;
                 lock (_lock)
                 {
-                    if (_error == null && _ready.Count > 0)
+                    if (_inRun && _error == null && _readyHead < _readyTail)
                     {
-                        sys = _ready.Dequeue();
+                        sys = _graph->Ready[_readyHead++];
                         _readyCost -= CostOf(sys);
                         _running++;
                     }
-                    else if ((helper && spun) || _finished == n || (_error != null && _running == 0))
+                    else if (!_inRun || (helper && spun) || _finished == _graph->Count || (_error != null && _running == 0))
                     {
                         _workers--;
                         return;
@@ -404,7 +406,7 @@ namespace Frent.Native
                     // the caller waits for running systems; one of them may make more systems ready
                     lock (_lock)
                     {
-                        while (!(_error == null && _ready.Count > 0) && _finished < n && !(_error != null && _running == 0))
+                        while (_inRun && !(_error == null && _readyHead < _readyTail) && _finished < _graph->Count && !(_error != null && _running == 0))
                             Monitor.Wait(_lock);
                     }
                     continue;
@@ -444,12 +446,13 @@ namespace Frent.Native
                             int succ = _graph->Succs[k];
                             if (--_graph->Remaining[succ] == 0)
                             {
-                                _ready.Enqueue(succ);
+                                _graph->Ready[_readyTail++] = succ;
                                 _readyCost += CostOf(succ);
                                 newlyReady++;
                             }
                         }
                     }
+                    int n = _graph->Count;
                     if (_finished == n)
                         _allDone.Set();
                     else if (_error != null && _running == 0)
@@ -563,7 +566,7 @@ namespace Frent.Native
                 {
                     _finished = n;
                 }
-                _ready.Clear();
+                _readyHead = _readyTail = 0;
                 _allDone.Set();
             }
         }

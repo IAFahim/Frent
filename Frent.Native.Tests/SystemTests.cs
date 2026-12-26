@@ -438,6 +438,52 @@ public unsafe class SystemTests : WorldTest
     }
 
     [Test]
+    public void ScheduledOneWorkerTraversesAndRebuildsTheReadyQueue()
+    {
+        if (!ThreadSupport.Available) Assert.Ignore("requires a background worker");
+        using var scheduler = new SystemScheduler();
+        using var log = new Log(73);
+        var ids = new SystemId[73];
+        for (int i = 0; i < ids.Length; i++)
+        {
+            var desc = D();
+            if (i >= 3) desc = desc.After(ids[i - 3]);
+            ids[i] = scheduler.Add(new Logged { Log = log.Data }, desc);
+            if (i != 31 && i != ids.Length - 1) continue;
+            for (int round = 0; round < 3; round++)
+            {
+                log.Data[0] = 0;
+                var handle = scheduler.Schedule(World, ScheduleOptions.Threads(1));
+                scheduler.Complete();
+                Assert.That(handle.IsCompleted);
+                for (int j = 1; j <= i; j++) Assert.That(log.Start(j), Is.GreaterThan(log.Start(j - 1)));
+            }
+        }
+    }
+
+    [Test]
+    public void FailedBackgroundRunDoesNotDispatchAbandonedReadySystems()
+    {
+        if (!ThreadSupport.Available) Assert.Ignore("requires a background worker");
+        using var scheduler = new SystemScheduler();
+        using var log = new Log(2);
+        int armed = 1;
+        scheduler.Add(new ThrowsOnce { Armed = &armed }, D());
+        var pending = scheduler.Add(new Logged { Log = log.Data }, D());
+        for (int i = 0; i < 256; i++)
+        {
+            armed = 1;
+            var handle = scheduler.Schedule(World, ScheduleOptions.Threads(1));
+            Assert.Throws<AggregateException>(scheduler.Complete);
+            Assert.That(handle.IsCompleted);
+            Assert.That(scheduler.Get<Logged>(pending).Runs, Is.Zero);
+        }
+        scheduler.Schedule(World, ScheduleOptions.Threads(1));
+        scheduler.Complete();
+        Assert.That(scheduler.Get<Logged>(pending).Runs, Is.EqualTo(1));
+    }
+
+    [Test]
     public void TinySystemsStayOnTheCallerOnceMeasured()
     {
         using var s = new SystemScheduler();

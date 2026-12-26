@@ -23,6 +23,7 @@ namespace Frent.Native
         public int* Done;        // [Count] generation that last completed each system
         public int* Serial;
         public long* Cost;
+        public int* Ready;
         public int* Remaining;   // [Count] predecessors left in the current run
     }
 
@@ -87,7 +88,7 @@ namespace Frent.Native
                 }
 
                 long bytes = Mem.AlignUp(sizeof(SystemGraphData), 16)
-                    + (long)sizeof(long) * n + (long)sizeof(int) * (2L * (n + 1) + 2 * edges + 6L * n + (n + 1));
+                    + (long)sizeof(long) * n + (long)sizeof(int) * (2L * (n + 1) + 2 * edges + 7L * n + (n + 1));
                 var g = (SystemGraphData*)Mem.AllocZeroed(alloc, bytes, 64);
                 g->Bytes = bytes;
                 g->Count = n;
@@ -103,6 +104,7 @@ namespace Frent.Native
                 g->Done = p; p += n;
                 g->Remaining = p; p += n;
                 g->Serial = p; p += n;
+                g->Ready = p; p += n;
                 g->LevelStart = p; // n + 1 at most
 
                 int e = 0;
