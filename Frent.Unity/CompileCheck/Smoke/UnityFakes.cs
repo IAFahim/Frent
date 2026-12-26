@@ -7,6 +7,7 @@ namespace UnityEngine
 {
     public class Object
     {
+        public string name { get; set; } = "";
         public static void Destroy(Object obj) { }
         public static void DestroyImmediate(Object obj) { }
     }

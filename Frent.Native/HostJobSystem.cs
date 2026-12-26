@@ -40,7 +40,8 @@ namespace Frent.Native
 
         /// <summary>
         /// The world is about to free its memory. Every host job was completed by a <see cref="Complete"/> call before; drop
-        /// what the host keeps about the world. Called only for worlds that <see cref="JobsRunning"/> was called for.
+        /// what the host keeps about the world. Called only for worlds that <see cref="Watch"/> or <see cref="JobsRunning"/>
+        /// was called for.
         /// </summary>
         protected internal virtual void WorldDisposing(NativeWorld world) { }
 
@@ -53,6 +54,12 @@ namespace Frent.Native
             WorldData* w = world._data;
             if (w->Jobs != null && Volatile.Read(ref w->Jobs->InFlight) > w->Jobs->Host) JobSync.CompleteOwnConflicting(w, access);
         }
+
+        /// <summary>
+        /// The host keeps something about <paramref name="world"/>, so it wants to hear of its dispose
+        /// (<see cref="WorldDisposing"/>), whether a host job ever runs on it or not.
+        /// </summary>
+        public static unsafe void Watch(NativeWorld world) => JobSync.GetOrCreate(world._data)->HostSeen = 1;
 
         /// <summary>
         /// The world has host jobs that may still run: from now on it calls <see cref="Complete"/> where they must be done

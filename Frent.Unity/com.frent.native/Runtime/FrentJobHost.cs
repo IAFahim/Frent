@@ -109,6 +109,7 @@ namespace Frent.Native.UnityBridge
         {
             FrentJobSafety.ReleaseWorld(in world); // throws, and the world stays, when a job this host does not know still uses it
             worlds.Remove(world);
+            FrentWorlds.Remove(in world);
         }
 
         static void DropFinished(WorldJobs running)

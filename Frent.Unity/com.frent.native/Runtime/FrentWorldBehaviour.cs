@@ -54,7 +54,6 @@ namespace Frent.Native.UnityBridge
         [Tooltip("Where the world's 2 MiB chunk slabs come from. Auto: 2 MiB-aligned transparent huge pages on Linux, UnsafeUtility.Malloc elsewhere.")]
         FrentHugePages hugePages = FrentHugePages.Auto;
 
-        FrentUnityAllocator allocatorKeptAliveForWorld;
         NativeWorld world;
         FrentSystemGroup systems;
         JobHandle jobsToCompleteAtSyncPoint;
@@ -131,8 +130,7 @@ namespace Frent.Native.UnityBridge
 
         void Awake()
         {
-            allocatorKeptAliveForWorld = new FrentUnityAllocator(hugePages);
-            world = allocatorKeptAliveForWorld.CreateWorld(initialEntityCapacity);
+            world = FrentWorlds.Create(name, initialEntityCapacity, hugePages);
             systems = new FrentSystemGroup(in world);
         }
 
@@ -184,7 +182,6 @@ namespace Frent.Native.UnityBridge
             commandBuffersToPlayBackAtSyncPoint.Clear();
             if (world.IsCreated)
                 world.Dispose();
-            allocatorKeptAliveForWorld = null;
         }
     }
 }

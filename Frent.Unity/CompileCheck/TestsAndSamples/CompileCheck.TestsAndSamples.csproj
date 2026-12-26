@@ -14,6 +14,9 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../com.frent.native/Tests/Editor/**/*.cs" />
+    <!-- What the Editor window shows, without the window: the stand-ins have no UI Toolkit. -->
+    <Compile Include="../../com.frent.native/Editor/WorldInspection.cs" />
+    <Compile Remove="../../com.frent.native/Tests/Editor/FrentWorldsWindowTests.cs" />
     <Compile Include="../../com.frent.native/Tests/Runtime/**/*.cs" />
     <Compile Include="../../com.frent.native/Samples~/**/*.cs" />
   </ItemGroup>

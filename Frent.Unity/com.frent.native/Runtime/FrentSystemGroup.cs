@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Unity.Jobs;
+using Unity.Profiling;
 
 namespace Frent.Native.UnityBridge
 {
@@ -91,6 +92,8 @@ namespace Frent.Native.UnityBridge
             public JobHandle Handle;
             public uint LastSystemVersion;
             public SystemId[] Dependencies;
+            public ProfilerMarker Marker;
+            public abstract Type Type { get; }
             public abstract void Create(ref FrentSystemContext context);
             public abstract JobHandle Update(ref FrentSystemContext context);
             public abstract void Destroy(ref FrentSystemContext context);
@@ -99,6 +102,7 @@ namespace Frent.Native.UnityBridge
         sealed class SystemBox<T> : SystemBox where T : struct, IFrentJobSystem
         {
             public T System;
+            public override Type Type => typeof(T);
             public override void Create(ref FrentSystemContext context) => System.OnCreate(ref context);
             public override JobHandle Update(ref FrentSystemContext context) => System.OnUpdate(ref context);
             public override void Destroy(ref FrentSystemContext context) => System.OnDestroy(ref context);
@@ -158,6 +162,7 @@ namespace Frent.Native.UnityBridge
                 Id = id,
                 Access = access,
                 CommandBuffer = world.CreateCommandBuffer(),
+                Marker = new ProfilerMarker(typeof(T).Name),
             };
             systems.Add(box);
             dependenciesCurrent = false;
@@ -174,6 +179,9 @@ namespace Frent.Native.UnityBridge
             throw new InvalidCastException("System " + id.Index + " is not a " + typeof(T).Name + ".");
         }
 
+        /// <summary>The struct type of the system at <paramref name="index"/>, in registration order.</summary>
+        public Type GetSystemType(int index) => systems[index].Type;
+
         /// <summary>The direct dependencies of a system in the graph (transitively reduced), in registration order.</summary>
         public SystemId[] GetDependencies(SystemId id)
         {
@@ -187,7 +195,7 @@ namespace Frent.Native.UnityBridge
         /// <summary>
         /// Calls every system's <see cref="IFrentJobSystem.OnUpdate"/> in registration order on the main thread, each with
         /// <paramref name="inputDependency"/> combined with the handles of the systems it depends on, and returns the
-        /// combined handle of every scheduled job. Throws when the previous frame was not completed with
+        /// combined handle of every scheduled job. The Profiler shows each system by its type name. Throws when the previous frame was not completed with
         /// <see cref="CompleteAndPlayBack"/>.
         /// </summary>
         public JobHandle Update(float deltaTime, JobHandle inputDependency = default)
@@ -220,7 +228,8 @@ namespace Frent.Native.UnityBridge
                 JobHandle scheduled;
                 try
                 {
-                    scheduled = box.Update(ref context);
+                    using (box.Marker.Auto())
+                        scheduled = box.Update(ref context);
                 }
                 catch
                 {
