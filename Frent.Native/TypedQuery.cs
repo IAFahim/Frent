@@ -13,38 +13,56 @@ namespace Frent.Native
             QueryDesc d = query.Desc;
             for (int i = 0; i < d.AllCount; i++)
                 if (d.GetAll(i) == type.TypeIndex) return;
-            throw new ArgumentException($"The query does not require {type}, so it cannot hand that type to jobs.", nameof(query));
+            ThrowNotRequired(type);
+            throw new ArgumentException("The query does not require one of its typed form's types, so it cannot hand that type to jobs.", nameof(query));
         }
+
+        [BurstDiscard]
+        private static void ThrowNotRequired(ComponentType type)
+            => throw new ArgumentException($"The query does not require {type}, so it cannot hand that type to jobs.", "query");
 
         /// <summary>The bit of <typeparamref name="T"/> among a typed query's type arguments (throws when it is none of them).</summary>
-        public static int Bit<T, T1>() where T : unmanaged where T1 : unmanaged => Bit<T>(ComponentType<T1>.Value);
+        public static int Bit<T, T1>() where T : unmanaged where T1 : unmanaged
+            => First<T>(Is<T, T1>());
         public static int Bit<T, T1, T2>() where T : unmanaged where T1 : unmanaged where T2 : unmanaged
-            => Bit<T>(ComponentType<T1>.Value, ComponentType<T2>.Value);
+            => First<T>(Is<T, T1>() | Is<T, T2>() << 1);
         public static int Bit<T, T1, T2, T3>() where T : unmanaged where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged
-            => Bit<T>(ComponentType<T1>.Value, ComponentType<T2>.Value, ComponentType<T3>.Value);
+            => First<T>(Is<T, T1>() | Is<T, T2>() << 1 | Is<T, T3>() << 2);
         public static int Bit<T, T1, T2, T3, T4>() where T : unmanaged where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged
-            => Bit<T>(ComponentType<T1>.Value, ComponentType<T2>.Value, ComponentType<T3>.Value, ComponentType<T4>.Value);
+            => First<T>(Is<T, T1>() | Is<T, T2>() << 1 | Is<T, T3>() << 2 | Is<T, T4>() << 3);
         public static int Bit<T, T1, T2, T3, T4, T5>() where T : unmanaged where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged
-            => Bit<T>(ComponentType<T1>.Value, ComponentType<T2>.Value, ComponentType<T3>.Value, ComponentType<T4>.Value, ComponentType<T5>.Value);
+            => First<T>(Is<T, T1>() | Is<T, T2>() << 1 | Is<T, T3>() << 2 | Is<T, T4>() << 3 | Is<T, T5>() << 4);
         public static int Bit<T, T1, T2, T3, T4, T5, T6>() where T : unmanaged where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged where T6 : unmanaged
-            => Bit<T>(ComponentType<T1>.Value, ComponentType<T2>.Value, ComponentType<T3>.Value, ComponentType<T4>.Value, ComponentType<T5>.Value, ComponentType<T6>.Value);
+            => First<T>(Is<T, T1>() | Is<T, T2>() << 1 | Is<T, T3>() << 2 | Is<T, T4>() << 3 | Is<T, T5>() << 4 | Is<T, T6>() << 5);
 
-        private static int Bit<T>(params ComponentType[] args) where T : unmanaged
+        private static int Is<T, TArgument>() where T : unmanaged where TArgument : unmanaged
+            => ComponentType<T>.Value.TypeIndex == ComponentType<TArgument>.Value.TypeIndex ? 1 : 0;
+
+        private static int First<T>(int bits) where T : unmanaged
         {
-            int t = ComponentType<T>.Value.TypeIndex;
-            for (int i = 0; i < args.Length; i++)
-                if (args[i].TypeIndex == t) return 1 << i;
-            throw new ArgumentException($"{typeof(T).Name} is not one of the typed query's type arguments.");
+            if (bits != 0) return bits & -bits;
+            ThrowNoArgument<T>();
+            throw new ArgumentException("The type is not one of the typed query's type arguments.");
         }
+
+        [BurstDiscard]
+        private static void ThrowNoArgument<T>() => throw new ArgumentException($"{typeof(T).Name} is not one of the typed query's type arguments.");
 
         /// <summary>The type index of a column that typed spans can cover: not a tag, buffer, shared or chunk component.</summary>
         public static int Column<T>() where T : unmanaged
         {
             ComponentType t = ComponentType<T>.Value;
             if (t.Size == 0 || t.IsBuffer || t.IsShared || t.IsChunkComponent)
-                throw new InvalidOperationException($"Typed chunk runs need plain data columns; {t} is a tag, buffer, shared or chunk component (use ForEach or ChunkView).");
+            {
+                ThrowColumn(t);
+                throw new InvalidOperationException("Typed chunk runs need plain data columns, not a tag, buffer, shared or chunk component (use ForEach or ChunkView).");
+            }
             return t.TypeIndex;
         }
+
+        [BurstDiscard]
+        private static void ThrowColumn(ComponentType t)
+            => throw new InvalidOperationException($"Typed chunk runs need plain data columns; {t} is a tag, buffer, shared or chunk component (use ForEach or ChunkView).");
     }
 
     /// <summary>

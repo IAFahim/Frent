@@ -56,13 +56,14 @@ namespace FrentWithEntities
     }
 
     //#region ecs-system
-    [DisableAutoCreation]
+    [DisableAutoCreation, Unity.Burst.BurstCompile]
     public partial struct SpinUpSystem : ISystem
     {
         NativeQuery spinning;
 
         public void OnCreate(ref SystemState state) => spinning = state.World.GetOrCreateFrentWorld().Query().With<Spin>().Build();
 
+        [Unity.Burst.BurstCompile]
         public void OnUpdate(ref SystemState state)
         {
             SystemAPI.GetSingletonRW<FrentWorldSingleton>();
@@ -77,9 +78,10 @@ namespace FrentWithEntities
         public void OnUpdate(ref SystemState state) => state.Dependency = new HeatUp { By = 4f }.ScheduleParallel(state.Dependency);
     }
 
-    [DisableAutoCreation]
+    [DisableAutoCreation, Unity.Burst.BurstCompile]
     public partial struct TakeHeatSystem : ISystem
     {
+        [Unity.Burst.BurstCompile]
         public void OnUpdate(ref SystemState state)
         {
             NativeWorld world = SystemAPI.GetSingleton<FrentWorldSingleton>().World;
@@ -89,15 +91,23 @@ namespace FrentWithEntities
         }
     }
 
-    [DisableAutoCreation]
-    public partial struct MarkOnceSystem : ISystem
+    /// <summary>Makes an entity each frame through a command buffer, and tells who ran it: 2 is Burst, 1 is managed code.</summary>
+    [DisableAutoCreation, Unity.Burst.BurstCompile]
+    public partial struct MarkSystem : ISystem
     {
+        [Unity.Burst.BurstCompile]
         public void OnUpdate(ref SystemState state)
         {
-            var commands = state.World.CreateEndSimulationFrentCommandBuffer();
-            FrentEntity entity = commands.CreateEntity(state.World.GetOrCreateFrentWorld().EmptyArchetype);
-            commands.AddComponent(entity, new Mark { Value = 5 });
+            NativeWorld world = SystemAPI.GetSingletonRW<FrentWorldSingleton>().ValueRO.World;
+            var commands = SystemAPI.GetSingleton<EndSimulationFrentCommandBufferSystem.Singleton>().CreateCommandBuffer();
+            FrentEntity entity = commands.CreateEntity(world.EmptyArchetype);
+            int ranAs = 2;
+            Managed(ref ranAs);
+            commands.AddComponent(entity, new Mark { Value = ranAs });
         }
+
+        [Unity.Burst.BurstDiscard]
+        static void Managed(ref int ranAs) => ranAs = 1;
     }
 
     public sealed class FrentEntitiesTests
@@ -184,11 +194,27 @@ namespace FrentWithEntities
         public void FrentCommandBuffersPlayBackAtTheEndOfTheSimulation()
         {
             NativeWorld world = ecs.GetOrCreateFrentWorld();
-            Add<MarkOnceSystem>();
-            Frame();
-            NativeQuery marked = world.Query().With<Mark>().Build();
-            Frame();
-            Assert.AreEqual(2, marked.CalculateEntityCount());
+            bool synchronous = Unity.Burst.BurstCompiler.Options.EnableBurstCompileSynchronously;
+            Unity.Burst.BurstCompiler.Options.EnableBurstCompileSynchronously = true;
+            try
+            {
+                Add<MarkSystem>();
+                Frame();
+                Frame();
+            }
+            finally
+            {
+                Unity.Burst.BurstCompiler.Options.EnableBurstCompileSynchronously = synchronous;
+            }
+            int marks = 0;
+            foreach (Frent.Native.ChunkRun<Mark> run in world.Query<Mark>().Build().Chunks)
+                foreach (ref Mark mark in run.Span1)
+                {
+                    marks++;
+                    if (Unity.Burst.BurstCompiler.IsEnabled)
+                        Assert.AreEqual(2, mark.Value, "the system's update ran as Burst code");
+                }
+            Assert.AreEqual(2, marks);
 
             // recorded after the last frame: discarded with the world, not leaked
             ecs.CreateEndSimulationFrentCommandBuffer().CreateEntity(world.EmptyArchetype);

@@ -128,7 +128,11 @@ namespace Unity.Jobs
     /// </summary>
     public struct JobHandle
     {
-        internal Unity.Collections.LowLevel.Unsafe.FakeJob[] jobs;
+        // like Unity's, the handle holds no reference, so it can live in native memory
+        static readonly System.Collections.Generic.List<Unity.Collections.LowLevel.Unsafe.FakeJob[]> all = new() { null };
+        int index;
+
+        internal Unity.Collections.LowLevel.Unsafe.FakeJob[] jobs => all[index];
 
         public void Complete()
         {
@@ -150,7 +154,8 @@ namespace Unity.Jobs
             if (b != null) set.UnionWith(b);
             var result = new Unity.Collections.LowLevel.Unsafe.FakeJob[set.Count];
             set.CopyTo(result);
-            return new JobHandle { jobs = result };
+            all.Add(result);
+            return new JobHandle { index = all.Count - 1 };
         }
     }
 
@@ -434,6 +439,9 @@ namespace Unity.Collections.LowLevel.Unsafe
             NativeMemory.AlignedFree(memory);
         }
 
+        public static void MemCpy(void* destination, void* source, long size) => Buffer.MemoryCopy(source, destination, size, size);
+        public static void MemClear(void* destination, long size) => NativeMemory.Clear(destination, (nuint)size);
+        public static void* AddressOf<T>(ref T output) where T : struct => System.Runtime.CompilerServices.Unsafe.AsPointer(ref output);
         public static int SizeOf<T>() where T : struct => Marshal.SizeOf<T>();
         public static int AlignOf<T>() where T : struct => IntPtr.Size;
     }
@@ -454,6 +462,8 @@ namespace Unity.Profiling
     public readonly struct ProfilerMarker
     {
         public ProfilerMarker(string name) { }
+        public void Begin() { }
+        public void End() { }
         public AutoScope Auto() => default;
         public readonly struct AutoScope : IDisposable { public void Dispose() { } }
     }

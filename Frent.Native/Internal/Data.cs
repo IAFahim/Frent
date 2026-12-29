@@ -247,6 +247,7 @@ namespace Frent.Native
         public fixed long CreateCacheArch[CreateCacheSize];
 
         public JobTracker* Jobs;         // job dependency tracker, created by the first scheduled job (null = none)
+        public void* HostState;          // what the host engine keeps with the world (HostJobSystem.GetState)
 
         // shared values interned by command buffer playback that may end up unused: (type index, value index) pairs,
         // released at the end of the playback when no archetype holds them (SharedOps.SweepFresh)

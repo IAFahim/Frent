@@ -303,6 +303,10 @@ scheduled and completed (`Frent.Unity/results/schedule-cost.md`):
 | ten jobs, each after the one before, per job | 0.56 to 0.58 | 0.71 to 0.73 |
 | Entities 7: a system that schedules and completes one `IJobEntity` | 1.17 to 1.21 | 1.37 to 1.96 |
 
+Code that schedules is itself Burst code when you put `[BurstCompile]` on it
+([Burst code on the main thread](unity.md#burst-code-on-the-main-thread)). That takes about a quarter off, to 1.3 to 1.6
+microseconds for the first row, which is what Entities needs from Burst code too.
+
 ### Version 0.1
 
 Measured in a Unity 7 Editor and an IL2CPP player with Burst on, with version 0.1 of

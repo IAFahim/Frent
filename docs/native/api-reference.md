@@ -825,6 +825,7 @@ What a job sees for one chunk: the entity count, the entities and typed column p
 | `T* GetChunkComponentPtr<T>(ComponentType type) where T : unmanaged` | Pointer to this chunk's value of the chunk component `type`, or null when absent. Job-callable. |
 | `T* GetComponents<T>(ComponentType type) where T : unmanaged` | Pointer to the column of `type`, or null when the chunk's archetype does not have it. |
 | `bool DidChange(ComponentType type, uint sinceVersion)` | True when `type`'s column in this chunk was changed after `sinceVersion` (wrap-around safe). False when the type is absent. |
+| `bool DidOrderChange(uint sinceVersion)` | True when this chunk's order version is newer than `sinceVersion`. |
 | `bool GetEnabledMask(ulong* mask)` | Applies the enabled-state filter of the query this chunk came from (enableable components in With, Without, WithAny and WithDisabled). Returns false when every row passes: then `mask` is not written and the job processes rows 0..Count-1 as usual. Returns true when `mask` (at least `ChunkView.EnabledMaskWords` ulongs, bit `row` of word `row / 64`) holds the rows that pass; iterate it with `ChunkEntityEnumerator`. A chunk not obtained from a query (or from a query without enableable types) always returns false. Job-callable. |
 | `bool Has(ComponentType type)` | True when the chunk's archetype has `type`. |
 | `bool HasChunkComponent(ComponentType type)` | True when this chunk has the chunk component `type`. Job-callable. |
@@ -835,6 +836,7 @@ What a job sees for one chunk: the entity count, the entities and typed column p
 | `int GetSharedComponentIndex<T>() where T : unmanaged` | The value index of the shared component `T` in this chunk, or -1 when absent. Job-callable (.NET: reads `SharedComponentType`). |
 | `ref T GetChunkComponent<T>(ComponentType type) where T : unmanaged` | Reference to this chunk's value of the chunk component `type` (a `ChunkComponentType` value), shared by every entity in the chunk. Job-callable: with FRENT_NATIVE_CHECKS a missing type throws; without checks the result is undefined then. Does not bump the change version: call `ChunkView.MarkChanged` after writing through it, or use `ChunkView.SetChunkComponent`. |
 | `uint GetChangeVersion(ComponentType type)` | The change version of `type`'s column in this chunk (0 when absent). |
+| `uint GetOrderVersion()` | The order version of this chunk (bumped on structural changes). |
 | `ulong* GetEnableBits(ComponentType type)` | The raw enable bitset of `type` (bit set = enabled; bits past `ChunkView.Count` are undefined), or null when absent or not enableable. Read-only use: writing it directly breaks the chunk's disabled count. |
 | `void MarkChanged(ComponentType type, uint version)` | Sets the change version of `type`'s column in this chunk. No-op when absent. |
 | `void SetChunkComponent<T>(ComponentType type, in T value) where T : unmanaged` | Writes this chunk's value of the chunk component `type` and sets the chunk's change version for it to the world's current global version. Job-callable. With FRENT_NATIVE_CHECKS a missing type throws; without checks nothing is written then. |
@@ -926,7 +928,7 @@ Random access to one component type by entity, usable from jobs (pointer arithme
 public readonly struct ComponentType : IEquatable<ComponentType>
 ```
 
-A registered component type: a dense global index plus its size and alignment. It is a plain value, so it can be captured on the main thread and carried into jobs (jobs must never read `ComponentType`).
+A registered component type: a dense global index plus its size and alignment. It is a plain value, so it can be captured on the main thread and carried into jobs.
 
 | Member | Description |
 |---|---|
@@ -957,7 +959,7 @@ A registered component type: a dense global index plus its size and alignment. I
 public static class ComponentType<T> where T : unmanaged
 ```
 
-Static per-type cache of a component's `ComponentType`. Registers the type on first use (thread-safe). Main thread / managed code only: Burst jobs must use a `ComponentType` value captured beforehand.
+Static per-type cache of a component's `ComponentType`. Managed code registers the type on first use (thread-safe). In Unity, Burst code can read it too once managed code has used the type; a query that was built with it, or a job over it, is enough.
 
 | Member | Description |
 |---|---|
@@ -1084,7 +1086,7 @@ Records structural changes (create, destroy, add, remove, set) to play back late
 | `void AppendToBuffer<T>(Entity e, ComponentType type, in T element) where T : unmanaged` | Records appending an element to the entity's dynamic buffer of `type`. |
 | `void AppendToBuffer<T>(Entity e, in T element) where T : unmanaged` | Records appending an element to the entity's dynamic buffer (main thread: reads `ComponentType`). The buffer must exist when the command plays (it may be added earlier in this buffer). |
 | `void Clear()` | Drops all recorded commands without playing them (keeps the buffer's memory for reuse). |
-| `void ClearAndRelease()` | Drops all recorded commands and frees the buffer's memory blocks. |
+| `void ClearAndRelease()` | Drops all recorded commands and releases storage for later reallocation. All writers must be finished. |
 | `void ClearBuffer(Entity e, ComponentType type)` | Records removing every element of the entity's dynamic buffer of `type`. |
 | `void ClearBuffer<T>(Entity e) where T : unmanaged` | Records removing every element of the entity's dynamic buffer of `T` (it keeps its memory). Plays in order with the entity's other buffer commands. Main thread: reads `ComponentType`. |
 | `void DestroyEntity(Entity e)` | Records destroying an entity (a no-op at playback when it no longer exists). |
@@ -1221,7 +1223,10 @@ Lets the job system of the engine that hosts the worlds (Unity's C# Job System, 
 | `static void Connect(HostJobSystem host)` | Connects `host` for every world of the process. A second host replaces the first one, which must have no job left on any world. |
 | `static void JobsCompleted(NativeWorld world)` | No host job uses the world any more. No-op when none was announced. |
 | `static void JobsRunning(NativeWorld world)` | The world has host jobs that may still run: from now on it calls `HostJobSystem.Complete` where they must be done first. No-op when it already does. |
+| `static void SetNativeComplete(delegate* unmanaged<NativeWorld*, ComponentAccess*, void> complete)` |  |
+| `static void SetState(NativeWorld world, void* state)` | Sets `HostJobSystem.GetState`. The host then hears of the world's dispose (`HostJobSystem.Watch`). |
 | `static void Watch(NativeWorld world)` | The host keeps something about `world`, so it wants to hear of its dispose (`HostJobSystem.WorldDisposing`), whether a host job ever runs on it or not. |
+| `static void* GetState(NativeWorld world)` | What the host keeps with `world`, or null: native memory of its own, which it frees in `HostJobSystem.WorldDisposing`. |
 
 ### interface IBufferElementData
 
@@ -2499,6 +2504,8 @@ Blittable description of a query: up to `QueryDesc.MaxTypes` component types in 
 | `const int MaxSharedFilters = 8` | Number of shared component value filters a query can hold (one per shared type). |
 | `const int MaxTypes = 16` | Capacity of each type list. |
 | `QueryOptions Options { get; set; }` | Query options (enabled-state handling). |
+| `byte OrderFilter { get; }` | True when chunks must also pass the order-version filter. |
+| `int AbsentCount { get; }` | Number of structurally absent types. |
 | `int AllCount { get; }` | Number of required types. |
 | `int AnyCount { get; }` | Number of "at least one of" types. |
 | `int ChangeFilterCount { get; }` | Number of change-filter types. |
@@ -2506,14 +2513,17 @@ Blittable description of a query: up to `QueryDesc.MaxTypes` component types in 
 | `int NoneCount { get; }` | Number of excluded types. |
 | `int PresentCount { get; }` | Number of types that must be present, enabled or not. |
 | `int SharedFilterCount { get; }` | Number of shared component value filters (0..`QueryDesc.MaxSharedFilters`). |
+| `QueryDesc WithAbsent(ComponentType type)` | Returns a copy with a structurally absent type added. |
 | `QueryDesc WithAll(ComponentType type)` | Returns a copy with a required type added. |
 | `QueryDesc WithAny(ComponentType type)` | Returns a copy with an "any" type added. |
 | `QueryDesc WithChangeFilter(ComponentType type)` | Returns a copy with a change-filter type added. |
 | `QueryDesc WithDisabled(ComponentType type)` | Returns a copy with a "present and disabled" type added. |
 | `QueryDesc WithNone(ComponentType type)` | Returns a copy with an excluded type added. |
 | `QueryDesc WithOptions(QueryOptions options)` | Returns a copy with options set. |
+| `QueryDesc WithOrderVersionFilter()` | Returns a copy with the order-version filter enabled. |
 | `QueryDesc WithPresent(ComponentType type)` | Returns a copy with a "present, any state" type added. |
 | `QueryDesc WithSharedComponentFilter(ComponentType type, int valueIndex)` | Returns a copy with a shared component value filter added (see `QueryDesc.AddSharedComponentFilter`). |
+| `int GetAbsent(int i)` | Type index of the i-th structurally absent type. |
 | `int GetAll(int i)` | Type index of the i-th required type. |
 | `int GetAny(int i)` | Type index of the i-th "any" type. |
 | `int GetChangeFilter(int i)` | Type index of the i-th change-filter type. |
@@ -2522,6 +2532,7 @@ Blittable description of a query: up to `QueryDesc.MaxTypes` component types in 
 | `int GetPresent(int i)` | Type index of the i-th "present, any state" type. |
 | `int GetSharedFilterType(int i)` | Type index of the i-th shared component value filter. |
 | `int GetSharedFilterValue(int i)` | World-specific value index (see `NativeWorld.GetSharedValueIndex`) of the i-th shared value filter. In the description of a filtered query it is the index the value has now, or -1 while no entity holds the value. |
+| `void AddAbsent(ComponentType type)` | Adds a structurally absent component type (excludes archetypes even if enableable). |
 | `void AddAll(ComponentType type)` | Adds a required component type. |
 | `void AddAny(ComponentType type)` | Adds an "at least one of" component type. |
 | `void AddChangeFilter(ComponentType type)` | Adds a change-filter type: only chunks whose column of it changed after the handle's change version pass. |
@@ -2530,6 +2541,7 @@ Blittable description of a query: up to `QueryDesc.MaxTypes` component types in 
 | `void AddPresent(ComponentType type)` | Adds a type that must be present, whether enabled or not. |
 | `void AddSharedComponentFilter(ComponentType type, int valueIndex)` | Adds (or replaces, for a type already filtered) a filter: only archetypes whose shared component `type` has the value with index `valueIndex` in the world the query is created in match, so the chunks of every other value are never visited. Value indices are per world and name a value only while it is in use (held by an entity, or pinned with `InternSharedValue`): get one from `NativeWorld.GetSharedValueIndex` / `InternSharedValue`, or use `QueryBuilder.WithSharedComponentFilter`. Creating the query resolves the index to its value (an index not in use throws); from then on the query filters by the value, whatever index it has later. |
 | `void ClearSharedComponentFilters()` | Removes every shared component value filter. |
+| `void SetOrderVersionFilter()` | Enables order-version chunk filtering against the query handle's change version. |
 
 ### struct QueryEntities
 
@@ -3346,7 +3358,7 @@ Opt-in tag for entities that do not move. The `LocalToWorldSystem` computes the 
 public static class TransformHelpers
 ```
 
-Helpers for moving entities in the transform hierarchy. The pure functions (`TransformHelpers.ComputeLocalTransform`) are job-callable; the `NativeWorld` overloads run on the main thread.
+Helpers for moving entities in the transform hierarchy. The pure functions (`ComputeLocalTransform`) are job-callable; the `NativeWorld` overloads run on the main thread.
 
 | Member | Description |
 |---|---|

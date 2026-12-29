@@ -28,7 +28,44 @@ namespace Frent.Native
         /// Connects <paramref name="host"/> for every world of the process. A second host replaces the first one, which must
         /// have no job left on any world.
         /// </summary>
-        public static void Connect(HostJobSystem host) => s_current = host ?? throw new ArgumentNullException(nameof(host));
+        public static void Connect(HostJobSystem host)
+        {
+            s_current = host ?? throw new ArgumentNullException(nameof(host));
+            _ = TypeRegistry.Epoch; // starts the state that Burst code shares with this code
+        }
+
+        /// <summary>
+        /// Gives the host a second entrance for callers without a managed runtime: in Unity, Burst code that touches a world
+        /// on the main thread. It does what <see cref="Complete"/> does. Call it right after <see cref="Connect"/>. It also
+        /// registers the component types that this library itself uses, because Burst code can only look them up.
+        /// </summary>
+        public static unsafe void SetNativeComplete(delegate* unmanaged[Cdecl]<NativeWorld*, ComponentAccess*, void> complete)
+        {
+            SharedState.Data.HostComplete = complete;
+            _ = ComponentType<Prefab>.Value;
+            _ = ComponentType<LinkedEntityGroup>.Value;
+            _ = ComponentType<CleanupEntity>.Value;
+            _ = ComponentType<Transforms.LocalTransform>.Value;
+            _ = ComponentType<Transforms.LocalToWorld>.Value;
+            _ = ComponentType<Transforms.PostTransformMatrix>.Value;
+            _ = ComponentType<Transforms.Parent>.Value;
+            _ = ComponentType<Transforms.PreviousParent>.Value;
+            _ = ComponentType<Transforms.Child>.Value;
+            _ = ComponentType<Transforms.Static>.Value;
+        }
+
+        /// <summary>
+        /// What the host keeps with <paramref name="world"/>, or null: native memory of its own, which it frees in
+        /// <see cref="WorldDisposing"/>.
+        /// </summary>
+        public static unsafe void* GetState(NativeWorld world) => world._data->HostState;
+
+        /// <summary>Sets <see cref="GetState"/>. The host then hears of the world's dispose (<see cref="Watch"/>).</summary>
+        public static unsafe void SetState(NativeWorld world, void* state)
+        {
+            world._data->HostState = state;
+            Watch(world);
+        }
 
         /// <summary>
         /// Completes the host's jobs on <paramref name="world"/> that conflict with <paramref name="access"/>: the writers of
@@ -52,7 +89,8 @@ namespace Frent.Native
         public static unsafe void BeforeSchedule(NativeWorld world, in ComponentAccess access)
         {
             WorldData* w = world._data;
-            if (w->Jobs != null && Volatile.Read(ref w->Jobs->InFlight) > w->HostJobs) JobSync.CompleteOwnConflicting(w, access);
+            if (w->Jobs == null || Volatile.Read(ref w->Jobs->InFlight) <= w->HostJobs) return;
+            JobSync.CompleteOwnConflicting(w, access);
         }
 
         /// <summary>
@@ -67,13 +105,19 @@ namespace Frent.Native
         /// </summary>
         public static unsafe void JobsRunning(NativeWorld world)
         {
-            if (s_current == null) throw new InvalidOperationException("No host job system is connected (HostJobSystem.Connect).");
+            CheckConnected();
             WorldData* w = world._data;
             JobTracker* t = JobSync.GetOrCreate(w);
             t->HostSeen = 1;
             if (w->HostJobs != 0) return;
             w->HostJobs = 1;
             Interlocked.Increment(ref t->InFlight); // tables the main thread replaces meanwhile are retired, not freed
+        }
+
+        [BurstDiscard]
+        private static void CheckConnected()
+        {
+            if (s_current == null) throw new InvalidOperationException("No host job system is connected (HostJobSystem.Connect).");
         }
 
         /// <summary>No host job uses the world any more. No-op when none was announced.</summary>
@@ -99,7 +143,20 @@ namespace Frent.Native
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static void Complete(WorldData* w, in ComponentAccess access)
-            => HostJobSystem.Current?.Complete(new NativeWorld(w), access);
+        {
+            bool managed = false;
+            CompleteManaged(w, access, ref managed);
+            if (managed || SharedState.Data.HostComplete == null) return;
+            var world = new NativeWorld(w);
+            fixed (ComponentAccess* a = &access) SharedState.Data.HostComplete(&world, a);
+        }
+
+        [BurstDiscard]
+        private static void CompleteManaged(WorldData* w, in ComponentAccess access, ref bool managed)
+        {
+            managed = true;
+            HostJobSystem.Current?.Complete(new NativeWorld(w), access);
+        }
 
         /// <summary>Before a structural change (or anything else that must not overlap any job).</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]

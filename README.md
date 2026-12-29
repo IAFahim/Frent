@@ -267,7 +267,7 @@ taskset -c 0,2,4,6,8,10,12,14 env DOTNET_TieredCompilation=0 dotnet run -c Relea
 
 ## `Frent.Native` in Unity (`com.frent.native`)
 
-To use `Frent.Native`'s own API directly inside Unity on Unity's job system with Burst, install [Frent.Unity/com.frent.native](Frent.Unity/README.md). Build the `netstandard2.1` plugin and verify its CR-stripped source-hash stamp with:
+To use `Frent.Native`'s own API directly inside Unity on Unity's job system with Burst, install [Frent.Unity/com.frent.native](Frent.Unity/README.md) from its Git link: `https://github.com/IAFahim/Frent.git?path=/Frent.Unity/com.frent.native`. After a change to `Frent.Native` or `Frent.Native.Generator`, rebuild its two DLLs and verify their CR-stripped source-hash stamps with:
 
 ```sh
 Frent.Unity/build-plugins.sh native

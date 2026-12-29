@@ -859,24 +859,38 @@ namespace Frent.Native
         // Throw helpers: a tiny body that only throws lets the JIT treat the call as no-return (cold, no spills);
         // the message is built in a separate non-inlined method.
         [System.Diagnostics.CodeAnalysis.DoesNotReturn]
-        public static void ThrowDead(Entity e) => throw DeadException(e);
+        public static void ThrowDead(Entity e)
+        {
+            ThrowDeadByName(e);
+            throw new InvalidOperationException("The entity does not exist.");
+        }
 
         [System.Diagnostics.CodeAnalysis.DoesNotReturn]
-        public static void ThrowMissing(Entity e, int typeIndex) => throw MissingException(e, typeIndex);
+        public static void ThrowMissing(Entity e, int typeIndex)
+        {
+            ThrowMissingByName(e, typeIndex);
+            throw new InvalidOperationException("The entity does not have the component.");
+        }
 
         [System.Diagnostics.CodeAnalysis.DoesNotReturn]
-        public static void ThrowNotEnableable(int typeIndex) => throw NotEnableableException(typeIndex);
+        public static void ThrowNotEnableable(int typeIndex)
+        {
+            ThrowNotEnableableByName(typeIndex);
+            throw new InvalidOperationException("The component is not enableable (IEnableableComponent).");
+        }
 
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Exception NotEnableableException(int typeIndex)
-            => new InvalidOperationException($"{ComponentType.GetManagedType(typeIndex)?.Name ?? typeIndex.ToString()} is not enableable (IEnableableComponent).");
+        // Burst code cannot build these messages, so it drops the calls and throws the plain ones above.
 
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Exception DeadException(Entity e) => new InvalidOperationException($"Entity {e} does not exist.");
+        [BurstDiscard, MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ThrowNotEnableableByName(int typeIndex)
+            => throw new InvalidOperationException($"{ComponentType.GetManagedType(typeIndex)?.Name ?? typeIndex.ToString()} is not enableable (IEnableableComponent).");
 
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Exception MissingException(Entity e, int typeIndex)
-            => new InvalidOperationException($"Entity {e} has no component {ComponentType.GetManagedType(typeIndex)?.Name ?? typeIndex.ToString()}.");
+        [BurstDiscard, MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ThrowDeadByName(Entity e) => throw new InvalidOperationException($"Entity {e} does not exist.");
+
+        [BurstDiscard, MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ThrowMissingByName(Entity e, int typeIndex)
+            => throw new InvalidOperationException($"Entity {e} has no component {ComponentType.GetManagedType(typeIndex)?.Name ?? typeIndex.ToString()}.");
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void GrowEntities(WorldData* w, int needed)
@@ -1958,23 +1972,33 @@ namespace Frent.Native
             if (w->QueryCount == w->QueryCapacity)
             {
                 int newCap = w->QueryCapacity * 2;
-                try
-                {
-                    w->Queries = (QueryData**)Mem.Realloc(w->Allocator, w->Queries,
-                        (long)w->QueryCapacity * sizeof(void*), (long)newCap * sizeof(void*), (long)w->QueryCount * sizeof(void*));
-                }
-                catch (OutOfMemoryException)
+                void* table = w->Allocator.Allocate((nuint)((long)newCap * sizeof(void*)), 16);
+                if (table == null)
                 {
                     // The old table still owns its existing queries; the new one has not been published.
                     Mem.Free(w->Allocator, q, q->BlockBytes, 64);
-                    throw;
+                    Mem.ThrowOom();
                 }
+                Mem.Copy(table, w->Queries, (long)w->QueryCount * sizeof(void*));
+                Mem.Free(w->Allocator, w->Queries, (long)w->QueryCapacity * sizeof(void*));
+                w->Queries = (QueryData**)table;
                 w->QueryCapacity = newCap;
             }
             w->Queries[w->QueryCount++] = q;
             UpdateMatches(w, q);
             return q;
         }
+
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        private static void ThrowWithDisabled(int typeIndex)
+        {
+            ThrowWithDisabledByName(typeIndex);
+            throw new ArgumentException("WithDisabled: the component is not enableable (IEnableableComponent).");
+        }
+
+        [BurstDiscard]
+        private static void ThrowWithDisabledByName(int typeIndex)
+            => throw new ArgumentException($"WithDisabled: {ComponentType.GetManagedType(typeIndex)?.Name ?? typeIndex.ToString()} is not enableable (IEnableableComponent).");
 
         /// <summary>Allocates and initialises a query for a normalized description (not registered, no matches yet).</summary>
         public static QueryData* NewQuery(WorldData* w, in QueryDesc desc)
@@ -1986,7 +2010,7 @@ namespace Frent.Native
                 for (int i = 0; i < desc.DisabledCount; i++)
                 {
                     int t = desc.GetDisabled(i);
-                    if (!IsEnableable(t)) throw new ArgumentException($"WithDisabled: {ComponentType.GetManagedType(t)?.Name ?? t.ToString()} is not enableable (IEnableableComponent).");
+                    if (!IsEnableable(t)) ThrowWithDisabled(t);
                 }
             }
             int maxType = desc.MaxTypeIndex();

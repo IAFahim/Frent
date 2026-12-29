@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using Unity.Burst;
 using Unity.Collections;
 using Unity.Jobs;
 
@@ -171,13 +172,27 @@ namespace Frent.Native.UnityBridge
         static JobHandle StartChunks<TJob>(NativeQuery query, ref TJob job, in ComponentAccess access, FrentJobMode mode, bool copyBack, JobHandle dependsOn, int* block = null)
             where TJob : unmanaged, IChunkJob
         {
-            if (!JobPayload.TryCreate(query, in job, Allocator.TempJob, copyBack, out JobPayload payload, out int chunkCount))
-            {
-                if (block != null)
-                    FreeEntityIndexBases(block);
-                return dependsOn;
-            }
             NativeWorld world = query.World;
+            JobPayload payload;
+            int chunkCount;
+            bool ready = false;
+            try
+            {
+                ready = query.UpdateChunkCache() > 0;
+                if (ready)
+                {
+                    ready = false; // Prepare may throw
+                    FrentJobStart.Prepare(in world, in access, mode);
+                    ready = true;
+                }
+            }
+            finally
+            {
+                if (!ready && block != null)
+                    FreeEntityIndexBases(block);
+            }
+            if (!ready || !JobPayload.TryCreate(query, in job, Allocator.TempJob, copyBack, out payload, out chunkCount))
+                return dependsOn;
             byte filtered = query.HasChangeFilter ? (byte)1 : (byte)0;
             if (mode == FrentJobMode.Parallel)
             {
@@ -192,9 +207,11 @@ namespace Frent.Native.UnityBridge
         static void RunChunkBatches<TJob>(NativeQuery query, in TJob job, in ComponentAccess access)
             where TJob : unmanaged, IChunkJob
         {
-            if (!JobPayload.TryCreate(query, in job, Allocator.TempJob, false, out JobPayload payload, out int chunkCount))
+            if (query.UpdateChunkCache() <= 0)
                 return;
             NativeWorld world = query.World;
+            FrentJobStart.Prepare(in world, in access, FrentJobMode.MainThread);
+            JobPayload.TryCreate(query, in job, Allocator.TempJob, false, out JobPayload payload, out int chunkCount);
             int chunksPerBatch = FrentJobBatching.GetChunksPerBatch(chunkCount);
             FrentJobStart start = new FrentJobStart(in world, in access, FrentJobBatching.BatchCount(chunkCount, chunksPerBatch), FrentJobMode.MainThread, default);
             Start(new ChunkJobParallel<TJob>
@@ -213,7 +230,6 @@ namespace Frent.Native.UnityBridge
             , IFrentSafetyJob
 #endif
         {
-            FrentJobHost host = Prepare(ref payload, in start);
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
             FrentJobSafety.PendingJob pending = FrentJobSafety.Begin(in start.World, in start.Access);
             wrapper.SetSafety(in pending.Slots);
@@ -241,7 +257,7 @@ namespace Frent.Native.UnityBridge
                 if (!scheduled)
                     start.FreeNow(ref payload);
             }
-            return scheduled ? Track(host, ref payload, in start, work) : work;
+            return scheduled ? Track(ref payload, in start, work) : work;
         }
 
         /// <summary>The <see cref="IJob"/> twin of <see cref="Start{TWrapper}"/>; with <paramref name="copyBack"/> it reads the job struct back after a run.</summary>
@@ -252,7 +268,6 @@ namespace Frent.Native.UnityBridge
 #endif
             where TJob : unmanaged
         {
-            FrentJobHost host = Prepare(ref payload, in start);
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
             FrentJobSafety.PendingJob pending = FrentJobSafety.Begin(in start.World, in start.Access);
             wrapper.SetSafety(in pending.Slots);
@@ -282,46 +297,24 @@ namespace Frent.Native.UnityBridge
                 if (!scheduled)
                     start.FreeNow(ref payload);
             }
-            return scheduled ? Track(host, ref payload, in start, work) : work;
+            return scheduled ? Track(ref payload, in start, work) : work;
         }
 
-        /// <summary>
-        /// Before Unity gets the job: a run completes every job it conflicts with, as the main-thread work it is. A schedule
-        /// waits only for this world's jobs on .NET threads, which no Unity handle covers.
-        /// </summary>
-        static FrentJobHost Prepare(ref JobPayload payload, in FrentJobStart start)
-        {
-            try
-            {
-                FrentJobHost host = FrentJobHost.Instance;
-                if (start.Mode == FrentJobMode.MainThread)
-                    start.World.CompleteJobs(in start.Access);
-                else
-                    HostJobSystem.BeforeSchedule(start.World, in start.Access);
-                return host;
-            }
-            catch
-            {
-                start.FreeNow(ref payload);
-                throw;
-            }
-        }
-
-        static JobHandle Track(FrentJobHost host, ref JobPayload payload, in FrentJobStart start, JobHandle work)
+        static JobHandle Track(ref JobPayload payload, in FrentJobStart start, JobHandle work)
         {
             JobHandle done = start.FreeAfter(ref payload, work);
-            host.Add(in start.World, in start.Access, done);
+            FrentWorldJobs.Add(in start.World, in start.Access, done);
             return done;
         }
 
-        static ComponentAccess ForEachAccess(in QueryDesc query, in SystemDesc additionalAccess, ReadOnlySpan<ComponentType> written)
+        static ComponentAccess ForEachAccess(in QueryDesc query, in SystemDesc additionalAccess, ComponentType* written, int writtenCount)
         {
             int types = query.AllCount + query.AnyCount + query.DisabledCount + query.PresentCount + query.NoneCount
                 + additionalAccess.ReadCount + additionalAccess.WriteCount;
             if (additionalAccess.IsExclusive || types > ComponentAccess.MaxTypes)
                 return ComponentAccess.Everything;
             ComponentAccess access = default;
-            for (int i = 0; i < written.Length; i++)
+            for (int i = 0; i < writtenCount; i++)
                 access.AddWrite(written[i]);
             access.AddQuery(in query);
             return additionalAccess.ReadCount + additionalAccess.WriteCount == 0 ? access : access | ComponentAccess.FromSystem(in additionalAccess);
@@ -329,19 +322,46 @@ namespace Frent.Native.UnityBridge
 
         static byte IsFiltered(in NativeQuery query) => query.HasChangeFilter || JobEntityRuntime.HasEnabledFilter(in query) ? (byte)1 : (byte)0;
 
+        /// <summary>True in Burst code, and in managed code while Burst is on: then a job's generated row loop runs instead of <c>Execute</c>.</summary>
+        internal static bool UsesBurst()
+        {
+            bool enabled = true;
+            AskBurst(ref enabled);
+            return enabled;
+        }
+
+        [BurstDiscard]
+        static void AskBurst(ref bool enabled) => enabled = BurstCompiler.IsEnabled;
+
         static ComponentType CheckColumn<T>(ComponentType type) where T : unmanaged
         {
             if (type.Size == 0)
-                throw new InvalidOperationException("A per-entity job cannot take the tag " + typeof(T).Name + " by ref: it has no data. Put it in the query instead (With<" + typeof(T).Name + ">()).");
+            {
+                ThrowTag<T>();
+                throw new InvalidOperationException("A per-entity job cannot take a tag by ref: it has no data. Put it in the query instead (With<T>()).");
+            }
             if (type.IsBuffer)
-                throw new InvalidOperationException("A per-entity job cannot take a dynamic buffer by ref in Unity. Use an IJobEntity with a DynamicBuffer<" + typeof(T).Name + "> parameter, or a chunk job with GetBufferAccessor.");
+            {
+                ThrowBuffer<T>();
+                throw new InvalidOperationException("A per-entity job cannot take a dynamic buffer by ref in Unity. Use an IJobEntity with a DynamicBuffer<T> parameter, or a chunk job with GetBufferAccessor.");
+            }
             return type;
         }
 
-        static void CheckDistinct(ReadOnlySpan<int> columns)
+        // Burst code cannot build a message, so it drops these calls and throws the plain ones above.
+
+        [BurstDiscard]
+        static void ThrowTag<T>() where T : unmanaged
+            => throw new InvalidOperationException("A per-entity job cannot take the tag " + typeof(T).Name + " by ref: it has no data. Put it in the query instead (With<" + typeof(T).Name + ">()).");
+
+        [BurstDiscard]
+        static void ThrowBuffer<T>() where T : unmanaged
+            => throw new InvalidOperationException("A per-entity job cannot take a dynamic buffer by ref in Unity. Use an IJobEntity with a DynamicBuffer<" + typeof(T).Name + "> parameter, or a chunk job with GetBufferAccessor.");
+
+        static void CheckDistinct(ComponentType* columns, int count)
         {
             // The wrappers hand the columns to the row loop as [NoAlias] pointers, so a repeated type would be a lie to Burst.
-            for (int i = 1; i < columns.Length; i++)
+            for (int i = 1; i < count; i++)
                 for (int j = 0; j < i; j++)
                     if (columns[i] == columns[j])
                         throw new InvalidOperationException("A per-entity job cannot take the same component type twice.");
@@ -350,7 +370,7 @@ namespace Frent.Native.UnityBridge
         static void CheckWorld(in NativeQuery query, in NativeWorld world)
         {
             if (query.World != world)
-                throw new ArgumentException("The query belongs to another world.", nameof(world));
+                throw new ArgumentException("The query belongs to another world.");
         }
     }
 }

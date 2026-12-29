@@ -41,7 +41,7 @@ namespace Frent.Native
         }
 
         [System.Diagnostics.CodeAnalysis.DoesNotReturn]
-        private static void ThrowOom() => throw new OutOfMemoryException("Frent.Native: native allocation failed.");
+        public static void ThrowOom() => throw new OutOfMemoryException("Frent.Native: native allocation failed.");
 
         /// <summary>Copies a small block (component row). Sizes are usually 4..64 bytes.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

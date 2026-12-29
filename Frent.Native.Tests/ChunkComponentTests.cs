@@ -456,8 +456,8 @@ public unsafe class ChunkComponentTests : WorldTest
     public void ValuesThatDoNotFitThrow()
     {
         // a value larger than half a chunk is refused when the type is registered
-        var ex = Assert.Throws<TypeInitializationException>(() => _ = ChunkComponentType<HugeChunkData>.Value);
-        Assert.That(ex!.InnerException, Is.InstanceOf<ArgumentException>());
+        var ex = Assert.Catch<Exception>(() => _ = ChunkComponentType<HugeChunkData>.Value);
+        Assert.That(ex is TypeInitializationException ? ex.InnerException : ex, Is.InstanceOf<ArgumentException>());
         // values that pass registration but do not fit together are refused when the archetype is created
         var a = ChunkComponentType<HalfChunkDataA>.Value;
         var b = ChunkComponentType<HalfChunkDataB>.Value;

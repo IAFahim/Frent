@@ -8,7 +8,7 @@ namespace Frent.Native
 {
     /// <summary>
     /// A registered component type: a dense global index plus its size and alignment. It is a plain value, so it can be
-    /// captured on the main thread and carried into jobs (jobs must never read <see cref="ComponentType{T}"/>).
+    /// captured on the main thread and carried into jobs.
     /// </summary>
     public readonly struct ComponentType : IEquatable<ComponentType>
     {
@@ -186,15 +186,33 @@ namespace Frent.Native
     }
 
     /// <summary>
-    /// Static per-type cache of a component's <see cref="ComponentType"/>. Registers the type on first use (thread-safe).
-    /// Main thread / managed code only: Burst jobs must use a <see cref="ComponentType"/> value captured beforehand.
+    /// Static per-type cache of a component's <see cref="ComponentType"/>. Managed code registers the type on first use
+    /// (thread-safe). In Unity, Burst code can read it too once managed code has used the type; a query that was built with
+    /// it, or a job over it, is enough.
     /// </summary>
     public static class ComponentType<[DynamicallyAccessedMembers(TypeRegistry.ReflectedFields)] T> where T : unmanaged
     {
-        private static readonly ComponentType s_value = TypeRegistry.Register<T>();
-
         /// <summary>The registered component type for <typeparamref name="T"/>.</summary>
+#if FRENT_BURST
+        public static ComponentType Value
+        {
+            get
+            {
+                if (TypeSlots<T>.TryGet(out ComponentType type)) return type;
+                type = default;
+                Register(ref type);
+                if (type.TypeIndex == 0) TypeSlots<T>.ThrowUnknown();
+                return type;
+            }
+        }
+
+        [BurstDiscard]
+        private static void Register(ref ComponentType type) => TypeSlots<T>.Set(type = TypeRegistry.Register<T>());
+#else
         public static ComponentType Value => s_value;
+
+        private static readonly ComponentType s_value = TypeRegistry.Register<T>();
+#endif
     }
 
     /// <summary>
@@ -204,12 +222,31 @@ namespace Frent.Native
     /// </summary>
     public static class SharedComponentType<[DynamicallyAccessedMembers(TypeRegistry.ReflectedFields)] T> where T : unmanaged
     {
-        private static readonly ComponentType s_value = typeof(ISharedComponentData).IsAssignableFrom(typeof(T))
+        /// <summary>The registered shared component type for <typeparamref name="T"/>.</summary>
+#if FRENT_BURST
+        public static ComponentType Value
+        {
+            get
+            {
+                if (TypeSlots<SharedComponentKey<T>>.TryGet(out ComponentType type)) return type;
+                type = default;
+                SetValue(ref type);
+                if (type.TypeIndex == 0) TypeSlots<SharedComponentKey<T>>.ThrowUnknown();
+                return type;
+            }
+        }
+
+        [BurstDiscard]
+        private static void SetValue(ref ComponentType type) => TypeSlots<SharedComponentKey<T>>.Set(type = Register());
+#else
+        public static ComponentType Value => s_value;
+
+        private static readonly ComponentType s_value = Register();
+#endif
+
+        private static ComponentType Register() => typeof(ISharedComponentData).IsAssignableFrom(typeof(T))
             ? ComponentType<T>.Value
             : TypeRegistry.RegisterKeyed<T, SharedComponentKey<T>>();
-
-        /// <summary>The registered shared component type for <typeparamref name="T"/>.</summary>
-        public static ComponentType Value => s_value;
     }
 
     /// <summary>
@@ -219,10 +256,28 @@ namespace Frent.Native
     /// </summary>
     public static class ChunkComponentType<[DynamicallyAccessedMembers(TypeRegistry.ReflectedFields)] T> where T : unmanaged
     {
-        private static readonly ComponentType s_value = TypeRegistry.RegisterKeyed<T, ChunkComponentKey<T>>();
-
         /// <summary>The registered chunk component type for <typeparamref name="T"/>.</summary>
+#if FRENT_BURST
+        public static ComponentType Value
+        {
+            get
+            {
+                if (TypeSlots<ChunkComponentKey<T>>.TryGet(out ComponentType type)) return type;
+                type = default;
+                SetValue(ref type);
+                if (type.TypeIndex == 0) TypeSlots<ChunkComponentKey<T>>.ThrowUnknown();
+                return type;
+            }
+        }
+
+        [BurstDiscard]
+        private static void SetValue(ref ComponentType type)
+            => TypeSlots<ChunkComponentKey<T>>.Set(type = TypeRegistry.RegisterKeyed<T, ChunkComponentKey<T>>());
+#else
         public static ComponentType Value => s_value;
+
+        private static readonly ComponentType s_value = TypeRegistry.RegisterKeyed<T, ChunkComponentKey<T>>();
+#endif
     }
 
     /// <summary>Registry key naming "<typeparamref name="T"/> as a shared component". Never instantiated.</summary>
@@ -236,10 +291,12 @@ namespace Frent.Native
         private static readonly object s_lock = new object();
         private static readonly Dictionary<Type, ComponentType> s_byType = new Dictionary<Type, ComponentType>();
         private static readonly List<Type> s_types = new List<Type> { typeof(void) };
-        private static readonly List<int> s_infos = new List<int> { 0 };
-        private static int s_count;
+        private static readonly int s_epoch = SharedState.StartEpoch();
 
-        public static int Count => Volatile.Read(ref s_count);
+        /// <summary>Which load of this code this is. Reading it starts the registry.</summary>
+        public static int Epoch => s_epoch;
+
+        public static int Count => Volatile.Read(ref SharedState.Data.TypeCount);
 
         public static Type? GetManagedType(int index)
         {
@@ -247,19 +304,11 @@ namespace Frent.Native
                 return index > 0 && index < s_types.Count ? s_types[index] : null;
         }
 
-        /// <summary>Kind flags and buffer element size of a registered type (0 for unknown indices). Main thread / managed.</summary>
-        public static int GetInfo(int index)
-        {
-            lock (s_lock)
-                return index > 0 && index < s_infos.Count ? s_infos[index] : 0;
-        }
+        /// <summary>Kind flags and buffer element size of a registered type (0 for unknown indices). Any code, on any thread.</summary>
+        public static int GetInfo(int index) => SharedState.GetType(index).Info;
 
-        /// <summary>The registered <see cref="ComponentType"/> of an index (invalid when unknown).</summary>
-        public static ComponentType Get(int index)
-        {
-            lock (s_lock)
-                return index > 0 && index < s_types.Count ? s_byType[s_types[index]] : default;
-        }
+        /// <summary>The registered <see cref="ComponentType"/> of an index (invalid when unknown). Any code, on any thread.</summary>
+        public static ComponentType Get(int index) => SharedState.GetType(index);
 
         /// <summary>
         /// Registers <typeparamref name="T"/> with its size and alignment read from the generic instantiation, so no
@@ -314,6 +363,21 @@ namespace Frent.Native
             return mask;
         }
 
+        /// <summary>Writes the type's <see cref="FieldByteMask"/>; false when it has none. Any code on the main thread.</summary>
+        public static bool CopyFieldMask(ComponentType type, byte* output)
+        {
+            int found = -1;
+            CopyFieldMaskManaged(type, output, ref found);
+            return (found >= 0 ? found : SharedState.Data.FieldMask(type.TypeIndex, type.ElementSize, output)) != 0;
+        }
+
+        [BurstDiscard]
+        private static void CopyFieldMaskManaged(ComponentType type, byte* output, ref int found)
+        {
+            byte[]? mask = FieldByteMask(type.TypeIndex, type.ElementSize);
+            found = mask == null ? 0 : 1;
+            for (int i = 0; mask != null && i < mask.Length; i++) output[i] = mask[i];
+        }
 
         private static void RememberOps<[DynamicallyAccessedMembers(TypeRegistry.ReflectedFields)] T>() where T : unmanaged
         {
@@ -452,9 +516,8 @@ namespace Frent.Native
                     throw new InvalidOperationException("Too many native component types.");
                 var ct = new ComponentType(index, size, align, info);
                 s_types.Add(type);
-                s_infos.Add(info);
                 s_byType.Add(type, ct);
-                Volatile.Write(ref s_count, index);
+                SharedState.AddType(ct); // last: from here on every thread may see the index
                 return ct;
             }
         }

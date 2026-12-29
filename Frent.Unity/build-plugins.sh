@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Builds the precompiled DLLs the two Unity packages need and copies them into their Runtime/Plugins folders:
-#   native  Frent.Native (netstandard2.1)              -> com.frent.native/Runtime/Plugins/Frent.Native.dll
+#   native  Frent.Native (netstandard2.1, FrentBurst)  -> com.frent.native/Runtime/Plugins/Frent.Native.dll
 #           Frent.Native.Generator (source generator)  -> com.frent.native/Runtime/Analyzers/Frent.Native.Generator.dll
 #   views   Frent (netstandard2.1) and its dependencies -> com.frent.views/Runtime/Plugins/*.dll
 #   all     both (default); the two builds run at the same time
 #   clean   deletes the DLLs this script copies (keeps README.md and any .meta files)
+#   --check native   builds nothing; fails when a committed DLL of com.frent.native is not the one its stamp names, or
+#                    when the sources changed after it was built
 # CONFIG=Debug builds Frent.Native with FRENT_NATIVE_CHECKS (bounds and liveness checks inside jobs); default Release.
 #
 # The build runs on a temporary copy of the core projects, so no bin/ or obj/ folder is written into Frent.Native/ or
@@ -22,17 +24,19 @@ config="${CONFIG:-Release}"
 native_plugins="$here/com.frent.native/Runtime/Plugins"
 analyzers="$here/com.frent.native/Runtime/Analyzers"
 native_stamp="$native_plugins/Frent.Native.stamp"
+generator_stamp="$analyzers/Frent.Native.Generator.stamp"
 views_plugins="$here/com.frent.views/Runtime/Plugins"
 # Keep in step with com.frent.views/Runtime/Plugins/README.md; the views build fails when the publish output differs.
 views_dlls=(Frent.dll CommunityToolkit.HighPerformance.dll Microsoft.Bcl.AsyncInterfaces.dll Microsoft.Bcl.HashCode.dll
   System.Collections.Immutable.dll System.IO.Pipelines.dll System.Runtime.CompilerServices.Unsafe.dll
   System.Text.Encodings.Web.dll System.Text.Json.dll)
 
-compute_native_sources_hash() {
+# compute_sources_hash PROJECT: one hash over a project's sources, the same on every machine
+compute_sources_hash() {
   (
     export LC_ALL=C
     cd "$repo"
-    find Frent.Native -type f \( -name '*.cs' -o -name '*.csproj' \) ! -path '*/bin/*' ! -path '*/obj/*' | sort | while IFS= read -r f; do
+    find "$1" -type f \( -name '*.cs' -o -name '*.csproj' \) ! -path '*/bin/*' ! -path '*/obj/*' | sort | while IFS= read -r f; do
       printf '%s\n' "$f"
       tr -d '\r' < "$f"
       printf '\0'
@@ -40,43 +44,53 @@ compute_native_sources_hash() {
   ) | git hash-object --stdin
 }
 
-write_native_stamp() {
+# write_stamp PROJECT DLL STAMP CONFIG TFM
+write_stamp() {
   local src_hash dll_hash
-  src_hash="$(compute_native_sources_hash)"
-  dll_hash="$(sha256sum "$native_plugins/Frent.Native.dll" | awk '{print $1}')"
-  cat > "$native_stamp" <<EOF
+  src_hash="$(compute_sources_hash "$1")"
+  dll_hash="$(sha256sum "$2" | awk '{print $1}')"
+  cat > "$3" <<EOF
 sources_hash=$src_hash
 dll_sha256=$dll_hash
-config=$config
-tfm=netstandard2.1
+config=$4
+tfm=$5
 EOF
 }
 
-check_native_stamp() {
-  if [ ! -f "$native_plugins/Frent.Native.dll" ] || [ ! -f "$native_stamp" ]; then
-    echo "missing Frent.Native.dll or Frent.Native.stamp in com.frent.native/Runtime/Plugins" >&2
+# check_stamp PROJECT DLL STAMP
+check_stamp() {
+  local name cur_src cur_dll exp_src exp_dll
+  name="$(basename "$2")"
+  if [ ! -f "$2" ] || [ ! -f "$2.meta" ] || [ ! -f "$3" ]; then
+    echo "missing $name, its .meta or $(basename "$3") in $(dirname "${2#"$here"/}")" >&2
     return 1
   fi
-  local cur_src cur_dll exp_src exp_dll
-  cur_src="$(compute_native_sources_hash)"
-  cur_dll="$(sha256sum "$native_plugins/Frent.Native.dll" | awk '{print $1}')"
-  exp_src="$(grep '^sources_hash=' "$native_stamp" | cut -d= -f2)"
-  exp_dll="$(grep '^dll_sha256=' "$native_stamp" | cut -d= -f2)"
+  cur_src="$(compute_sources_hash "$1")"
+  cur_dll="$(sha256sum "$2" | awk '{print $1}')"
+  exp_src="$(grep '^sources_hash=' "$3" | cut -d= -f2 | tr -d '\r')"
+  exp_dll="$(grep '^dll_sha256=' "$3" | cut -d= -f2 | tr -d '\r')"
   if [ "$cur_src" != "$exp_src" ]; then
-    echo "Frent.Native sources changed (expected $exp_src, got $cur_src); rerun Frent.Unity/build-plugins.sh native" >&2
+    echo "$1 sources changed (expected $exp_src, got $cur_src); rerun Frent.Unity/build-plugins.sh native" >&2
     return 1
   fi
   if [ "$cur_dll" != "$exp_dll" ]; then
-    echo "Frent.Native.dll hash mismatch (expected $exp_dll, got $cur_dll); rerun Frent.Unity/build-plugins.sh native" >&2
+    echo "$name hash mismatch (expected $exp_dll, got $cur_dll); rerun Frent.Unity/build-plugins.sh native" >&2
     return 1
   fi
-  echo "ok   Frent.Native.dll stamp matches sources ($cur_src)"
+  echo "ok   $name stamp matches sources ($cur_src)"
+}
+
+check_native() {
+  local status=0
+  check_stamp Frent.Native "$native_plugins/Frent.Native.dll" "$native_stamp" || status=1
+  check_stamp Frent.Native.Generator "$analyzers/Frent.Native.Generator.dll" "$generator_stamp" || status=1
+  return $status
 }
 
 case "$what" in
   native|views|all) ;;
   clean)
-    rm -f "$native_plugins/Frent.Native.dll" "$native_stamp" "$analyzers/Frent.Native.Generator.dll"
+    rm -f "$native_plugins/Frent.Native.dll" "$native_stamp" "$analyzers/Frent.Native.Generator.dll" "$generator_stamp"
     for dll in "${views_dlls[@]}"; do rm -f "$views_plugins/$dll"; done
     echo "removed the copied DLLs from both packages"
     exit 0
@@ -87,7 +101,7 @@ case "$config" in Release|Debug) ;; *) echo "CONFIG must be Release or Debug" >&
 
 if [ "$check_only" -eq 1 ]; then
   case "$what" in
-    native|all) check_native_stamp ;;
+    native|all) check_native ;;
     views) echo "--check is supported for native only" >&2; exit 1 ;;
   esac
   exit 0
@@ -105,9 +119,11 @@ done
 
 build_native() {
   copy_project Frent.Native
-  dotnet build "$work/Frent.Native/Frent.Native.csproj" -c "$config" -f netstandard2.1 -o "$work/out-native" -nologo -v:q
+  # FrentBurst: component types and the calls into Unity's job system are kept where Burst code can read them. It compiles
+  # against a stand-in for Unity.Burst.dll, which stays in the temporary folder: in Unity the Burst package takes its place.
+  dotnet build "$work/Frent.Native/Frent.Native.csproj" -c "$config" -f netstandard2.1 -p:FrentBurst=true -o "$work/out-native" -nologo -v:q
   cp "$work/out-native/Frent.Native.dll" "$native_plugins/"
-  write_native_stamp
+  write_stamp Frent.Native "$native_plugins/Frent.Native.dll" "$native_stamp" "$config" netstandard2.1
   echo "copied Frent.Native.dll ($config, netstandard2.1) and Frent.Native.stamp to com.frent.native/Runtime/Plugins"
 
   copy_project Frent.Native.Generator
@@ -115,7 +131,8 @@ build_native() {
   mkdir -p "$analyzers"
   cp "$work/out-generator/Frent.Native.Generator.dll" "$analyzers/"
   write_analyzer_meta "$analyzers/Frent.Native.Generator.dll.meta"
-  echo "copied Frent.Native.Generator.dll to com.frent.native/Runtime/Analyzers"
+  write_stamp Frent.Native.Generator "$analyzers/Frent.Native.Generator.dll" "$generator_stamp" Release netstandard2.0
+  echo "copied Frent.Native.Generator.dll and Frent.Native.Generator.stamp to com.frent.native/Runtime/Analyzers"
 }
 
 # Unity runs a DLL as a source generator when no platform loads it and it has the label RoslynAnalyzer.

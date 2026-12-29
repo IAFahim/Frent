@@ -67,6 +67,16 @@ namespace Frent.Native
             if (s != null) return s;
             if (!type.IsShared) throw new ArgumentException("ComponentType is not a shared component.", nameof(type));
             NativeAllocator a = w->Allocator;
+            byte* fieldMask = null;
+            if (type.ElementSize > 0)
+            {
+                fieldMask = (byte*)Mem.Alloc(a, type.ElementSize);
+                if (!TypeRegistry.CopyFieldMask(type, fieldMask))
+                {
+                    Mem.Free(a, fieldMask, type.ElementSize);
+                    fieldMask = null;
+                }
+            }
             s = (SharedTypeStore*)Mem.AllocZeroed(a, sizeof(SharedTypeStore));
             s->TypeIndex = type.TypeIndex;
             s->ValueSize = type.ElementSize;
@@ -79,11 +89,9 @@ namespace Frent.Native
             s->Pins = (int*)Mem.AllocZeroed(a, (long)s->Capacity * sizeof(int));
             s->Gens = (int*)Mem.AllocZeroed(a, (long)s->Capacity * sizeof(int));
             s->FreeHead = -1;
-            byte[]? mask = TypeRegistry.FieldByteMask(type.TypeIndex, s->ValueSize);
-            if (mask != null)
+            if (fieldMask != null)
             {
-                s->FieldMask = (byte*)Mem.Alloc(a, mask.Length);
-                fixed (byte* m = mask) Mem.CopySmall(s->FieldMask, m, mask.Length);
+                s->FieldMask = fieldMask;
                 s->Scratch = (byte*)Mem.Alloc(a, s->ValueSize);
             }
             // index 0: the default (all-zero) value, never released
@@ -228,9 +236,20 @@ namespace Frent.Native
             SharedTypeStore* s = TryGetStore(w, type.TypeIndex);
             if (s == null)
             {
-                byte[]? mask = n > 0 ? TypeRegistry.FieldByteMask(type.TypeIndex, n) : null;
-                for (int i = 0; i < n; i++) if (((byte*)value)[i] != 0 && (mask == null || mask[i] != 0)) return -1;
-                return 0;
+                bool isDefault = true;
+                for (int i = 0; i < n; i++) isDefault &= ((byte*)value)[i] == 0;
+                if (!isDefault)
+                {
+                    // look past the padding bytes, which may hold anything
+                    byte* mask = (byte*)Mem.Alloc(w->Allocator, n);
+                    if (TypeRegistry.CopyFieldMask(type, mask))
+                    {
+                        isDefault = true;
+                        for (int i = 0; i < n; i++) isDefault &= ((byte*)value)[i] == 0 || mask[i] == 0;
+                    }
+                    Mem.Free(w->Allocator, mask, n);
+                }
+                return isDefault ? 0 : -1;
             }
             if (n == 0) return 0;
             value = Canonical(s, value);

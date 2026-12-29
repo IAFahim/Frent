@@ -220,7 +220,7 @@ namespace Frent.Native
             for (int i = 0; i < copies; i++)
             {
                 int col = dst->DataColumns[i];
-                int n = EntityReferences.Lookup(dst->Types[col]).Length;
+                int n = EntityReferences.CopyOffsets(dst->Types[col], null);
                 if (n == 0) continue;
                 refOffsets += n;
                 if ((dst->Infos[col] & ComponentType.FlagBuffer) == 0) refCols++;
@@ -249,9 +249,9 @@ namespace Frent.Native
                 p->Copies[k].SrcOffset = WorldOps.OffsetOf(src, ti);
                 p->Copies[k].Size = size;
                 k++;
-                int[] offs = EntityReferences.Lookup(ti);
                 int refStart = ro;
-                for (int j = 0; j < offs.Length; j++) p->RefOffsets[ro++] = offs[j];
+                int refCount = EntityReferences.CopyOffsets(ti, p->RefOffsets + ro);
+                ro += refCount;
                 if ((dst->Infos[col] & ComponentType.FlagBuffer) != 0)
                 {
                     PlanBuffer* pb = p->Buffers + b++;
@@ -262,16 +262,16 @@ namespace Frent.Native
                     pb->HeapAlign = BufferOps.HeapAlign(dst, col);
                     pb->InlineCapacity = (size - BufferHeader.Size) / pb->ElemSize;
                     pb->RefStart = refStart;
-                    pb->RefCount = offs.Length;
-                    if (offs.Length > 0) p->HasRefs = 1;
+                    pb->RefCount = refCount;
+                    if (refCount > 0) p->HasRefs = 1;
                 }
-                else if (offs.Length > 0)
+                else if (refCount > 0)
                 {
                     PlanRefs* pr = p->RefColumns + r++;
                     pr->DstOffset = dst->Offsets[col];
                     pr->Size = size;
                     pr->RefStart = refStart;
-                    pr->RefCount = offs.Length;
+                    pr->RefCount = refCount;
                     p->HasRefs = 1;
                 }
             }

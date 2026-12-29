@@ -62,38 +62,42 @@ the error FNJE015.
 The package `com.frent.native` lives in `Frent.Unity/com.frent.native`. It needs Unity 7. The Package Manager brings the
 Burst, Collections and Mathematics packages it uses; the Entities package is optional.
 
-1. Build Frent.Native (with source-hash stamp) and its source generator into the package:
-
-   ```sh
-   Frent.Unity/build-plugins.sh native
-   Frent.Unity/build-plugins.sh --check native
-   ```
-
-   This builds `Frent.Native.dll` and `Frent.Native.stamp` (CR-stripped source hash + DLL SHA-256) into
-   `Frent.Unity/com.frent.native/Runtime/Plugins/`, and builds `Frent.Native.Generator.dll` into
-   `Frent.Unity/com.frent.native/Runtime/Analyzers/`. `--check` verifies the DLL still matches the sources without
-   comparing rebuilt bytes. `CONFIG=Debug` builds `Frent.Native.dll` with its own bounds and liveness checks inside jobs.
-   Only the `netstandard2.1` build goes to Unity.
-
-2. Add the package to your project's `Packages/manifest.json` as a local path:
+1. In the Package Manager, choose *Install package from git URL* and paste this, or add the line to your project's
+   `Packages/manifest.json`:
 
    ```json
    {
      "dependencies": {
-       "com.frent.native": "file:/absolute/path/to/Frent/Frent.Unity/com.frent.native"
-     },
-     "testables": [ "com.frent.native" ]
+       "com.frent.native": "https://github.com/IAFahim/Frent.git?path=/Frent.Unity/com.frent.native"
+     }
    }
    ```
 
-   `testables` makes the package's tests show up in the Test Runner (the project needs `com.unity.test-framework`).
+   Put `#` and a commit or tag at the end of the link to stay on that version. Git must be installed. The DLLs are in the
+   repository, so there is nothing to build. To see the package's tests in the Test Runner, add
+   `"testables": [ "com.frent.native" ]` (the project needs `com.unity.test-framework`).
 
-3. An assembly definition of yours that uses Frent references `Frent.Native.Unity`, `Unity.Burst`, `Unity.Collections` and
+2. An assembly definition of yours that uses Frent references `Frent.Native.Unity`, `Unity.Burst`, `Unity.Collections` and
    `Unity.Mathematics`, turns on *Allow 'unsafe' code*, and, if it overrides its references, lists `Frent.Native.dll`.
    With Entities, add `Frent.Native.Unity.Entities`. Scripts without an assembly definition see the package by themselves
    and need *Allow 'unsafe' code* in the Player settings.
 
-A Git URL does not work yet, because the built DLLs are not committed to the repository.
+### Working on Frent itself
+
+Clone the repository and use the package from your disk:
+`"com.frent.native": "file:/absolute/path/to/Frent/Frent.Unity/com.frent.native"`. After a change to `Frent.Native` or
+`Frent.Native.Generator`, build the DLLs again and commit them with their stamps:
+
+```sh
+Frent.Unity/build-plugins.sh native
+Frent.Unity/build-plugins.sh --check native
+```
+
+This builds `Frent.Native.dll` into `Runtime/Plugins` and `Frent.Native.Generator.dll` into `Runtime/Analyzers`, each with a
+`.stamp` (CR-stripped source hash and DLL SHA-256). `--check` verifies that both DLLs still match the sources without
+comparing rebuilt bytes; CI runs it. `CONFIG=Debug` builds `Frent.Native.dll` with its own bounds and liveness checks inside
+jobs. The DLL is the `netstandard2.1` build with `FrentBurst=true`, which keeps component types where Burst code can read
+them. No other build works in Unity.
 
 ### Unity 7 ECS compatibility (`Frent.Native.Entities`)
 

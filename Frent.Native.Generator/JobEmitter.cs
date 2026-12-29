@@ -52,7 +52,27 @@ namespace Frent.Native.Generator
 
             foreach (ContainingTypeModel _ in m.Containing) w.Close();
             if (m.Namespace.Length > 0) w.Close();
+            if (m.Burst && m.Unity.IsReachable) EmitUnityLoad(w, m);
             return w.ToString();
+        }
+
+        /// <summary>Burst code that schedules the job looks its component types up, so they are registered when the project loads.</summary>
+        private static void EmitUnityLoad(Writer w, JobModel m)
+        {
+            w.Line();
+            w.Line("namespace Frent.Native.Generated");
+            w.Open();
+            w.Line("[global::System.Runtime.CompilerServices.CompilerGenerated]");
+            w.Line("internal static class FrentJobTypes_" + UnityLoad.Identifier(m.FullName));
+            w.Open();
+            foreach (string a in UnityLoad.OnLoad) w.Line(a);
+            w.Line("private static void Register()");
+            w.Open();
+            w.Line($"try {{ {m.FullName}.GetSystemDesc(); }}");
+            w.Line("catch (global::System.Exception e) { global::UnityEngine.Debug.LogException(e); }");
+            w.Close();
+            w.Close();
+            w.Close();
         }
 
         private static string CT(string type) => N + "ComponentType<" + type + ">.Value";
@@ -162,9 +182,10 @@ namespace Frent.Native.Generator
             if (eiq)
             {
                 w.Line($"int* bases = {UnityJobs.Bridge}NativeQueryJobExtensions.AllocateEntityIndexBases(query);");
-                w.Line("ChunkJob chunkJob;");
-                w.Line("try { chunkJob = Prepare(query, bases); }");
-                w.Line($"catch {{ {UnityJobs.Bridge}NativeQueryJobExtensions.FreeEntityIndexBases(bases); throw; }}");
+                w.Line("ChunkJob chunkJob = default;");
+                w.Line("bool prepared = false;");
+                w.Line("try { chunkJob = Prepare(query, bases); prepared = true; }");
+                w.Line($"finally {{ if (!prepared) {UnityJobs.Bridge}NativeQueryJobExtensions.FreeEntityIndexBases(bases); }}");
             }
             else w.Line("ChunkJob chunkJob = Prepare(query);");
             w.Line($"{handle} done = {start}");

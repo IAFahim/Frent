@@ -14,20 +14,25 @@ namespace Frent.Native.UnityBridge
         /// </summary>
         public static NativeWorld GetOrCreateFrentWorld(this World world)
         {
+            GetOrAdd<EndSimulationFrentCommandBufferSystem, SimulationSystemGroup>(world);
+            return FrentWorldOf(world);
+        }
+
+        /// <summary>The world alone. The command buffer system asks for it while it is created, so the world outlives that system.</summary>
+        internal static NativeWorld FrentWorldOf(World world)
+        {
             SystemHandle system = GetOrAdd<FrentWorldSystem, InitializationSystemGroup>(world);
             return world.EntityManager.GetComponentData<FrentWorldSingleton>(system).World;
         }
 
         /// <summary>
         /// A Frent command buffer that <see cref="EndSimulationFrentCommandBufferSystem"/> plays back and disposes at the end
-        /// of this frame's simulation. Record into it from jobs through <c>AsParallelWriter()</c>.
+        /// of this frame's simulation, for managed code. Burst code takes it from the system's <c>Singleton</c>.
         /// </summary>
         public static EntityCommandBuffer CreateEndSimulationFrentCommandBuffer(this World world)
         {
             SystemHandle system = GetOrAdd<EndSimulationFrentCommandBufferSystem, SimulationSystemGroup>(world);
-            EntityCommandBuffer commands = world.GetOrCreateFrentWorld().CreateCommandBuffer();
-            world.EntityManager.GetComponentData<EndSimulationFrentCommandBufferSystem.Pending>(system).Buffers.Add(commands);
-            return commands;
+            return world.EntityManager.GetComponentData<EndSimulationFrentCommandBufferSystem.Singleton>(system).CreateCommandBuffer();
         }
 
         static SystemHandle GetOrAdd<TSystem, TGroup>(World world)

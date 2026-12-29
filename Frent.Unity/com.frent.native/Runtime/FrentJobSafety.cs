@@ -1,7 +1,9 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using AOT;
+using Unity.Burst;
 using Unity.Collections;
 using Unity.Collections.LowLevel.Unsafe;
 using Unity.Jobs;
@@ -84,7 +86,7 @@ namespace Frent.Native.UnityBridge
     /// running job instead of waiting for it; they throw, and are compiled away without the define. Main thread only.
     /// </para>
     /// </summary>
-    public static class FrentJobSafety
+    public static unsafe class FrentJobSafety
     {
         /// <summary>Most component types a job may read (beyond those it writes) before it is treated as exclusive.</summary>
         public const int MaxReadTypes = 16;
@@ -113,10 +115,10 @@ namespace Frent.Native.UnityBridge
         public static void CheckStructuralChange(in NativeWorld world)
         {
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
-            WorldSafety safety = Find(in world);
+            FrentWorldSafety* safety = Find(in world);
             if (safety == null)
                 return;
-            AtomicSafetyHandle.CheckWriteAndThrow(safety.Structure);
+            AtomicSafetyHandle.CheckWriteAndThrow(safety->Structure);
 #endif
         }
 
@@ -128,11 +130,11 @@ namespace Frent.Native.UnityBridge
         public static void CheckReadComponent(in NativeWorld world, ComponentType type)
         {
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
-            WorldSafety safety = Find(in world);
+            FrentWorldSafety* safety = Find(in world);
             if (safety == null)
                 return;
-            AtomicSafetyHandle.CheckReadAndThrow(safety.Exclusive);
-            if (safety.TryGetTypeHandle(type.TypeIndex, out AtomicSafetyHandle handle))
+            AtomicSafetyHandle.CheckReadAndThrow(safety->Exclusive);
+            if (safety->TryGetTypeHandle(type.TypeIndex, out AtomicSafetyHandle handle))
                 AtomicSafetyHandle.CheckReadAndThrow(handle);
 #endif
         }
@@ -145,11 +147,11 @@ namespace Frent.Native.UnityBridge
         public static void CheckWriteComponent(in NativeWorld world, ComponentType type)
         {
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
-            WorldSafety safety = Find(in world);
+            FrentWorldSafety* safety = Find(in world);
             if (safety == null)
                 return;
-            AtomicSafetyHandle.CheckReadAndThrow(safety.Exclusive);
-            if (safety.TryGetTypeHandle(type.TypeIndex, out AtomicSafetyHandle handle))
+            AtomicSafetyHandle.CheckReadAndThrow(safety->Exclusive);
+            if (safety->TryGetTypeHandle(type.TypeIndex, out AtomicSafetyHandle handle))
                 AtomicSafetyHandle.CheckWriteAndThrow(handle);
 #endif
         }
@@ -182,12 +184,11 @@ namespace Frent.Native.UnityBridge
         public static void ReleaseWorld(in NativeWorld world)
         {
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
-            WorldSafety safety = Find(in world);
+            FrentWorldSafety* safety = Find(in world);
             if (safety == null)
                 return;
-            safety.CheckCanBeReleased();
-            s_registry.Remove(in world);
-            safety.ReleaseAll();
+            safety->CheckCanBeReleased();
+            safety->ReleaseAll();
 #endif
         }
 
@@ -199,189 +200,63 @@ namespace Frent.Native.UnityBridge
             internal int FirstSpareWrite;
         }
 
-        /// <summary>The safety handles of one world.</summary>
-        internal sealed class WorldSafety
+        static FrentWorldSafety* Find(in NativeWorld world)
         {
-            internal AtomicSafetyHandle Structure;
-            internal AtomicSafetyHandle Exclusive;
-            AtomicSafetyHandle[] byType = new AtomicSafetyHandle[64];
-            bool[] created = new bool[64];
-
-            internal bool TryGetTypeHandle(int typeIndex, out AtomicSafetyHandle handle)
-            {
-                if ((uint)typeIndex < (uint)created.Length && created[typeIndex])
-                {
-                    handle = byType[typeIndex];
-                    return true;
-                }
-                handle = default;
-                return false;
-            }
-
-            internal AtomicSafetyHandle GetOrCreateTypeHandle(Registry registry, int typeIndex)
-            {
-                if (typeIndex >= created.Length)
-                {
-                    int newLength = created.Length;
-                    while (newLength <= typeIndex)
-                        newLength *= 2;
-                    Array.Resize(ref byType, newLength);
-                    Array.Resize(ref created, newLength);
-                }
-                if (!created[typeIndex])
-                {
-                    byType[typeIndex] = NewHandle(registry.IdForComponent(typeIndex));
-                    created[typeIndex] = true;
-                }
-                return byType[typeIndex];
-            }
-
-            internal void CheckCanBeReleased()
-            {
-                AtomicSafetyHandle.CheckDeallocateAndThrow(Structure);
-                AtomicSafetyHandle.CheckDeallocateAndThrow(Exclusive);
-                for (int i = 0; i < created.Length; i++)
-                    if (created[i])
-                        AtomicSafetyHandle.CheckDeallocateAndThrow(byType[i]);
-            }
-
-            internal void ReleaseAll()
-            {
-                for (int i = 0; i < created.Length; i++)
-                {
-                    if (!created[i])
-                        continue;
-                    AtomicSafetyHandle.Release(byType[i]);
-                    created[i] = false;
-                }
-                AtomicSafetyHandle.Release(Structure);
-                AtomicSafetyHandle.Release(Exclusive);
-            }
-        }
-
-        /// <summary>The worlds with safety handles, and the names Unity prints in its safety errors.</summary>
-        internal sealed class Registry
-        {
-            readonly Dictionary<NativeWorld, WorldSafety> worlds = new Dictionary<NativeWorld, WorldSafety>();
-            readonly Dictionary<int, int> idByTypeIndex = new Dictionary<int, int>();
-            readonly MethodInfo newStaticSafetyId = FindNewStaticSafetyId();
-            readonly int structureId = AtomicSafetyHandle.NewStaticSafetyId<FrentWorldStructure>();
-            readonly int exclusiveId = AtomicSafetyHandle.NewStaticSafetyId<FrentWorldExclusiveAccess>();
-            readonly int anyComponentId = AtomicSafetyHandle.NewStaticSafetyId<FrentComponentAccess>();
-            internal readonly int UnusedWriteId = AtomicSafetyHandle.NewStaticSafetyId<FrentUnusedWriteSlot>();
-
-            internal WorldSafety Find(in NativeWorld world)
-            {
-                worlds.TryGetValue(world, out WorldSafety safety);
-                return safety;
-            }
-
-            internal WorldSafety GetOrCreate(in NativeWorld world)
-            {
-                if (!worlds.TryGetValue(world, out WorldSafety safety))
-                {
-                    safety = new WorldSafety { Structure = NewHandle(structureId), Exclusive = NewHandle(exclusiveId) };
-                    worlds.Add(world, safety);
-                }
-                return safety;
-            }
-
-            internal void Remove(in NativeWorld world) => worlds.Remove(world);
-
-            // Name a component handle after the component's own type, so that Unity's message names it. The generic
-            // method is closed over the component type by reflection (Editor only: the checks are Editor only).
-            internal int IdForComponent(int typeIndex)
-            {
-                if (idByTypeIndex.TryGetValue(typeIndex, out int id))
-                    return id;
-                id = anyComponentId;
-                try
-                {
-                    Type componentType = ComponentType.GetManagedType(typeIndex);
-                    if (componentType != null && newStaticSafetyId != null)
-                        id = (int)newStaticSafetyId.MakeGenericMethod(componentType).Invoke(null, null);
-                }
-                catch (Exception)
-                {
-                    id = anyComponentId;
-                }
-                idByTypeIndex[typeIndex] = id;
-                return id;
-            }
-
-            static MethodInfo FindNewStaticSafetyId()
-            {
-                foreach (MethodInfo method in typeof(AtomicSafetyHandle).GetMethods(BindingFlags.Public | BindingFlags.Static))
-                    if (method.Name == "NewStaticSafetyId" && method.IsGenericMethodDefinition && method.GetParameters().Length == 0)
-                        return method;
+            if (!world.IsCreated)
                 return null;
-            }
+            FrentWorldJobs* jobs = FrentWorldJobs.Of(in world);
+            return jobs == null || !jobs->Safety.IsCreated ? null : &jobs->Safety;
         }
-
-        // Marker types: their names appear in Unity's safety messages.
-        struct FrentWorldStructure { }
-        struct FrentWorldExclusiveAccess { }
-        struct FrentUnusedWriteSlot { }
-        struct FrentComponentAccess { }
-
-        // The handles belong to worlds, which may outlive a play session, and the names to the process.
-        [global::Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
-        static Registry s_registry;
-
-        static AtomicSafetyHandle NewHandle(int staticSafetyId)
-        {
-            AtomicSafetyHandle handle = AtomicSafetyHandle.Create();
-            AtomicSafetyHandle.SetStaticSafetyId(ref handle, staticSafetyId);
-            return handle;
-        }
-
-        static WorldSafety Find(in NativeWorld world) => s_registry == null || !world.IsCreated ? null : s_registry.Find(in world);
 
         /// <summary>
         /// The access rights of a job that is about to be scheduled. More than <see cref="MaxReadTypes"/> reads or
         /// <see cref="MaxWriteTypes"/> writes, or access to everything, make the job exclusive: it then conflicts with every
         /// other job of the world. Call <see cref="End"/> once Unity accepted or refused the job.
         /// </summary>
-        internal static unsafe PendingJob Begin(in NativeWorld world, in ComponentAccess access)
+        internal static PendingJob Begin(in NativeWorld world, in ComponentAccess access)
         {
-            Registry registry = s_registry ?? (s_registry = new Registry());
-            WorldSafety safety = registry.GetOrCreate(in world);
+            FrentWorldSafety* safety = &FrentWorldJobs.GetOrCreate(in world)->Safety;
+            if (!safety->IsCreated)
+                safety->Create();
             bool exclusive = access.IsEverything || access.WriteCount > MaxWriteTypes || access.ReadCount > MaxReadTypes;
 
             PendingJob pending = default;
             FrentJobSafetySlots slots = default;
-            slots.WorldStructure.m_Safety = safety.Structure;
-            FrentAccessToken* reads = &slots.Read0;
-            FrentAccessToken* writes = &slots.Write0;
+            // through pointers: Burst refuses a store to a field that has [ReadOnly]
+            FrentAccessToken* structure = (FrentAccessToken*)&slots;
+            FrentAccessToken* exclusiveUse = structure + 1;
+            FrentAccessToken* reads = structure + 2;
+            FrentAccessToken* writes = reads + MaxReadTypes;
+            structure->m_Safety = safety->Structure;
             int usedWrites;
             if (exclusive)
             {
-                slots.WorldExclusive.m_Safety = safety.Structure;
-                writes[0].m_Safety = safety.Exclusive;
+                exclusiveUse->m_Safety = safety->Structure;
+                writes[0].m_Safety = safety->Exclusive;
                 for (int i = 0; i < MaxReadTypes; i++)
-                    reads[i].m_Safety = safety.Structure;
+                    reads[i].m_Safety = safety->Structure;
                 usedWrites = 1;
             }
             else
             {
-                slots.WorldExclusive.m_Safety = safety.Exclusive;
+                exclusiveUse->m_Safety = safety->Exclusive;
                 for (int i = 0; i < MaxReadTypes; i++)
-                    reads[i].m_Safety = i < access.ReadCount ? safety.GetOrCreateTypeHandle(registry, access.GetRead(i)) : safety.Structure;
+                    reads[i].m_Safety = i < access.ReadCount ? safety->GetOrCreateTypeHandle(access.GetRead(i)) : safety->Structure;
                 usedWrites = access.WriteCount;
                 for (int i = 0; i < usedWrites; i++)
-                    writes[i].m_Safety = safety.GetOrCreateTypeHandle(registry, access.GetWrite(i));
+                    writes[i].m_Safety = safety->GetOrCreateTypeHandle(access.GetWrite(i));
             }
             // A writable token must not alias another one, so unused write slots get handles of their own, released as
             // soon as the job is scheduled (the job system keeps what it needs, as NativeArray.Dispose(JobHandle) relies on).
             for (int i = usedWrites; i < MaxWriteTypes; i++)
-                writes[i].m_Safety = NewHandle(registry.UnusedWriteId);
+                writes[i].m_Safety = FrentWorldSafety.NewHandle(FrentSafetyNames.UnusedWrite);
             pending.FirstSpareWrite = usedWrites;
             pending.Slots = slots;
             return pending;
         }
 
         /// <summary>After Unity accepted, ran or refused the job: releases its spare handles.</summary>
-        internal static unsafe void End(ref PendingJob pending)
+        internal static void End(ref PendingJob pending)
         {
             fixed (FrentAccessToken* writes = &pending.Slots.Write0)
             {
@@ -392,4 +267,193 @@ namespace Frent.Native.UnityBridge
         }
 #endif
     }
+
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
+    /// <summary>The safety handles of one world, in the world's <see cref="FrentWorldJobs"/>.</summary>
+    unsafe struct FrentWorldSafety
+    {
+        internal AtomicSafetyHandle Structure;
+        internal AtomicSafetyHandle Exclusive;
+        AtomicSafetyHandle* byType;
+        byte* created; // by type index: 1 when byType has the type's handle
+        int capacity;
+        byte isCreated;
+
+        internal readonly bool IsCreated => isCreated != 0;
+
+        internal void Create()
+        {
+            Structure = NewHandle(FrentSafetyNames.Structure);
+            Exclusive = NewHandle(FrentSafetyNames.Exclusive);
+            isCreated = 1;
+        }
+
+        internal readonly bool TryGetTypeHandle(int typeIndex, out AtomicSafetyHandle handle)
+        {
+            bool found = (uint)typeIndex < (uint)capacity && created[typeIndex] != 0;
+            handle = found ? byType[typeIndex] : default;
+            return found;
+        }
+
+        internal AtomicSafetyHandle GetOrCreateTypeHandle(int typeIndex)
+        {
+            if (typeIndex >= capacity)
+                Grow(typeIndex + 1);
+            if (created[typeIndex] == 0)
+            {
+                byType[typeIndex] = NewHandle(FrentSafetyNames.OfComponent(typeIndex));
+                created[typeIndex] = 1;
+            }
+            return byType[typeIndex];
+        }
+
+        void Grow(int needed)
+        {
+            int newCapacity = capacity == 0 ? 64 : capacity;
+            while (newCapacity < needed)
+                newCapacity *= 2;
+            AtomicSafetyHandle* handles = (AtomicSafetyHandle*)UnsafeUtility.Malloc((long)newCapacity * sizeof(AtomicSafetyHandle), 16, Allocator.Persistent);
+            byte* flags = (byte*)UnsafeUtility.Malloc(newCapacity, 16, Allocator.Persistent);
+            UnsafeUtility.MemClear(flags, newCapacity);
+            if (capacity > 0)
+            {
+                UnsafeUtility.MemCpy(handles, byType, (long)capacity * sizeof(AtomicSafetyHandle));
+                UnsafeUtility.MemCpy(flags, created, capacity);
+            }
+            Free();
+            byType = handles;
+            created = flags;
+            capacity = newCapacity;
+        }
+
+        void Free()
+        {
+            if (capacity == 0)
+                return;
+            UnsafeUtility.Free(byType, Allocator.Persistent);
+            UnsafeUtility.Free(created, Allocator.Persistent);
+        }
+
+        internal readonly void CheckCanBeReleased()
+        {
+            AtomicSafetyHandle.CheckDeallocateAndThrow(Structure);
+            AtomicSafetyHandle.CheckDeallocateAndThrow(Exclusive);
+            for (int i = 0; i < capacity; i++)
+                if (created[i] != 0)
+                    AtomicSafetyHandle.CheckDeallocateAndThrow(byType[i]);
+        }
+
+        internal void ReleaseAll()
+        {
+            for (int i = 0; i < capacity; i++)
+                if (created[i] != 0)
+                    AtomicSafetyHandle.Release(byType[i]);
+            AtomicSafetyHandle.Release(Structure);
+            AtomicSafetyHandle.Release(Exclusive);
+            Free();
+            this = default;
+        }
+
+        internal static AtomicSafetyHandle NewHandle(int staticSafetyId)
+        {
+            AtomicSafetyHandle handle = AtomicSafetyHandle.Create();
+            AtomicSafetyHandle.SetStaticSafetyId(ref handle, staticSafetyId);
+            return handle;
+        }
+    }
+
+    /// <summary>
+    /// The names that Unity prints in its safety errors, as ids. Making one takes reflection, so Burst code asks managed
+    /// code for the id of a component type it sees for the first time.
+    /// </summary>
+    static unsafe class FrentSafetyNames
+    {
+        /// <summary>Component types with a higher index than this go by a common name.</summary>
+        const int MaxNamed = 1024;
+
+        struct Ids
+        {
+            public int Structure, Exclusive, AnyComponent, UnusedWrite;
+            public fixed int ByType[MaxNamed]; // by type index, 0 = not asked for yet
+            public delegate* unmanaged[Cdecl]<int, int> Find;
+        }
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        delegate int FindDelegate(int typeIndex);
+
+        static class Shared
+        {
+            struct Key { }
+            public static readonly SharedStatic<Ids> Ids = SharedStatic<Ids>.GetOrCreate<Key>();
+        }
+
+        static class Managed
+        {
+            // Burst code calls it through a native pointer, so the delegate must never be collected.
+            [global::Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
+            public static readonly FindDelegate Find = FindId;
+            [global::Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
+            public static readonly MethodInfo NewStaticSafetyId = FindNewStaticSafetyId();
+        }
+
+        // Marker types: their names appear in Unity's safety messages.
+        struct FrentWorldStructure { }
+        struct FrentWorldExclusiveAccess { }
+        struct FrentUnusedWriteSlot { }
+        struct FrentComponentAccess { }
+
+        internal static int Structure => Shared.Ids.Data.Structure;
+        internal static int Exclusive => Shared.Ids.Data.Exclusive;
+        internal static int UnusedWrite => Shared.Ids.Data.UnusedWrite;
+
+        /// <summary>Managed code, once each time the code is loaded: the ids of an earlier load are gone.</summary>
+        internal static void Load()
+        {
+            Shared.Ids.Data = new Ids
+            {
+                Structure = AtomicSafetyHandle.NewStaticSafetyId<FrentWorldStructure>(),
+                Exclusive = AtomicSafetyHandle.NewStaticSafetyId<FrentWorldExclusiveAccess>(),
+                AnyComponent = AtomicSafetyHandle.NewStaticSafetyId<FrentComponentAccess>(),
+                UnusedWrite = AtomicSafetyHandle.NewStaticSafetyId<FrentUnusedWriteSlot>(),
+                Find = (delegate* unmanaged[Cdecl]<int, int>)(void*)Marshal.GetFunctionPointerForDelegate(Managed.Find),
+            };
+        }
+
+        internal static int OfComponent(int typeIndex)
+        {
+            ref Ids ids = ref Shared.Ids.Data;
+            if (typeIndex >= MaxNamed)
+                return ids.AnyComponent;
+            if (ids.ByType[typeIndex] == 0)
+                ids.ByType[typeIndex] = ids.Find != null ? ids.Find(typeIndex) : ids.AnyComponent;
+            return ids.ByType[typeIndex];
+        }
+
+        // Name a component handle after the component's own type, so that Unity's message names it. The generic method is
+        // closed over the component type by reflection (Editor only: the checks are Editor only).
+        [MonoPInvokeCallback(typeof(FindDelegate))]
+        static int FindId(int typeIndex)
+        {
+            try
+            {
+                Type componentType = ComponentType.GetManagedType(typeIndex);
+                if (componentType != null && Managed.NewStaticSafetyId != null)
+                    return (int)Managed.NewStaticSafetyId.MakeGenericMethod(componentType).Invoke(null, null);
+            }
+            catch (Exception)
+            {
+                // the plain name below will do
+            }
+            return Shared.Ids.Data.AnyComponent;
+        }
+
+        static MethodInfo FindNewStaticSafetyId()
+        {
+            foreach (MethodInfo method in typeof(AtomicSafetyHandle).GetMethods(BindingFlags.Public | BindingFlags.Static))
+                if (method.Name == "NewStaticSafetyId" && method.IsGenericMethodDefinition && method.GetParameters().Length == 0)
+                    return method;
+            return null;
+        }
+    }
+#endif
 }
