@@ -9,7 +9,7 @@ This fork also ships `Frent.Native` (standalone unmanaged ECS + `com.frent.nativ
 | Track | What you write | Inside Unity 7 | Outside Unity (.NET) |
 |---|---|---|---|
 | **The Unity Way** (`Frent.Native.Entities` + `Frent.Native.Entities.Generator`) | `ISystem`, `IJobEntity`, `IJobChunk`, `SystemAPI.Query`, `EntityCommandBuffer`, `Unity.Transforms`, `BlobAssetReference` | Real `com.unity.entities` 7.0.0 + Burst 2.0.0 (zero glue, zero `CS0433`) | Exact same `.cs` files on `Frent.Native` chunks (`0 B` warm alloc) |
-| **Direct `Frent.Native`** (`Frent.Native` + `Frent.Unity/com.frent.native`) | `NativeWorld`, `NativeQuery`, `IChunkJob`, `IForEach`, `SystemScheduler` | `com.frent.native` Burst 2.0.0 (`29/29` EditMode, `5/5` PlayMode, coexists with Entities 7) | Zero-dependency `netstandard2.1` / `net8.0` / `net10.0` core |
+| **Direct `Frent.Native`** (`Frent.Native` + `Frent.Unity/com.frent.native`) | `NativeWorld`, `NativeQuery`, `IChunkJob`, `IForEach`, `SystemScheduler` | `com.frent.native` Burst 2.0.0 (`93/93` EditMode, `5/5` PlayMode, coexists with Entities 7) | Zero-dependency `netstandard2.1` / `net8.0` / `net10.0` core |
 | **Managed `Frent`** (`Frent` + `Frent.Unity/com.frent.views`) | `World`, `Entity`, `IUpdate<T>`, classes and structs | `com.frent.views` Burst jobs over unmanaged columns | Hybrid archetype / sparse-set EC framework for C# |
 
 > [!WARNING]
@@ -160,7 +160,7 @@ Click any section to expand the verified API surface:
 <summary>Queries and SystemAPI</summary>
 
 - `EntityQuery`, `EntityQueryBuilder`, `EntityQueryDesc`, `ArchetypeChunk`
-- `WithAll`, `WithAllRW`, `WithAny`, `WithNone` (matches disabled enableables, matching Unity 7), `WithAbsent` (structural only), `WithDisabled`, `WithPresent`, `WithChangeFilter`, `WithSharedComponentFilter`, `WithOptions`
+- `WithAll`, `WithAllRW` (1–2 type arguments, matching Unity 7), `WithAny`, `WithNone` (matches disabled enableables, matching Unity 7), `WithAbsent` (structural only), `WithDisabled`, `WithPresent`, `WithChangeFilter`, `WithSharedComponentFilter`, `WithOptions` (`IncludeDisabledEntities`, `IncludePrefab`, `IgnoreComponentEnabledState`), `AddAdditionalQuery()`
 - `SystemAPI.Query<T1..T7>` with `RefRO<T>`, `RefRW<T>`, `EnabledRefRO<T>`, `EnabledRefRW<T>`, `DynamicBuffer<T>`, and `WithEntityAccess()`
 - `SystemAPI.GetSingleton<T>`, `SystemAPI.TryGetSingleton<T>`, `SystemAPI.SetSingleton<T>`, `SystemAPI.QueryBuilder()`
 - Fast compile-time folded `IRefQueryParam` + stride-pointer `Enumerator` path
@@ -170,12 +170,13 @@ Click any section to expand the verified API surface:
 <details>
 <summary>Jobs, generator, Burst attributes, lookups, command buffers</summary>
 
-- `IJob`, `IJobParallelFor`, `IJobParallelForBatch`, `IJobParallelForDefer`, `IJobChunk`, `JobHandle`
+- `IJob`, `IJobParallelFor`, `IJobParallelForBatch`, `IJobParallelForDefer` (true parallel slices + lazy deferred job arrays), `IJobChunk`, `JobHandle`
 - `IJobEntity` source generator (`Frent.Native.Entities.Generator`): 4x-unrolled chunk loops, `IJobEntityChunkBeginEnd`, `[WithAll]`/`[WithAny]`/`[WithNone]`/`[WithAbsent]`/`[WithDisabled]`/`[WithPresent]`/`[WithOptions]`/`[WithChangeFilter]`, `[EntityIndexInQuery]`/`[EntityIndexInChunk]`/`[ChunkIndexInQuery]`
-- `[BurstCompile]`, `[BurstDiscard]`, `v128`, `ChunkEntityEnumerator`, `EnabledMask`
+- `[BurstCompile]`, `[BurstDiscard]`, `Unity.Burst.Intrinsics` (`Arm.Neon`, `X86.Avx`/`Sse2`), `v128`, `ChunkEntityEnumerator`, `EnabledMask`
 - `ComponentTypeHandle<T>`, `BufferTypeHandle<T>`, `EntityTypeHandle`, `SharedComponentTypeHandle<T>`, `DynamicComponentTypeHandle`
 - `ComponentLookup<T>`, `BufferLookup<T>`, `EntityStorageInfoLookup`
-- `EntityCommandBuffer`, `ParallelWriter` (deterministic sort-key playback), `Begin`/`End` Initialization, FixedStepSimulation, Simulation, and Presentation ECB systems
+- `EntityCommandBuffer` (`AddBuffer`/`SetBuffer` returning `DynamicBuffer<T>`, `MultiPlayback` and `SinglePlayback`), `ParallelWriter` (deterministic sort-key playback), `Begin`/`End` Initialization, FixedStepSimulation, Simulation, and Presentation ECB systems
+- Baked scene export/load (`.frentscene` v1): `FrentSceneExporter` in `com.frent.native` exports Unity Scenes and `SubScene` assets (entities, components, buffers, shared/chunk/enableable components, prefabs, `LinkedEntityGroup`, blob assets); `FrentSceneLoader` loads them directly into a `.NET 10` `World`
 
 </details>
 
@@ -208,7 +209,7 @@ Single unmodified UPM package ([Frent.Native.Entities.Benchmarks](Frent.Native.E
 - **.NET 10**: `DOTNET_TieredCompilation=0`, Release build of `Frent.Native.Entities`.
 - **Unity `7000.0.0b2`**: Burst `2.0.0`, safety checks and job debugger off, `[BurstDiscard]` witness verified (`witness_failures=0`; negative control with `--burst-disable-compilation` exited `3` with `witness_failures=12` and slowed `ComponentLookup_Random` 100k 1T from `0.5895` to `12.2225 ms`).
 
-**28/28 checksums match bit-for-bit**, and `.NET 10` beats Unity Burst on **20/28 rows**:
+**28/28 checksums match bit-for-bit**, and `.NET 10` beats Unity Burst on **20/28 rows** (re-verified `28/28` bit-exact after PR #82 and parity updates, with parallel `IJobParallelForDefer` improving `Transforms_10kx10_Chg` 8T from `0.2800` to `0.2064 ms`; checked-in real Unity `SubScene` fixtures verify `minigame.frentscene` 7/7 bit-exact across 180 ticks under Burst `2.0.0` with `ManagedHits = 0`, and `sv-columns.frentscene` decoding `com.sv.columns.entities` pack blobs and lane overrides):
 
 | Benchmark | N | T | .NET 10 (ms) | Unity 7 Burst (ms) | Checksum |
 |---|---:|---:|---:|---:|---:|
@@ -274,11 +275,11 @@ Frent.Unity/build-plugins.sh native
 Frent.Unity/build-plugins.sh --check native
 ```
 
-Verified on Unity `7000.0.0b2` (Linux x64 CoreCLR Editor, Burst `2.0.0`) alongside `com.unity.entities` `7.0.0`:
+Verified on Unity `7000.0.0b2` (Linux x64 CoreCLR Editor, Burst `2.0.0`) alongside `com.unity.entities` `7.0.0` (including PR #82 Burst main-thread scheduling, Git-link install, and `FrentSceneExporter` Scene/`SubScene` baking):
 
 - Offline `bcl.dll` (AVX2, `Strict`/`High`): `exit=0`
 - Batch compile: `errorCS=0`, `errorBurst=0`, `warnings=0`, `CS0433=0`
-- EditMode: **29/29 passed**, `Burst is disabled for` = `0`
+- EditMode: **93/93 passed** (91 core/Burst/Entities + 2 `FrentSceneExporter` Scene/`SubScene` tests), `Burst is disabled for` = `0`
 - PlayMode: **5/5 passed** (including `ChunkJobRunsAsBurstCodeAndManagedControlIsDetected` and `SingleThreadedChunkJobRunsAsBurstCode`), `Burst is disabled for` = `0`
 - Negative control (`--burst-disable-compilation`): `exit=3`, `witness_failures=12/12`
 

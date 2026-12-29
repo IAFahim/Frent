@@ -75,7 +75,17 @@ namespace Unity.Entities
             for (int i = 0; i < entities.Length; i++) NativeWorld.DestroyEntity(entities[i].ToNative());
         }
 
-        public readonly void DestroyEntity(EntityQuery query) { Runtime->CompleteAllJobs(); NativeWorld.DestroyEntities(query.Native); }
+        public readonly void DestroyEntity(EntityQuery query)
+        {
+            Runtime->CompleteAllJobs();
+            if (query.MultiSlot != 0)
+            {
+                using NativeArray<Entity> ents = query.ToEntityArray(Allocator.Temp);
+                for (int i = 0; i < ents.Length; i++) NativeWorld.DestroyEntity(ents[i].ToNative());
+                return;
+            }
+            NativeWorld.DestroyEntities(query.EffectiveNative);
+        }
 
         public readonly bool Exists(Entity entity) => NativeWorld.Exists(entity.ToNative());
 
@@ -103,7 +113,13 @@ namespace Unity.Entities
         public readonly void AddComponent<T>(EntityQuery query) where T : unmanaged
         {
             T v = default;
-            NativeWorld.AddComponent(query.Native, in v);
+            if (query.MultiSlot != 0)
+            {
+                using NativeArray<Entity> ents = query.ToEntityArray(Allocator.Temp);
+                for (int i = 0; i < ents.Length; i++) NativeWorld.AddComponent(ents[i].ToNative(), in v);
+                return;
+            }
+            NativeWorld.AddComponent(query.EffectiveNative, in v);
         }
 
         public readonly void AddSharedComponent<T>(Entity entity, T value) where T : unmanaged, ISharedComponentData
@@ -128,7 +144,15 @@ namespace Unity.Entities
         }
 
         public readonly void RemoveComponent<T>(EntityQuery query) where T : unmanaged
-            => NativeWorld.RemoveComponent<T>(query.Native);
+        {
+            if (query.MultiSlot != 0)
+            {
+                using NativeArray<Entity> ents = query.ToEntityArray(Allocator.Temp);
+                for (int i = 0; i < ents.Length; i++) NativeWorld.RemoveComponent<T>(ents[i].ToNative());
+                return;
+            }
+            NativeWorld.RemoveComponent<T>(query.EffectiveNative);
+        }
 
         public readonly bool HasComponent<T>(Entity entity) where T : unmanaged
             => NativeWorld.HasComponent<T>(entity.ToNative());
@@ -272,6 +296,17 @@ namespace Unity.Entities
             return new EntityQuery(queries[0], Runtime, slot);
         }
 
+        public readonly EntityQuery CreateEntityQuery(QueryDesc[] descs)
+        {
+            if (descs == null || descs.Length == 0) return CreateEntityQuery(Array.Empty<ComponentType>());
+            if (descs.Length == 1) return CreateEntityQuery(descs[0]);
+            var queries = new NativeQuery[descs.Length];
+            for (int i = 0; i < descs.Length; i++)
+                queries[i] = NativeWorld.CreateQuery(descs[i]);
+            int slot = Runtime->ManagedWorld.RegisterMultiQuery(queries);
+            return new EntityQuery(queries[0], Runtime, slot);
+        }
+
         public readonly EntityQuery CreateEntityQuery(in QueryDesc desc)
             => new EntityQuery(NativeWorld.CreateQuery(desc), Runtime);
 
@@ -318,27 +353,55 @@ namespace Unity.Entities
         public readonly void AddComponent(EntityQuery query, ComponentType componentType)
         {
             Runtime->CompleteAllJobs();
-            NativeWorld.AddComponent(query.Native, componentType.Native, null);
+            if (query.MultiSlot != 0)
+            {
+                using NativeArray<Entity> ents = query.ToEntityArray(Allocator.Temp);
+                for (int i = 0; i < ents.Length; i++) NativeWorld.AddComponent(ents[i].ToNative(), componentType.Native, null);
+                return;
+            }
+            NativeWorld.AddComponent(query.EffectiveNative, componentType.Native, null);
         }
 
         public readonly void RemoveComponent(EntityQuery query, ComponentType componentType)
         {
             Runtime->CompleteAllJobs();
-            NativeWorld.RemoveComponent(query.Native, componentType.Native);
+            if (query.MultiSlot != 0)
+            {
+                using NativeArray<Entity> ents = query.ToEntityArray(Allocator.Temp);
+                for (int i = 0; i < ents.Length; i++) NativeWorld.RemoveComponent(ents[i].ToNative(), componentType.Native);
+                return;
+            }
+            NativeWorld.RemoveComponent(query.EffectiveNative, componentType.Native);
         }
 
         public readonly void AddComponent(EntityQuery query, in ComponentTypeSet types)
         {
             Runtime->CompleteAllJobs();
+            if (query.MultiSlot != 0)
+            {
+                using NativeArray<Entity> ents = query.ToEntityArray(Allocator.Temp);
+                for (int i = 0; i < ents.Length; i++)
+                    for (int k = 0; k < types.Types.Length; k++)
+                        NativeWorld.AddComponent(ents[i].ToNative(), types.Types[k].Native, null);
+                return;
+            }
             for (int i = 0; i < types.Types.Length; i++)
-                NativeWorld.AddComponent(query.Native, types.Types[i].Native, null);
+                NativeWorld.AddComponent(query.EffectiveNative, types.Types[i].Native, null);
         }
 
         public readonly void RemoveComponent(EntityQuery query, in ComponentTypeSet types)
         {
             Runtime->CompleteAllJobs();
+            if (query.MultiSlot != 0)
+            {
+                using NativeArray<Entity> ents = query.ToEntityArray(Allocator.Temp);
+                for (int i = 0; i < ents.Length; i++)
+                    for (int k = 0; k < types.Types.Length; k++)
+                        NativeWorld.RemoveComponent(ents[i].ToNative(), types.Types[k].Native);
+                return;
+            }
             for (int i = 0; i < types.Types.Length; i++)
-                NativeWorld.RemoveComponent(query.Native, types.Types[i].Native);
+                NativeWorld.RemoveComponent(query.EffectiveNative, types.Types[i].Native);
         }
 
         public readonly void CopyEntitiesFrom(EntityManager src, NativeArray<Entity> srcEntities, NativeArray<Entity> outputEntities)
@@ -419,13 +482,13 @@ namespace Unity.Entities
 
         public readonly NativeArray<Entity> GetAllEntities(Allocator allocator)
         {
-            using EntityQuery q = CreateEntityQuery(Array.Empty<ComponentType>());
+            using EntityQuery q = CreateEntityQuery(new EntityQueryDesc { Options = EntityQueryOptions.IncludePrefab | EntityQueryOptions.IncludeDisabledEntities });
             return q.ToEntityArray(allocator);
         }
 
         public readonly NativeArray<ArchetypeChunk> GetAllChunks(Allocator allocator)
         {
-            using EntityQuery q = CreateEntityQuery(Array.Empty<ComponentType>());
+            using EntityQuery q = CreateEntityQuery(new EntityQueryDesc { Options = EntityQueryOptions.IncludePrefab | EntityQueryOptions.IncludeDisabledEntities });
             return q.ToArchetypeChunkArray(allocator);
         }
 

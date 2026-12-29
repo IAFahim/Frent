@@ -71,7 +71,7 @@ public struct T : IBufferElementData { public Entity Value; }
     }
 
     /// <summary>The body of a main-thread method that has a world and a query.</summary>
-    private static string Main(string body) => "public static class Game { public static void Main(NativeWorld world, NativeQuery query, JobHandle before) { " + body + " } }";
+    private static string Entry(string body) => "public static class Game { public static void Main(NativeWorld world, NativeQuery query, JobHandle before) { " + body + " } }";
 
     private static string Warning(Result r, string id)
     {
@@ -113,7 +113,7 @@ public partial struct Each : IJobEntity { void Execute(ref P p) { } }
         Result r = Run(Prelude.Replace("public struct P ", "[assembly: RegisterGenericJobType(typeof(ForEachJob<Move, P, V>))]\n[assembly: RegisterGenericJobType(typeof(ChunkJob<Chunks>))]\npublic struct P ") + @"
 public struct Chunks : IChunkJob { public void Execute(in ChunkView chunk, int i) { } }
 public struct Move : IForEach<P, V> { public void Execute(ref P p, ref V v) { } }
-" + Main("new Move().ScheduleParallel(query);"));
+" + Entry("new Move().ScheduleParallel(query);"));
         Assert.That(r.Registered, Is.EqualTo(new[] { "[assembly: RegisterGenericJobType(typeof(ChunkJobParallel<Chunks>))]" }));
         Assert.That(r.Analyzer, Is.Empty);
     }
@@ -141,7 +141,7 @@ namespace Game.Units
     public void AGenericJobNeedsItsLineForEveryVersion()
     {
         const string job = "public struct Add<TNumber> : IForEach<P> where TNumber : unmanaged { public TNumber By; public void Execute(ref P p) { } }\n";
-        string call = Main("query.ScheduleForEach<Add<int>, P>(new Add<int>(), world);");
+        string call = Entry("query.ScheduleForEach<Add<int>, P>(new Add<int>(), world);");
         Assert.That(Warning(Run(Prelude + job + call), "FNU002"), Does.Contain("[assembly: RegisterGenericJobType(typeof(ForEachJob<Add<int>, P>))]"));
         Assert.That(Run(Prelude.Replace("public struct P ", "[assembly: RegisterGenericJobType(typeof(ForEachJob<Add<int>, P>))]\npublic struct P ") + job + call).Analyzer, Is.Empty);
     }
@@ -161,7 +161,7 @@ namespace Game.Units
 public partial struct Each : IFrentJobEntity { void Execute(ref P p) { } }
 public struct Move : Loop { public void Execute(ref P p) { } }
 namespace Units { using Chunk = Frent.Native.IChunkJob; public struct Chunks : Chunk { public void Execute(in ChunkView chunk, int i) { } } }
-" + Main("new Each().ScheduleParallel(query); new Move().ScheduleParallel(query);"));
+" + Entry("new Each().ScheduleParallel(query); new Move().ScheduleParallel(query);"));
         Assert.That(r.Registered, Is.SupersetOf(new[]
         {
             "[assembly: RegisterGenericJobType(typeof(ChunkJobParallel<Each.ChunkJob>))]",
@@ -182,7 +182,7 @@ public struct Move : IForEach<P, V> { public void Execute(ref P p, ref V v) { } 
 public struct Look : IForEachWithEntity<P> { public void Execute(Entity e, ref P p) { } }
 public partial struct Each : IJobEntity { void Execute(ref P p) { } }
 public partial struct Numbered : IJobEntity { void Execute([EntityIndexInQuery] int i, ref P p) { } }
-" + Main(string.Concat(new[] { "Chunks", "Move", "Look", "Each", "Numbered" }.Select(j => $@"
+" + Entry(string.Concat(new[] { "Chunks", "Move", "Look", "Each", "Numbered" }.Select(j => $@"
     before = new {j}().ScheduleParallel(query); before = new {j}().ScheduleParallel(query, before);
     before = new {j}().Schedule(query); before = new {j}().Schedule(query, before);
     new {j}().Run(query);"))
@@ -208,7 +208,7 @@ public partial struct Numbered : IJobEntity { void Execute([EntityIndexInQuery] 
         Result r = Run(Prelude + "public struct Move : IForEach<P> { " + fields + "public void Execute(ref P p) { } }\n"
             + "public struct Chunks : IChunkJob { " + fields + "public void Execute(in ChunkView chunk, int i) { } }\n"
             + "public partial struct Each : IJobEntity { " + fields + "void Execute(ref P p) { } }\n"
-            + Main("new Move().ScheduleParallel(query); new Move().Run(query, default(SystemDesc).Read<P>()); new Chunks().Schedule(query); new Each().ScheduleParallel(query);"));
+            + Entry("new Move().ScheduleParallel(query); new Move().Run(query, default(SystemDesc).Read<P>()); new Chunks().Schedule(query); new Each().ScheduleParallel(query);"));
         Assert.That(r.Text, Does.Contain("default(global::Frent.Native.SystemDesc).Read<global::V>().Read<global::T>().Write<global::W>()"));
         Assert.That(r.Text, Does.Contain("ComponentAccess.FromChunkJob(query.Desc).AndRead<global::V>().AndRead<global::T>().AndWrite<global::W>()"));
         Assert.That(r.Text.Split('\n').Count(l => l.Contains("lookup in the job struct")), Is.EqualTo(3), "IJobEntity's GetSystemDesc");
@@ -227,7 +227,7 @@ public partial struct Numbered : IJobEntity { void Execute([EntityIndexInQuery] 
 public struct Chunks : IChunkJob { public void Execute(in ChunkView chunk, int i) { } }
 public struct Move : IForEach<P> { public void Execute(ref P p) { } }
 public struct Count : IParallelForJob { public void Execute(int start, int end, int thread) { } }
-" + Main(call)), "FNU001");
+" + Entry(call)), "FNU001");
         Assert.That(message, Does.Contain("'" + name + "'").And.Contain(instead));
     }
 
@@ -258,7 +258,7 @@ public struct X3 { public int I; }");
 
     [Test]
     public void TypesAreRegisteredWithoutUnsafeCodeToo()
-        => Assert.That(Types(Run(Prelude + Main("world.CreateEntity(new P(), new V());"), allowUnsafe: false)), Is.EqualTo(new[] { "<P>();", "<V>();" }));
+        => Assert.That(Types(Run(Prelude + Entry("world.CreateEntity(new P(), new V());"), allowUnsafe: false)), Is.EqualTo(new[] { "<P>();", "<V>();" }));
 
     [Test]
     public void AnIJobEntityRegistersItsTypes()
@@ -268,7 +268,7 @@ public struct X3 { public int I; }");
     [Test]
     public void AJobWithARowLoopNamesItWhereItStarts()
     {
-        Result r = Run(Prelude + "public struct Clamp : IForEach<P> { public void Execute(ref P p) { if (p.X < 0f) p.X = 0f; } }" + Main("new Clamp().ScheduleParallel(query);"));
+        Result r = Run(Prelude + "public struct Clamp : IForEach<P> { public void Execute(ref P p) { if (p.X < 0f) p.X = 0f; } }" + Entry("new Clamp().ScheduleParallel(query);"));
         Assert.That(r.Text, Does.Contain("internal struct Kernel_Clamp_P : "));
         Assert.That(r.Text, Does.Contain("StartForEachKernel<global::Clamp, global::Frent.Native.Generated.ForEachKernels_Game.Kernel_Clamp_P, global::P>(query, in job, "));
     }

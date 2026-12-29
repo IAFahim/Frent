@@ -23,4 +23,8 @@
     <ProjectReference Include="..\Frent.Native.Entities.Generator\Frent.Native.Entities.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Include="Fixtures\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

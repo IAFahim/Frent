@@ -430,10 +430,11 @@ public class UnityWaySamplesTests
 | Core ECS | `World`, `WorldUnmanaged`, `EntityManager`, `Entity`, `EntityArchetype`, `ComponentType`, `EntityQuery`, `EntityQueryBuilder`, `EntityQueryDesc`, `ArchetypeChunk` |
 | Component kinds | `IComponentData`, `IEnableableComponent`, `IBufferElementData` (`DynamicBuffer<T>`, `[InternalBufferCapacity]`), `ISharedComponentData`, `ICleanupComponentData`, chunk components, `Prefab`, `LinkedEntityGroup` |
 | Systems & groups | `ISystem`, `ISystemStartStop`, `SystemState`, `SystemHandle`, `ComponentSystemGroup`, `InitializationSystemGroup`, `SimulationSystemGroup`, `FixedStepSimulationSystemGroup`, `LateSimulationSystemGroup`, `PresentationSystemGroup`, `OrderFirst`/`OrderLast`, `UpdateBefore`/`UpdateAfter`, `DisableAutoCreation` |
-| Queries | `SystemAPI.Query<T1..T7>`, `WithEntityAccess()`, `WithAll`/`WithAny`/`WithNone`/`WithAbsent`/`WithDisabled`/`WithPresent`/`WithChangeFilter`/`WithSharedComponentFilter`, `SystemAPI.GetSingleton*`, `QueryBuilder` |
-| Jobs & Burst | `IJob`, `IJobParallelFor`, `IJobParallelForBatch`, `IJobParallelForDefer`, `IJobChunk`, `IJobEntity` (+ `IJobEntityChunkBeginEnd`, `[WithAll]`/`[WithNone]`/`[WithAbsent]`/`[WithAny]`/`[WithDisabled]`/`[WithPresent]`/`[WithOptions]`/`[WithChangeFilter]`, `[EntityIndexInQuery]`/`[EntityIndexInChunk]`/`[ChunkIndexInQuery]`), `JobHandle`, `[BurstCompile]`, `[BurstDiscard]` |
+| Queries | `SystemAPI.Query<T1..T7>`, `WithEntityAccess()`, `WithAll`/`WithAllRW` (1–2 type arguments)/`WithAny`/`WithNone`/`WithAbsent`/`WithDisabled`/`WithPresent`/`WithChangeFilter`/`WithSharedComponentFilter`/`WithOptions` (`IncludeDisabledEntities`)/`AddAdditionalQuery()`, `SystemAPI.GetSingleton*`, `QueryBuilder` |
+| Jobs & Burst | `IJob`, `IJobParallelFor`, `IJobParallelForBatch`, `IJobParallelForDefer` (parallel slices + lazy deferred job arrays), `IJobChunk`, `IJobEntity` (+ `IJobEntityChunkBeginEnd`, `[WithAll]`/`[WithNone]`/`[WithAbsent]`/`[WithAny]`/`[WithDisabled]`/`[WithPresent]`/`[WithOptions]`/`[WithChangeFilter]`, `[EntityIndexInQuery]`/`[EntityIndexInChunk]`/`[ChunkIndexInQuery]`), `JobHandle`, `[BurstCompile]`, `[BurstDiscard]`, `Unity.Burst.Intrinsics` (`Arm.Neon`, `X86.Avx`/`Sse2`) |
 | Lookups & handles | `ComponentTypeHandle<T>`, `BufferTypeHandle<T>`, `EntityTypeHandle`, `SharedComponentTypeHandle<T>`, `DynamicComponentTypeHandle`, `ComponentLookup<T>`, `BufferLookup<T>`, `EntityStorageInfoLookup`, `EnabledMask`, `ChunkEntityEnumerator` |
-| Command buffers | `EntityCommandBuffer`, `ParallelWriter`, `Begin`/`End` initialization, fixed-step, simulation, and presentation ECB systems |
+| Command buffers | `EntityCommandBuffer` (`AddBuffer`/`SetBuffer` returning `DynamicBuffer<T>`, `MultiPlayback` and `SinglePlayback`), `ParallelWriter`, `Begin`/`End` initialization, fixed-step, simulation, and presentation ECB systems |
+| Scene baking & loading | `FrentSceneExporter` in `com.frent.native` (exports Unity Scenes and `SubScene` assets to `.frentscene` v1 binary) and `FrentSceneLoader` in `Frent.Native.Entities` (restores components, buffers, shared/chunk/enableable components, prefabs, `LinkedEntityGroup`, and blob assets; checked-in fixtures `minigame.frentscene` and `sv-columns.frentscene`) |
 | Collections, blobs, math, transforms | `NativeArray<T>`, `NativeList<T>`, `NativeParallelHashMap<K,V>`, `NativeQueue<T>`, `UnsafeUtility`, `BlobBuilder`, `BlobAssetReference<T>`, `BlobArray<T>`, `BlobPtr<T>`, `BlobString`, `float2`/`3`/`4`, `quaternion`, `float3x3`/`4x4`, `math`, `LocalTransform`, `LocalToWorld`, `PostTransformMatrix`, `Parent`, `PreviousParent`, `Child`, `Static`, `TransformSystemGroup`, `ParentSystem`, `LocalToWorldSystem` |
 
 Intentionally omitted (legacy/managed APIs): `SystemBase`, managed `IComponentData` classes, `IAspect`, `Entities.ForEach`, and `SystemAPI.ManagedAPI`.
@@ -444,6 +445,9 @@ Verified Unity `7000.0.0b2` rules to follow so one source compiles everywhere:
 - Pass `dependsOn` to `IJobChunkExtensions.ScheduleParallel(query, dep)` (the 1-arg overload exists only on `IJobEntityExtensions`).
 - Read lookups via `state.GetComponentLookup<T>` inside an `ISystem` (`EntityManager.GetComponentLookup<T>` is removed in Entities 7.0.0). Configure test/harness systems via `world.Unmanaged.GetUnsafeSystemRef<T>(handle)`.
 - Use `WithAbsent<T>()` for structural absence; `WithNone<T>()` also matches disabled instances of an `IEnableableComponent`.
+- Chain `EntityQueryBuilder.WithAllRW<T1, T2>()` / `WithAllRW<T1>()` for 3+ writable components (`com.unity.entities` `7.0.0` exposes at most 2 type arguments).
+- In `Baker<T>`, add chunk components with `AddComponent(entity, ComponentType.ChunkComponent<T>())` and initialize chunk values in a `[WorldSystemFilter(WorldSystemFilterFlags.BakingSystem)]` system (`Baker<T>` has no `AddChunkComponent`).
+- Checked-in Unity `7000.0.0b2` `SubScene` fixtures verify end-to-end baking: `Frent.Native.Entities.Tests/Fixtures/minigame.frentscene` (180 ticks under Burst `2.0.0` with `ManagedHits = 0`, 7/7 bit-exact 64-bit digests matching `.NET 10`) and `Frent.Native.Entities.StudioCompat.Tests/Fixtures/sv-columns.frentscene` (`com.sv.columns.entities` pack JSON blob + lane overrides decoded to `Player HP = 80`, `Ally HP = 100`).
 - Keep all state per world (no mutable statics); `MultiWorldAndAllocTests` verifies isolated worlds and full native reclamation on `Dispose()`.
 - Guard zero-allocation checks in `.NET 10` tests with `if (allocated != 0) Assert.Fail(...)` instead of `Assert.That(allocated, Is.EqualTo(0))` (RyuJIT can hoist `box System.Int32` above `GC.GetAllocatedBytesForCurrentThread()`).
 
@@ -454,7 +458,7 @@ Both columns run the exact same unmodified package (`Frent.Native.Entities.Bench
 - **.NET 10**: `DOTNET_TieredCompilation=0`, Release build of `Frent.Native.Entities`.
 - **Unity `7000.0.0b2`**: Burst 2.0.0, safety checks and job debugger disabled, `[BurstDiscard]` witness verified (`witness_failures=0`). A negative control with `--burst-disable-compilation` flipped all 12 witnessed jobs to managed (`exit=3`, `witness_failures=12`; `ComponentLookup_Random` 100k 1T rose from `0.5895 ms` to `12.2225 ms`).
 
-**28/28 checksums match bit-for-bit**, and `.NET 10` beats Unity Burst on **20/28 rows**:
+**28/28 checksums match bit-for-bit**, and `.NET 10` beats Unity Burst on **20/28 rows** (re-verified `28/28` bit-exact after PR #82 and parity updates; parallel `IJobParallelForDefer` improved `Transforms_10kx10_Chg` 8T from `0.2800` to `0.2064 ms`, with the idle baseline table retained below):
 
 | Benchmark | N | Threads | .NET 10 (ms) | Unity 7 Burst (ms) | Checksum |
 |---|---:|---:|---:|---:|---:|

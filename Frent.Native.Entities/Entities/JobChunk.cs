@@ -185,7 +185,9 @@ namespace Unity.Entities
         {
             int physCount = WorldOps.UpdateChunkCache(query.Native._world, query.Native._query);
             if (physCount == 0) return;
-            uint since = query.Native._changeVersion != 0 ? query.Native._changeVersion : query.Runtime->CurrentLastSystemVersion;
+            uint since = (query.Native.HasChangeFilter || query.Native._query->OrderFilter != 0) && query.Runtime != null
+                ? query.Runtime->CurrentLastSystemVersion
+                : (query.Native._changeVersion != 0 ? query.Native._changeVersion : query.Runtime->CurrentLastSystemVersion);
             int* prefixes = EnsureSubPrefixes(query.Runtime, query.Native._query, physCount, out _);
             var runner = new ChunkJobRunner<T>
             {
@@ -207,7 +209,9 @@ namespace Unity.Entities
         {
             int physCount = WorldOps.UpdateChunkCache(query.Native._world, query.Native._query);
             if (physCount == 0) return dependsOn;
-            uint since = query.Native._changeVersion != 0 ? query.Native._changeVersion : query.Runtime->CurrentLastSystemVersion;
+            uint since = (query.Native.HasChangeFilter || query.Native._query->OrderFilter != 0) && query.Runtime != null
+                ? query.Runtime->CurrentLastSystemVersion
+                : (query.Native._changeVersion != 0 ? query.Native._changeVersion : query.Runtime->CurrentLastSystemVersion);
             int* prefixes = EnsureSubPrefixes(query.Runtime, query.Native._query, physCount, out _);
             var runner = new ChunkJobRunner<T>
             {
@@ -230,7 +234,9 @@ namespace Unity.Entities
         {
             int physCount = WorldOps.UpdateChunkCache(query.Native._world, query.Native._query);
             if (physCount == 0) return dependsOn;
-            uint since = query.Native._changeVersion != 0 ? query.Native._changeVersion : query.Runtime->CurrentLastSystemVersion;
+            uint since = (query.Native.HasChangeFilter || query.Native._query->OrderFilter != 0) && query.Runtime != null
+                ? query.Runtime->CurrentLastSystemVersion
+                : (query.Native._changeVersion != 0 ? query.Native._changeVersion : query.Runtime->CurrentLastSystemVersion);
             int* prefixes = EnsureSubPrefixes(query.Runtime, query.Native._query, physCount, out _);
             var runner = new ChunkJobRunner<T>
             {

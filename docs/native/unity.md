@@ -434,15 +434,17 @@ runs, so breakpoints in it work.
 
 ## What was tested in Unity
 
-Unity 7000.0.0a22 on Linux and on Windows (both x64), Burst 2.0.0, Entities 7.0.0, with the same result on both:
+Unity `7000.0.0b2` on Linux x64 (CoreCLR Editor, Burst `2.0.0`, Entities `7.0.0`, alongside `FrentSceneExporter` Scene and `SubScene` baking):
 
 | What | Result |
 |---|---|
-| Compiling the package, its tests and its samples | no errors, no warnings from the package |
-| EditMode tests | 91 of 91 |
+| Compiling the package, its tests and its samples | no errors, no warnings from the package, `Burst is disabled for` = `0` |
+| EditMode tests | 93 of 93 (91 core/Burst/Entities + 2 `FrentSceneExporter` Scene/`SubScene` tests) |
 | PlayMode tests | 5 of 5 |
-| IL2CPP player and CoreCLR player | every check passed |
-| A new project that installs the package from its Git link (Linux) | compiles, its Burst code runs, EditMode tests 86 of 86 |
+| Exported `SubScene` mini-game fixture (`minigame.frentscene`) | 180 ticks under Burst `2.0.0` (`ManagedHits = 0`), 7/7 bit-exact 64-bit digests matching `.NET 10` |
+| Exported `SubScene` `com.sv.columns.entities` fixture (`sv-columns.frentscene`) | real pack JSON blob + entity lane overrides decoded in `.NET 10` (`Player HP = 80`, `Ally HP = 100`) |
+
+Earlier verification on Unity `7000.0.0a22` (Linux and Windows x64, Burst `2.0.0`, Entities `7.0.0`) also passed 91/91 EditMode, 5/5 PlayMode, IL2CPP and CoreCLR players, and a fresh project installing the package from its Git link (86/86 EditMode on Linux).
 
 The Editor tests and both players check that each kind of job, started with each of the three verbs, really runs as Burst
 code, that Burst code on the main thread can start those jobs and change a world, and that a Frent world inside an ECS world

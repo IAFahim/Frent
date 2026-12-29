@@ -8,7 +8,9 @@ using Unity.Collections;
 using Unity.Collections.LowLevel.Unsafe;
 using Unity.Entities;
 using Unity.Entities.LowLevel.Unsafe;
+using Unity.Scenes;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -199,20 +201,109 @@ namespace Frent.Native.UnityBridge.EntitiesEditor
 
         public static void ExportScene(Scene scene, string outputPath)
         {
+            byte[] data = ExportSceneToBytes(scene);
+            string dir = Path.GetDirectoryName(outputPath);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllBytes(outputPath, data);
+        }
+
+        public static byte[] ExportSceneToBytes(Scene scene)
+        {
             if (!scene.IsValid()) throw new ArgumentException("Scene is invalid.", nameof(scene));
-            GameObject[] roots = scene.GetRootGameObjects();
+            var collectedRoots = new List<GameObject>();
+            var openedPreviews = new List<Scene>();
+            var visitedPaths = new HashSet<string>(StringComparer.Ordinal);
+            if (!string.IsNullOrEmpty(scene.path))
+                visitedPaths.Add(scene.path);
             var blobStore = new BlobAssetStore(64);
             try
             {
+                CollectSceneRoots(scene, collectedRoots, openedPreviews, visitedPaths);
                 using (var tempWorld = new World("FrentBakeExport"))
                 {
-                    BakeGameObjectsIntoWorld(tempWorld, roots, blobStore);
+                    BakeGameObjectsIntoWorld(tempWorld, collectedRoots.ToArray(), blobStore);
+                    return ExportWorldToBytes(tempWorld);
+                }
+            }
+            finally
+            {
+                for (int i = openedPreviews.Count - 1; i >= 0; i--)
+                    EditorSceneManager.ClosePreviewScene(openedPreviews[i]);
+                blobStore.Dispose();
+            }
+        }
+
+        public static void ExportSubScene(SubScene subScene, string outputPath)
+        {
+            if (subScene == null) throw new ArgumentNullException(nameof(subScene));
+            var collectedRoots = new List<GameObject>();
+            var openedPreviews = new List<Scene>();
+            var visitedPaths = new HashSet<string>(StringComparer.Ordinal);
+            var blobStore = new BlobAssetStore(64);
+            try
+            {
+                Scene resolved = ResolveSubScene(subScene, openedPreviews, visitedPaths);
+                if (!resolved.IsValid())
+                    throw new InvalidOperationException("SubScene '" + subScene.name + "' does not reference a valid SceneAsset.");
+                CollectSceneRoots(resolved, collectedRoots, openedPreviews, visitedPaths);
+                using (var tempWorld = new World("FrentBakeExport"))
+                {
+                    BakeGameObjectsIntoWorld(tempWorld, collectedRoots.ToArray(), blobStore);
                     ExportWorld(tempWorld, outputPath);
                 }
             }
             finally
             {
+                for (int i = openedPreviews.Count - 1; i >= 0; i--)
+                    EditorSceneManager.ClosePreviewScene(openedPreviews[i]);
                 blobStore.Dispose();
+            }
+        }
+
+        private static Scene ResolveSubScene(SubScene subScene, List<Scene> openedPreviews, HashSet<string> visitedPaths)
+        {
+            Scene editing = subScene.EditingScene;
+            if (editing.IsValid() && editing.isLoaded)
+            {
+                if (!string.IsNullOrEmpty(editing.path) && !visitedPaths.Add(editing.path))
+                    return default;
+                return editing;
+            }
+            string subPath = !string.IsNullOrEmpty(subScene.EditableScenePath)
+                ? subScene.EditableScenePath
+                : (subScene.SceneAsset != null ? AssetDatabase.GetAssetPath(subScene.SceneAsset) : null);
+            if (string.IsNullOrEmpty(subPath) || !visitedPaths.Add(subPath))
+                return default;
+            Scene existing = SceneManager.GetSceneByPath(subPath);
+            if (existing.IsValid() && existing.isLoaded)
+                return existing;
+            Scene preview = EditorSceneManager.OpenPreviewScene(subPath);
+            if (preview.IsValid())
+                openedPreviews.Add(preview);
+            return preview;
+        }
+
+        private static void CollectSceneRoots(Scene scene, List<GameObject> collectedRoots, List<Scene> openedPreviews, HashSet<string> visitedPaths)
+        {
+            GameObject[] roots = scene.GetRootGameObjects();
+            for (int i = 0; i < roots.Length; i++)
+            {
+                GameObject root = roots[i];
+                if (root == null) continue;
+                SubScene[] subScenes = root.GetComponentsInChildren<SubScene>(true);
+                for (int s = 0; s < subScenes.Length; s++)
+                {
+                    SubScene sub = subScenes[s];
+                    if (sub == null) continue;
+                    Scene subTarget = ResolveSubScene(sub, openedPreviews, visitedPaths);
+                    if (subTarget.IsValid())
+                        CollectSceneRoots(subTarget, collectedRoots, openedPreviews, visitedPaths);
+                }
+                bool isPureSubSceneContainer = root.GetComponent<SubScene>() != null
+                    && root.GetComponents<Component>().Length <= 2
+                    && root.transform.childCount == 0;
+                if (!isPureSubSceneContainer)
+                    collectedRoots.Add(root);
             }
         }
 

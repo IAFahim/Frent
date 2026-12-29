@@ -2,6 +2,7 @@ using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using SysArm = System.Runtime.Intrinsics.Arm;
 using SysX86 = System.Runtime.Intrinsics.X86;
 
 namespace Unity.Burst.CompilerServices
@@ -351,11 +352,7 @@ namespace Unity.Burst.Intrinsics
             public static v128 srai_epi16(v128 a, int imm8)
             {
                 int s = imm8 > 15 ? 15 : (imm8 < 0 ? 0 : imm8);
-                v128 r = default;
-                short* src = &a.SShort0;
-                short* dst = &r.SShort0;
-                for (int i = 0; i < 8; i++) dst[i] = (short)(src[i] >> s);
-                return r;
+                return From128(Vector128.ShiftRightArithmetic(As128<short>(a), s));
             }
             [MethodImpl(MethodImplOptions.AggressiveInlining)] public static int cvtsi128_si32(v128 a) => a.SInt0;
             [MethodImpl(MethodImplOptions.AggressiveInlining)] public static long cvtsi128_si64(v128 a) => a.SLong0;
@@ -432,7 +429,14 @@ namespace Unity.Burst.Intrinsics
                     lo[imm8 & 3], lo[(imm8 >> 2) & 3], lo[(imm8 >> 4) & 3], lo[(imm8 >> 6) & 3],
                     hi[imm8 & 3], hi[(imm8 >> 2) & 3], hi[(imm8 >> 4) & 3], hi[(imm8 >> 6) & 3]);
             }
-            [MethodImpl(MethodImplOptions.AggressiveInlining)] public static v256 mm256_round_ps(v256 a, int rounding) => From256(SysX86.Avx.RoundToNearestInteger(As256<float>(a)));
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v256 mm256_round_ps(v256 a, int rounding) => (rounding & 3) switch
+            {
+                1 => From256(SysX86.Avx.RoundToNegativeInfinity(As256<float>(a))),
+                2 => From256(SysX86.Avx.RoundToPositiveInfinity(As256<float>(a))),
+                3 => From256(SysX86.Avx.RoundToZero(As256<float>(a))),
+                _ => From256(SysX86.Avx.RoundToNearestInteger(As256<float>(a)))
+            };
         }
 
         public static class Avx2
@@ -501,61 +505,402 @@ namespace Unity.Burst.Intrinsics
     {
         public static class Neon
         {
-            public static bool IsNeonSupported => false;
-            public static bool IsNeonDotProdSupported => false;
-            public static v128 vabsq_f32(v128 a) => throw new PlatformNotSupportedException();
-            public static v128 vaddq_f32(v128 a, v128 b) => throw new PlatformNotSupportedException();
-            public static v128 vaddq_s32(v128 a, v128 b) => throw new PlatformNotSupportedException();
-            public static v128 vaddq_u32(v128 a, v128 b) => throw new PlatformNotSupportedException();
-            public static int vaddvq_s32(v128 a) => throw new PlatformNotSupportedException();
-            public static v128 vandq_u32(v128 a, v128 b) => throw new PlatformNotSupportedException();
-            public static v128 vandq_u8(v128 a, v128 b) => throw new PlatformNotSupportedException();
-            public static v128 vcombine_s16(v64 a, v64 b) => throw new PlatformNotSupportedException();
-            public static v128 vcvtnq_s32_f32(v128 a) => throw new PlatformNotSupportedException();
-            public static v128 vcvtnq_u32_f32(v128 a) => throw new PlatformNotSupportedException();
-            public static v128 vcvtq_f32_s32(v128 a) => throw new PlatformNotSupportedException();
-            public static v128 vcvtq_s32_f32(v128 a) => throw new PlatformNotSupportedException();
-            public static v128 vdivq_f32(v128 a, v128 b) => throw new PlatformNotSupportedException();
-            public static v128 vdotq_s32(v128 a, v128 b, v128 c) => throw new PlatformNotSupportedException();
-            public static v128 vdupq_n_f32(float a) => throw new PlatformNotSupportedException();
-            public static v128 vdupq_n_s32(int a) => throw new PlatformNotSupportedException();
-            public static v128 vdupq_n_u32(uint a) => throw new PlatformNotSupportedException();
-            public static v128 vdupq_n_u8(byte a) => throw new PlatformNotSupportedException();
-            public static v128 vfmaq_f32(v128 a, v128 b, v128 c) => throw new PlatformNotSupportedException();
-            public static v64 vget_low_s16(v128 a) => throw new PlatformNotSupportedException();
-            public static v64 vget_low_s8(v128 a) => throw new PlatformNotSupportedException();
-            public static float vgetq_lane_f32(v128 a, int lane) => throw new PlatformNotSupportedException();
-            public static v64 vld1_u16(void* p) => throw new PlatformNotSupportedException();
-            public static v128 vld1q_f32(void* p) => throw new PlatformNotSupportedException();
-            public static v128 vld1q_s8(void* p) => throw new PlatformNotSupportedException();
-            public static v128 vld1q_u8(void* p) => throw new PlatformNotSupportedException();
-            public static v128 vmaxq_f32(v128 a, v128 b) => throw new PlatformNotSupportedException();
-            public static float vmaxvq_f32(v128 a) => throw new PlatformNotSupportedException();
-            public static v128 vminq_f32(v128 a, v128 b) => throw new PlatformNotSupportedException();
-            public static v128 vmlal_high_s16(v128 a, v128 b, v128 c) => throw new PlatformNotSupportedException();
-            public static v128 vmlal_s16(v128 a, v64 b, v64 c) => throw new PlatformNotSupportedException();
-            public static v128 vmovl_high_s8(v128 a) => throw new PlatformNotSupportedException();
-            public static v128 vmovl_s8(v64 a) => throw new PlatformNotSupportedException();
-            public static v128 vmovl_u16(v64 a) => throw new PlatformNotSupportedException();
-            public static v128 vmulq_f32(v128 a, v128 b) => throw new PlatformNotSupportedException();
-            public static v128 vnegq_f32(v128 a) => throw new PlatformNotSupportedException();
-            public static v128 vorrq_u32(v128 a, v128 b) => throw new PlatformNotSupportedException();
-            public static v128 vorrq_u8(v128 a, v128 b) => throw new PlatformNotSupportedException();
-            public static v128 vpaddq_f32(v128 a, v128 b) => throw new PlatformNotSupportedException();
-            public static v64 vqmovn_s16(v128 a) => throw new PlatformNotSupportedException();
-            public static v64 vqmovn_s32(v128 a) => throw new PlatformNotSupportedException();
-            public static v128 vqtbl1q_u8(v128 a, v128 b) => throw new PlatformNotSupportedException();
-            public static v128 vrndnq_f32(v128 a) => throw new PlatformNotSupportedException();
-            public static v128 vshlq_n_s32(v128 a, int imm8) => throw new PlatformNotSupportedException();
-            public static v128 vshlq_n_u32(v128 a, int imm8) => throw new PlatformNotSupportedException();
-            public static v128 vshrq_n_u8(v128 a, int imm8) => throw new PlatformNotSupportedException();
-            public static void vst1_s8(void* p, v64 a) => throw new PlatformNotSupportedException();
-            public static void vst1q_f32(void* p, v128 a) => throw new PlatformNotSupportedException();
-            public static void vst1q_s32(void* p, v128 a) => throw new PlatformNotSupportedException();
-            public static void vst1q_u32(void* p, v128 a) => throw new PlatformNotSupportedException();
-            public static void vst1q_u8(void* p, v128 a) => throw new PlatformNotSupportedException();
-            public static v128 vsubq_f32(v128 a, v128 b) => throw new PlatformNotSupportedException();
-            public static v128 vsubq_u8(v128 a, v128 b) => throw new PlatformNotSupportedException();
+            public static bool IsNeonSupported => SysArm.AdvSimd.IsSupported;
+            public static bool IsNeonDotProdSupported => SysArm.Dp.IsSupported;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static Vector128<T> As128<T>(v128 v) where T : unmanaged => Unsafe.As<v128, Vector128<T>>(ref v);
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static v128 From128<T>(Vector128<T> v) where T : unmanaged => Unsafe.As<Vector128<T>, v128>(ref v);
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static Vector64<T> As64<T>(v64 v) where T : unmanaged => Unsafe.As<v64, Vector64<T>>(ref v);
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static v64 From64<T>(Vector64<T> v) where T : unmanaged => Unsafe.As<Vector64<T>, v64>(ref v);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static int SatRoundEvenS32(float x)
+            {
+                if (float.IsNaN(x)) return 0;
+                float r = MathF.Round(x, MidpointRounding.ToEven);
+                if (r >= 2147483648f) return int.MaxValue;
+                if (r <= -2147483648f) return int.MinValue;
+                return (int)r;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static uint SatRoundEvenU32(float x)
+            {
+                if (float.IsNaN(x) || x <= 0f) return 0u;
+                float r = MathF.Round(x, MidpointRounding.ToEven);
+                if (r >= 4294967296f) return uint.MaxValue;
+                return (uint)r;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static int SatTruncS32(float x)
+            {
+                if (float.IsNaN(x)) return 0;
+                if (x >= 2147483648f) return int.MaxValue;
+                if (x <= -2147483648f) return int.MinValue;
+                return (int)x;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static float FMax(float a, float b)
+            {
+                if (float.IsNaN(a) || float.IsNaN(b)) return float.NaN;
+                if (a == b) return BitConverter.SingleToInt32Bits(a) >= 0 ? a : b;
+                return a > b ? a : b;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static float FMin(float a, float b)
+            {
+                if (float.IsNaN(a) || float.IsNaN(b)) return float.NaN;
+                if (a == b) return BitConverter.SingleToInt32Bits(a) < 0 ? a : b;
+                return a < b ? a : b;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static sbyte SatS8(int v) => v < -128 ? (sbyte)-128 : (v > 127 ? (sbyte)127 : (sbyte)v);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static short SatS16(int v) => v < -32768 ? (short)-32768 : (v > 32767 ? (short)32767 : (short)v);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vabsq_f32(v128 a)
+                => SysArm.AdvSimd.IsSupported
+                    ? From128(SysArm.AdvSimd.Abs(As128<float>(a)))
+                    : new v128(MathF.Abs(a.Float0), MathF.Abs(a.Float1), MathF.Abs(a.Float2), MathF.Abs(a.Float3));
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vaddq_f32(v128 a, v128 b)
+                => SysArm.AdvSimd.IsSupported
+                    ? From128(SysArm.AdvSimd.Add(As128<float>(a), As128<float>(b)))
+                    : new v128(a.Float0 + b.Float0, a.Float1 + b.Float1, a.Float2 + b.Float2, a.Float3 + b.Float3);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vaddq_s32(v128 a, v128 b)
+                => SysArm.AdvSimd.IsSupported
+                    ? From128(SysArm.AdvSimd.Add(As128<int>(a), As128<int>(b)))
+                    : new v128(a.SInt0 + b.SInt0, a.SInt1 + b.SInt1, a.SInt2 + b.SInt2, a.SInt3 + b.SInt3);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vaddq_u32(v128 a, v128 b)
+                => SysArm.AdvSimd.IsSupported
+                    ? From128(SysArm.AdvSimd.Add(As128<uint>(a), As128<uint>(b)))
+                    : new v128(a.UInt0 + b.UInt0, a.UInt1 + b.UInt1, a.UInt2 + b.UInt2, a.UInt3 + b.UInt3);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static int vaddvq_s32(v128 a)
+                => SysArm.AdvSimd.Arm64.IsSupported
+                    ? SysArm.AdvSimd.Arm64.AddAcross(As128<int>(a)).ToScalar()
+                    : unchecked(a.SInt0 + a.SInt1 + a.SInt2 + a.SInt3);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vandq_u32(v128 a, v128 b) => new v128(a.ULong0 & b.ULong0, a.ULong1 & b.ULong1);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vandq_u8(v128 a, v128 b) => new v128(a.ULong0 & b.ULong0, a.ULong1 & b.ULong1);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vcombine_s16(v64 a, v64 b) => new v128(a.ULong0, b.ULong0);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vcvtnq_s32_f32(v128 a)
+                => new v128(SatRoundEvenS32(a.Float0), SatRoundEvenS32(a.Float1), SatRoundEvenS32(a.Float2), SatRoundEvenS32(a.Float3));
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vcvtnq_u32_f32(v128 a)
+                => new v128(SatRoundEvenU32(a.Float0), SatRoundEvenU32(a.Float1), SatRoundEvenU32(a.Float2), SatRoundEvenU32(a.Float3));
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vcvtq_f32_s32(v128 a)
+                => SysArm.AdvSimd.IsSupported
+                    ? From128(SysArm.AdvSimd.ConvertToSingle(As128<int>(a)))
+                    : new v128((float)a.SInt0, (float)a.SInt1, (float)a.SInt2, (float)a.SInt3);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vcvtq_s32_f32(v128 a)
+                => SysArm.AdvSimd.IsSupported
+                    ? From128(SysArm.AdvSimd.ConvertToInt32RoundToZero(As128<float>(a)))
+                    : new v128(SatTruncS32(a.Float0), SatTruncS32(a.Float1), SatTruncS32(a.Float2), SatTruncS32(a.Float3));
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vdivq_f32(v128 a, v128 b)
+                => SysArm.AdvSimd.Arm64.IsSupported
+                    ? From128(SysArm.AdvSimd.Arm64.Divide(As128<float>(a), As128<float>(b)))
+                    : new v128(a.Float0 / b.Float0, a.Float1 / b.Float1, a.Float2 / b.Float2, a.Float3 / b.Float3);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vdotq_s32(v128 a, v128 b, v128 c)
+            {
+                if (SysArm.Dp.IsSupported)
+                    return From128(SysArm.Dp.DotProduct(As128<int>(a), As128<sbyte>(b), As128<sbyte>(c)));
+                sbyte* pb = &b.SByte0;
+                sbyte* pc = &c.SByte0;
+                v128 r = default;
+                int* pa = &a.SInt0;
+                int* pr = &r.SInt0;
+                for (int g = 0; g < 4; g++)
+                {
+                    int o = g * 4;
+                    pr[g] = unchecked(pa[g] + pb[o] * pc[o] + pb[o + 1] * pc[o + 1] + pb[o + 2] * pc[o + 2] + pb[o + 3] * pc[o + 3]);
+                }
+                return r;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vdupq_n_f32(float a) => new v128(a);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vdupq_n_s32(int a) => new v128(a);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vdupq_n_u32(uint a) => new v128(a);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vdupq_n_u8(byte a) => new v128(a);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vfmaq_f32(v128 a, v128 b, v128 c)
+                => SysArm.AdvSimd.IsSupported
+                    ? From128(SysArm.AdvSimd.FusedMultiplyAdd(As128<float>(a), As128<float>(b), As128<float>(c)))
+                    : new v128(
+                        MathF.FusedMultiplyAdd(b.Float0, c.Float0, a.Float0),
+                        MathF.FusedMultiplyAdd(b.Float1, c.Float1, a.Float1),
+                        MathF.FusedMultiplyAdd(b.Float2, c.Float2, a.Float2),
+                        MathF.FusedMultiplyAdd(b.Float3, c.Float3, a.Float3));
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v64 vget_low_s16(v128 a) => new v64(a.ULong0);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v64 vget_low_s8(v128 a) => new v64(a.ULong0);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static float vgetq_lane_f32(v128 a, int lane) => (lane & 3) switch
+            {
+                0 => a.Float0,
+                1 => a.Float1,
+                2 => a.Float2,
+                _ => a.Float3
+            };
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v64 vld1_u16(void* p) => Unsafe.ReadUnaligned<v64>(p);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vld1q_f32(void* p) => Unsafe.ReadUnaligned<v128>(p);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vld1q_s8(void* p) => Unsafe.ReadUnaligned<v128>(p);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vld1q_u8(void* p) => Unsafe.ReadUnaligned<v128>(p);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vmaxq_f32(v128 a, v128 b)
+                => SysArm.AdvSimd.IsSupported
+                    ? From128(SysArm.AdvSimd.Max(As128<float>(a), As128<float>(b)))
+                    : new v128(FMax(a.Float0, b.Float0), FMax(a.Float1, b.Float1), FMax(a.Float2, b.Float2), FMax(a.Float3, b.Float3));
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static float vmaxvq_f32(v128 a)
+                => SysArm.AdvSimd.Arm64.IsSupported
+                    ? SysArm.AdvSimd.Arm64.MaxAcross(As128<float>(a)).ToScalar()
+                    : FMax(FMax(a.Float0, a.Float1), FMax(a.Float2, a.Float3));
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vminq_f32(v128 a, v128 b)
+                => SysArm.AdvSimd.IsSupported
+                    ? From128(SysArm.AdvSimd.Min(As128<float>(a), As128<float>(b)))
+                    : new v128(FMin(a.Float0, b.Float0), FMin(a.Float1, b.Float1), FMin(a.Float2, b.Float2), FMin(a.Float3, b.Float3));
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vmlal_high_s16(v128 a, v128 b, v128 c)
+                => SysArm.AdvSimd.IsSupported
+                    ? From128(SysArm.AdvSimd.MultiplyWideningUpperAndAdd(As128<int>(a), As128<short>(b), As128<short>(c)))
+                    : new v128(
+                        unchecked(a.SInt0 + b.SShort4 * c.SShort4),
+                        unchecked(a.SInt1 + b.SShort5 * c.SShort5),
+                        unchecked(a.SInt2 + b.SShort6 * c.SShort6),
+                        unchecked(a.SInt3 + b.SShort7 * c.SShort7));
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vmlal_s16(v128 a, v64 b, v64 c)
+                => SysArm.AdvSimd.IsSupported
+                    ? From128(SysArm.AdvSimd.MultiplyWideningLowerAndAdd(As128<int>(a), As64<short>(b), As64<short>(c)))
+                    : new v128(
+                        unchecked(a.SInt0 + b.SShort0 * c.SShort0),
+                        unchecked(a.SInt1 + b.SShort1 * c.SShort1),
+                        unchecked(a.SInt2 + b.SShort2 * c.SShort2),
+                        unchecked(a.SInt3 + b.SShort3 * c.SShort3));
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vmovl_high_s8(v128 a)
+            {
+                if (SysArm.AdvSimd.IsSupported)
+                    return From128(SysArm.AdvSimd.SignExtendWideningUpper(As128<sbyte>(a)));
+                v128 r = default;
+                sbyte* src = &a.SByte8;
+                short* dst = &r.SShort0;
+                for (int i = 0; i < 8; i++) dst[i] = src[i];
+                return r;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vmovl_s8(v64 a)
+            {
+                if (SysArm.AdvSimd.IsSupported)
+                    return From128(SysArm.AdvSimd.SignExtendWideningLower(As64<sbyte>(a)));
+                v128 r = default;
+                sbyte* src = &a.SByte0;
+                short* dst = &r.SShort0;
+                for (int i = 0; i < 8; i++) dst[i] = src[i];
+                return r;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vmovl_u16(v64 a)
+                => SysArm.AdvSimd.IsSupported
+                    ? From128(SysArm.AdvSimd.ZeroExtendWideningLower(As64<ushort>(a)))
+                    : new v128((uint)a.UShort0, (uint)a.UShort1, (uint)a.UShort2, (uint)a.UShort3);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vmulq_f32(v128 a, v128 b)
+                => SysArm.AdvSimd.IsSupported
+                    ? From128(SysArm.AdvSimd.Multiply(As128<float>(a), As128<float>(b)))
+                    : new v128(a.Float0 * b.Float0, a.Float1 * b.Float1, a.Float2 * b.Float2, a.Float3 * b.Float3);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vnegq_f32(v128 a)
+                => SysArm.AdvSimd.IsSupported
+                    ? From128(SysArm.AdvSimd.Negate(As128<float>(a)))
+                    : new v128(-a.Float0, -a.Float1, -a.Float2, -a.Float3);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vorrq_u32(v128 a, v128 b) => new v128(a.ULong0 | b.ULong0, a.ULong1 | b.ULong1);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vorrq_u8(v128 a, v128 b) => new v128(a.ULong0 | b.ULong0, a.ULong1 | b.ULong1);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vpaddq_f32(v128 a, v128 b)
+                => SysArm.AdvSimd.Arm64.IsSupported
+                    ? From128(SysArm.AdvSimd.Arm64.AddPairwise(As128<float>(a), As128<float>(b)))
+                    : new v128(a.Float0 + a.Float1, a.Float2 + a.Float3, b.Float0 + b.Float1, b.Float2 + b.Float3);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v64 vqmovn_s16(v128 a)
+            {
+                if (SysArm.AdvSimd.IsSupported)
+                    return From64(SysArm.AdvSimd.ExtractNarrowingSaturateLower(As128<short>(a)));
+                v64 r = default;
+                short* src = &a.SShort0;
+                sbyte* dst = &r.SByte0;
+                for (int i = 0; i < 8; i++) dst[i] = SatS8(src[i]);
+                return r;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v64 vqmovn_s32(v128 a)
+            {
+                if (SysArm.AdvSimd.IsSupported)
+                    return From64(SysArm.AdvSimd.ExtractNarrowingSaturateLower(As128<int>(a)));
+                v64 r = default;
+                r.SShort0 = SatS16(a.SInt0);
+                r.SShort1 = SatS16(a.SInt1);
+                r.SShort2 = SatS16(a.SInt2);
+                r.SShort3 = SatS16(a.SInt3);
+                return r;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vqtbl1q_u8(v128 a, v128 b)
+            {
+                if (SysArm.AdvSimd.Arm64.IsSupported)
+                    return From128(SysArm.AdvSimd.Arm64.VectorTableLookup(As128<byte>(a), As128<byte>(b)));
+                v128 r = default;
+                byte* tbl = &a.Byte0;
+                byte* idx = &b.Byte0;
+                byte* dst = &r.Byte0;
+                for (int i = 0; i < 16; i++)
+                {
+                    byte k = idx[i];
+                    dst[i] = k < 16 ? tbl[k] : (byte)0;
+                }
+                return r;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vrndnq_f32(v128 a)
+                => SysArm.AdvSimd.IsSupported
+                    ? From128(SysArm.AdvSimd.RoundToNearest(As128<float>(a)))
+                    : new v128(
+                        MathF.Round(a.Float0, MidpointRounding.ToEven),
+                        MathF.Round(a.Float1, MidpointRounding.ToEven),
+                        MathF.Round(a.Float2, MidpointRounding.ToEven),
+                        MathF.Round(a.Float3, MidpointRounding.ToEven));
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vshlq_n_s32(v128 a, int imm8)
+            {
+                if ((uint)imm8 >= 32) return default;
+                return new v128(a.SInt0 << imm8, a.SInt1 << imm8, a.SInt2 << imm8, a.SInt3 << imm8);
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vshlq_n_u32(v128 a, int imm8)
+            {
+                if ((uint)imm8 >= 32) return default;
+                return new v128(a.UInt0 << imm8, a.UInt1 << imm8, a.UInt2 << imm8, a.UInt3 << imm8);
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vshrq_n_u8(v128 a, int imm8)
+            {
+                if ((uint)imm8 >= 8) return default;
+                v128 r = default;
+                byte* src = &a.Byte0;
+                byte* dst = &r.Byte0;
+                for (int i = 0; i < 16; i++) dst[i] = (byte)(src[i] >> imm8);
+                return r;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static void vst1_s8(void* p, v64 a) => Unsafe.WriteUnaligned(p, a);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static void vst1q_f32(void* p, v128 a) => Unsafe.WriteUnaligned(p, a);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static void vst1q_s32(void* p, v128 a) => Unsafe.WriteUnaligned(p, a);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static void vst1q_u32(void* p, v128 a) => Unsafe.WriteUnaligned(p, a);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static void vst1q_u8(void* p, v128 a) => Unsafe.WriteUnaligned(p, a);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vsubq_f32(v128 a, v128 b)
+                => SysArm.AdvSimd.IsSupported
+                    ? From128(SysArm.AdvSimd.Subtract(As128<float>(a), As128<float>(b)))
+                    : new v128(a.Float0 - b.Float0, a.Float1 - b.Float1, a.Float2 - b.Float2, a.Float3 - b.Float3);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static v128 vsubq_u8(v128 a, v128 b)
+            {
+                if (SysArm.AdvSimd.IsSupported)
+                    return From128(SysArm.AdvSimd.Subtract(As128<byte>(a), As128<byte>(b)));
+                v128 r = default;
+                byte* pa = &a.Byte0;
+                byte* pb = &b.Byte0;
+                byte* pr = &r.Byte0;
+                for (int i = 0; i < 16; i++) pr[i] = unchecked((byte)(pa[i] - pb[i]));
+                return r;
+            }
         }
     }
 }

@@ -215,7 +215,7 @@ namespace Unity.Transforms
                     EntityQuery.CopyEntities(_hierarchyRootsQuery.Native, (Frent.Native.Entity*)_rootsBuffer.GetUnsafePtr(), total);
                 var hierJob = new ComputeHierarchyLocalToWorldJob
                 {
-                    Roots = _rootsBuffer.AsDeferredJobArray(),
+                    Roots = _rootsBuffer.AsArray(),
                     World = state._runtime->World._data,
                     LtType = Frent.Native.ComponentType<LocalTransform>.Value.TypeIndex,
                     PtmType = Frent.Native.ComponentType<PostTransformMatrix>.Value.TypeIndex,

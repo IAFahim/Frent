@@ -122,9 +122,31 @@ namespace Unity.Collections
 
         public JobHandle Dispose(JobHandle inputDeps)
         {
-            inputDeps.Complete();
-            Dispose();
-            return default;
+            if (_allocator <= Allocator.None || _buffer == null)
+            {
+                _buffer = null;
+                _length = 0;
+                _allocator = Allocator.Invalid;
+                return inputDeps;
+            }
+            if (inputDeps.IsCompleted)
+            {
+                Dispose();
+                return inputDeps;
+            }
+            void* buf = _buffer;
+            Allocator alloc = _allocator;
+            _buffer = null;
+            _length = 0;
+            _allocator = Allocator.Invalid;
+            return new DisposeBufferJob { Buffer = buf, Allocator = alloc }.Schedule(inputDeps);
+        }
+
+        private struct DisposeBufferJob : IJob
+        {
+            public void* Buffer;
+            public Allocator Allocator;
+            public void Execute() => UnsafeUtility.Free(Buffer, Allocator);
         }
 
         public readonly Enumerator GetEnumerator() => new Enumerator(this);

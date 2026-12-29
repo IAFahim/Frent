@@ -736,6 +736,7 @@ namespace Unity.Entities
             _ = JobThreadIndex.Current;
             NativeWorld nw = NativeWorld.Create(1024);
             nw._data->PrefabTypeIndex = ComponentType<Prefab>.Value.TypeIndex;
+            nw._data->DisabledTypeIndex = ComponentType<Disabled>.Value.TypeIndex;
             nw._data->LinkedGroupTypeIndex = ComponentType<LinkedEntityGroup>.Value.TypeIndex;
             nw._data->CapChunkComponentCapacity = ArchetypeChunk.MaxEntitiesPerChunk;
 

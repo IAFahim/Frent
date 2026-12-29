@@ -193,10 +193,9 @@ namespace Frent.Native.Entities.StudioCompat.Tests
         public void LoadedUnitySvColumnsSceneDecodesRealPackBlobAndEntityOverrides()
         {
             string scenePath = Environment.GetEnvironmentVariable("FRENT_SV_SCENE")
-                ?? "/home/i/GitHub/_work/frent-unity7-probe/sv-columns.frentscene";
+                ?? Path.Combine(AppContext.BaseDirectory, "Fixtures", "sv-columns.frentscene");
             string packPath = "/home/i/GitHub/studio-new/eng/Binding.Tests/pack.json";
-            if (!File.Exists(scenePath))
-                Assert.Ignore("Unity-exported sv-columns.frentscene not present.");
+            Assert.That(File.Exists(scenePath), Is.True, $"Missing fixture: {scenePath}");
 
             long liveBefore = Unity.Collections.LowLevel.Unsafe.UnsafeUtility.LiveBlocks;
             byte[] expectedJson = File.ReadAllBytes(packPath);

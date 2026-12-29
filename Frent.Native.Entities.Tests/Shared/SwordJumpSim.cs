@@ -263,29 +263,37 @@ namespace FrentMiniGame
         private EntityQuery _enemyQuery;
         private EntityQuery _slashQuery;
         private EntityQuery _clockQuery;
+        public int ManagedHits;
 
+        [BurstDiscard]
+        private static void RecordManagedHit(ref int hits) => hits++;
+
+        [BurstCompile]
         public void OnCreate(ref SystemState state)
         {
-            _heroQuery = state.GetEntityQuery(
-                ComponentType.ReadWrite<HeroState>(),
-                ComponentType.ReadOnly<HeroInput>(),
-                ComponentType.ReadOnly<SwordJumpConfig>(),
-                ComponentType.ReadWrite<LocalTransform>(),
-                ComponentType.ReadWrite<HitEvent>());
-            _enemyQuery = state.GetEntityQuery(
-                ComponentType.ReadOnly<EnemyTag>(),
-                ComponentType.ReadWrite<EnemyHealth>(),
-                ComponentType.ReadOnly<LocalTransform>());
-            _slashQuery = state.GetEntityQuery(
-                ComponentType.ReadWrite<SlashHitbox>(),
-                ComponentType.ReadWrite<LocalTransform>());
-            _clockQuery = state.GetEntityQuery(ComponentType.ReadWrite<SimClock>());
+            _heroQuery = new EntityQueryBuilder(Allocator.Temp)
+                .WithAllRW<HeroState, LocalTransform>()
+                .WithAllRW<HitEvent>()
+                .WithAll<HeroInput, SwordJumpConfig>()
+                .Build(ref state);
+            _enemyQuery = new EntityQueryBuilder(Allocator.Temp)
+                .WithAll<EnemyTag, LocalTransform>()
+                .WithAllRW<EnemyHealth>()
+                .Build(ref state);
+            _slashQuery = new EntityQueryBuilder(Allocator.Temp)
+                .WithAllRW<SlashHitbox, LocalTransform>()
+                .Build(ref state);
+            _clockQuery = new EntityQueryBuilder(Allocator.Temp)
+                .WithAllRW<SimClock>()
+                .Build(ref state);
             state.RequireForUpdate(_heroQuery);
             state.RequireForUpdate(_clockQuery);
         }
 
+        [BurstCompile]
         public void OnUpdate(ref SystemState state)
         {
+            RecordManagedHit(ref ManagedHits);
             state.Dependency.Complete();
             EntityManager em = state.EntityManager;
             Entity clockEntity = _clockQuery.GetSingletonEntity();

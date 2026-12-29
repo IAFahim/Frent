@@ -22,6 +22,7 @@ namespace Unity.Entities
         {
             if ((opts & EntityQueryOptions.IgnoreComponentEnabledState) != 0) _desc.Options |= QueryOptions.IgnoreEnabledState;
             if ((opts & EntityQueryOptions.IncludePrefab) != 0) _desc.Options |= QueryOptions.IncludePrefab;
+            if ((opts & EntityQueryOptions.IncludeDisabledEntities) != 0) _desc.Options |= QueryOptions.IncludeDisabled;
             return this;
         }
         public QueryEnumerable<T1, T2, T3, T4> WithSharedComponentFilter<T>(T value) where T : unmanaged, ISharedComponentData
@@ -88,6 +89,7 @@ namespace Unity.Entities
         {
             if ((opts & EntityQueryOptions.IgnoreComponentEnabledState) != 0) _desc.Options |= QueryOptions.IgnoreEnabledState;
             if ((opts & EntityQueryOptions.IncludePrefab) != 0) _desc.Options |= QueryOptions.IncludePrefab;
+            if ((opts & EntityQueryOptions.IncludeDisabledEntities) != 0) _desc.Options |= QueryOptions.IncludeDisabled;
             return this;
         }
         public QueryEnumerableWithEntity<T1, T2, T3, T4> WithSharedComponentFilter<T>(T value) where T : unmanaged, ISharedComponentData
@@ -162,6 +164,7 @@ namespace Unity.Entities
         {
             if ((opts & EntityQueryOptions.IgnoreComponentEnabledState) != 0) _desc.Options |= QueryOptions.IgnoreEnabledState;
             if ((opts & EntityQueryOptions.IncludePrefab) != 0) _desc.Options |= QueryOptions.IncludePrefab;
+            if ((opts & EntityQueryOptions.IncludeDisabledEntities) != 0) _desc.Options |= QueryOptions.IncludeDisabled;
             return this;
         }
         public QueryEnumerable<T1, T2, T3, T4, T5> WithSharedComponentFilter<T>(T value) where T : unmanaged, ISharedComponentData
@@ -232,6 +235,7 @@ namespace Unity.Entities
         {
             if ((opts & EntityQueryOptions.IgnoreComponentEnabledState) != 0) _desc.Options |= QueryOptions.IgnoreEnabledState;
             if ((opts & EntityQueryOptions.IncludePrefab) != 0) _desc.Options |= QueryOptions.IncludePrefab;
+            if ((opts & EntityQueryOptions.IncludeDisabledEntities) != 0) _desc.Options |= QueryOptions.IncludeDisabled;
             return this;
         }
         public QueryEnumerableWithEntity<T1, T2, T3, T4, T5> WithSharedComponentFilter<T>(T value) where T : unmanaged, ISharedComponentData
@@ -310,6 +314,7 @@ namespace Unity.Entities
         {
             if ((opts & EntityQueryOptions.IgnoreComponentEnabledState) != 0) _desc.Options |= QueryOptions.IgnoreEnabledState;
             if ((opts & EntityQueryOptions.IncludePrefab) != 0) _desc.Options |= QueryOptions.IncludePrefab;
+            if ((opts & EntityQueryOptions.IncludeDisabledEntities) != 0) _desc.Options |= QueryOptions.IncludeDisabled;
             return this;
         }
         public QueryEnumerable<T1, T2, T3, T4, T5, T6> WithSharedComponentFilter<T>(T value) where T : unmanaged, ISharedComponentData
@@ -384,6 +389,7 @@ namespace Unity.Entities
         {
             if ((opts & EntityQueryOptions.IgnoreComponentEnabledState) != 0) _desc.Options |= QueryOptions.IgnoreEnabledState;
             if ((opts & EntityQueryOptions.IncludePrefab) != 0) _desc.Options |= QueryOptions.IncludePrefab;
+            if ((opts & EntityQueryOptions.IncludeDisabledEntities) != 0) _desc.Options |= QueryOptions.IncludeDisabled;
             return this;
         }
         public QueryEnumerableWithEntity<T1, T2, T3, T4, T5, T6> WithSharedComponentFilter<T>(T value) where T : unmanaged, ISharedComponentData
@@ -466,6 +472,7 @@ namespace Unity.Entities
         {
             if ((opts & EntityQueryOptions.IgnoreComponentEnabledState) != 0) _desc.Options |= QueryOptions.IgnoreEnabledState;
             if ((opts & EntityQueryOptions.IncludePrefab) != 0) _desc.Options |= QueryOptions.IncludePrefab;
+            if ((opts & EntityQueryOptions.IncludeDisabledEntities) != 0) _desc.Options |= QueryOptions.IncludeDisabled;
             return this;
         }
         public QueryEnumerable<T1, T2, T3, T4, T5, T6, T7> WithSharedComponentFilter<T>(T value) where T : unmanaged, ISharedComponentData
@@ -544,6 +551,7 @@ namespace Unity.Entities
         {
             if ((opts & EntityQueryOptions.IgnoreComponentEnabledState) != 0) _desc.Options |= QueryOptions.IgnoreEnabledState;
             if ((opts & EntityQueryOptions.IncludePrefab) != 0) _desc.Options |= QueryOptions.IncludePrefab;
+            if ((opts & EntityQueryOptions.IncludeDisabledEntities) != 0) _desc.Options |= QueryOptions.IncludeDisabled;
             return this;
         }
         public QueryEnumerableWithEntity<T1, T2, T3, T4, T5, T6, T7> WithSharedComponentFilter<T>(T value) where T : unmanaged, ISharedComponentData

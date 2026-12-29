@@ -43,6 +43,7 @@ namespace Frent.Native
             w->GlobalVersion = 1;
             w->CleanupEntityType = ComponentType<CleanupEntity>.Value.TypeIndex;
             w->PrefabTypeIndex = ComponentType<Prefab>.Value.TypeIndex;
+            w->DisabledTypeIndex = -1;
             w->LinkedGroupTypeIndex = ComponentType<LinkedEntityGroup>.Value.TypeIndex;
 
             // archetype 0: no components
@@ -2017,6 +2018,8 @@ namespace Frent.Native
             // Prefab entities are left out unless the query names Prefab or asks for them (QueryOptions.IncludePrefab)
             bool excludePrefab = (desc.Options & QueryOptions.IncludePrefab) == 0 && !desc.Mentions(w->PrefabTypeIndex);
             if (excludePrefab && w->PrefabTypeIndex > maxType) maxType = w->PrefabTypeIndex;
+            bool excludeDisabled = w->DisabledTypeIndex >= 0 && (desc.Options & QueryOptions.IncludeDisabled) == 0 && !desc.Mentions(w->DisabledTypeIndex);
+            if (excludeDisabled && w->DisabledTypeIndex > maxType) maxType = w->DisabledTypeIndex;
             int words = (maxType >> 6) + 1;
             long bytes = Mem.AlignUp(sizeof(QueryData), 16) + 3L * words * sizeof(ulong);
             var q = (QueryData*)Mem.AllocZeroed(w->Allocator, bytes, 64);
@@ -2058,6 +2061,7 @@ namespace Frent.Native
                 if (!ignore && IsEnableable(t)) q->HasEnableableAny = 1;
             }
             if (excludePrefab) q->None[w->PrefabTypeIndex >> 6] |= 1UL << (w->PrefabTypeIndex & 63);
+            if (excludeDisabled) q->None[w->DisabledTypeIndex >> 6] |= 1UL << (w->DisabledTypeIndex & 63);
             for (int i = 0; i < desc.ChangeFilterCount; i++) q->ChangeType[q->ChangeCount++] = desc.GetChangeFilter(i);
             q->OrderFilter = desc.OrderFilter;
             q->HasAny = desc.AnyCount > 0 ? 1 : 0;

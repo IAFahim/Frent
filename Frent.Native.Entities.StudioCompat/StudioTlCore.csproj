@@ -17,7 +17,7 @@
     <Compile Include="$(StudioLibsRoot)/tl/packs/Force/**/*.cs" Exclude="$(StudioLibsRoot)/**/Editor/**;$(StudioLibsRoot)/**/Tests/**" />
     <Compile Include="$(StudioLibsRoot)/tl/packs/Influence/**/*.cs" Exclude="$(StudioLibsRoot)/**/Editor/**;$(StudioLibsRoot)/**/Tests/**" />
     <Compile Include="$(StudioLibsRoot)/tl/packs/Inventory/**/*.cs" Exclude="$(StudioLibsRoot)/**/Editor/**;$(StudioLibsRoot)/**/Tests/**" />
-    <Compile Include="$(StudioLibsRoot)/tl/packs/Motion/**/*.cs" Exclude="$(StudioLibsRoot)/**/Editor/**;$(StudioLibsRoot)/**/Tests/**" />
+    <Compile Include="$(StudioLibsRoot)/tl/packs/Motion/Tl.Pack.Motion/*.cs" />
     <Compile Include="$(StudioLibsRoot)/tl/packs/Stats/**/*.cs" Exclude="$(StudioLibsRoot)/**/Editor/**;$(StudioLibsRoot)/**/Tests/**" />
   </ItemGroup>
 </Project>

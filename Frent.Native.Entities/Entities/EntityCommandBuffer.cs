@@ -86,15 +86,24 @@ namespace Unity.Entities
             => Inner.SetSharedComponent(entity.ToNative(), component);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public readonly void AddBuffer<T>(Entity entity) where T : unmanaged, IBufferElementData
-            => Inner.AddBuffer<T>(entity.ToNative());
+        public readonly DynamicBuffer<T> AddBuffer<T>(Entity entity) where T : unmanaged, IBufferElementData
+        {
+            Frent.Native.Entity ne = entity.ToNative();
+            Inner.AddBuffer<T>(ne);
+            StagedBuffer* sb = EcbOps.WriteStagedBuffer<T>(Inner._data, 0, 0, ne, ComponentType<T>.Value, isSet: false);
+            return new DynamicBuffer<T>(new Frent.Native.DynamicBuffer<T>(&sb->Header, (WorldData*)Inner._data, BufferHeader.Size));
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public readonly void AppendToBuffer<T>(Entity entity, T element) where T : unmanaged, IBufferElementData
             => Inner.AppendToBuffer(entity.ToNative(), in element);
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public readonly DynamicBuffer<T> SetBuffer<T>(Entity entity) where T : unmanaged, IBufferElementData
-            => throw new NotSupportedException("Use AddBuffer + AppendToBuffer on Frent.Native.Entities EntityCommandBuffer.");
+        {
+            StagedBuffer* sb = EcbOps.WriteStagedBuffer<T>(Inner._data, 0, 0, entity.ToNative(), ComponentType<T>.Value, isSet: true);
+            return new DynamicBuffer<T>(new Frent.Native.DynamicBuffer<T>(&sb->Header, (WorldData*)Inner._data, BufferHeader.Size));
+        }
 
         public readonly void AddComponent<T>(NativeArray<Entity> entities) where T : unmanaged, IComponentData
         {
@@ -134,7 +143,7 @@ namespace Unity.Entities
                 throw new InvalidOperationException("EntityCommandBuffer created with SinglePlayback cannot be played back more than once.");
             entityManager.CompleteAllTrackedJobs();
             NativeWorld w = entityManager.NativeWorld;
-            Inner.Playback(ref w);
+            EcbOps.Playback(Inner._data, w._data, reset: _policy == PlaybackPolicy.SinglePlayback);
             _playedBack = 1;
         }
 
@@ -205,8 +214,22 @@ namespace Unity.Entities
                 => Inner.SetComponentEnabled(sortKey, entity.ToNative(), ComponentType<T>.Value, value);
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void AddBuffer<T>(int sortKey, Entity entity) where T : unmanaged, IBufferElementData
-                => Inner.AddBuffer(sortKey, entity.ToNative(), ComponentType<T>.Value);
+            public DynamicBuffer<T> AddBuffer<T>(int sortKey, Entity entity) where T : unmanaged, IBufferElementData
+            {
+                Frent.Native.Entity ne = entity.ToNative();
+                int slot = Inner.Slot(sortKey);
+                Inner.AddBuffer(sortKey, ne, ComponentType<T>.Value);
+                StagedBuffer* sb = EcbOps.WriteStagedBuffer<T>(Inner._data, slot, sortKey, ne, ComponentType<T>.Value, isSet: false);
+                return new DynamicBuffer<T>(new Frent.Native.DynamicBuffer<T>(&sb->Header, (WorldData*)Inner._data, BufferHeader.Size));
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public DynamicBuffer<T> SetBuffer<T>(int sortKey, Entity entity) where T : unmanaged, IBufferElementData
+            {
+                int slot = Inner.Slot(sortKey);
+                StagedBuffer* sb = EcbOps.WriteStagedBuffer<T>(Inner._data, slot, sortKey, entity.ToNative(), ComponentType<T>.Value, isSet: true);
+                return new DynamicBuffer<T>(new Frent.Native.DynamicBuffer<T>(&sb->Header, (WorldData*)Inner._data, BufferHeader.Size));
+            }
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public void AppendToBuffer<T>(int sortKey, Entity entity, T element) where T : unmanaged, IBufferElementData

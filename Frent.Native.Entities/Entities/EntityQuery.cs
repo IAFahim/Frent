@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Frent.Native;
 using Unity.Collections;
@@ -40,6 +41,7 @@ namespace Unity.Entities
             QueryOptions opts = QueryOptions.Default;
             if ((Options & EntityQueryOptions.IgnoreComponentEnabledState) != 0) opts |= QueryOptions.IgnoreEnabledState;
             if ((Options & EntityQueryOptions.IncludePrefab) != 0) opts |= QueryOptions.IncludePrefab;
+            if ((Options & EntityQueryOptions.IncludeDisabledEntities) != 0) opts |= QueryOptions.IncludeDisabled;
             d.Options = opts;
             return d;
         }
@@ -48,8 +50,13 @@ namespace Unity.Entities
     public unsafe struct EntityQueryBuilder : IDisposable
     {
         internal QueryDesc _desc;
+        private List<QueryDesc>? _extra;
 
-        public EntityQueryBuilder(Allocator allocator) => _desc = default;
+        public EntityQueryBuilder(Allocator allocator)
+        {
+            _desc = default;
+            _extra = null;
+        }
 
         public EntityQueryBuilder WithAll<T>() where T : unmanaged { _desc.AddAll(ComponentType<T>.Value); return this; }
         public EntityQueryBuilder WithAll<T1, T2>() where T1 : unmanaged where T2 : unmanaged
@@ -92,17 +99,37 @@ namespace Unity.Entities
             QueryOptions opts = _desc.Options;
             if ((options & EntityQueryOptions.IgnoreComponentEnabledState) != 0) opts |= QueryOptions.IgnoreEnabledState;
             if ((options & EntityQueryOptions.IncludePrefab) != 0) opts |= QueryOptions.IncludePrefab;
+            if ((options & EntityQueryOptions.IncludeDisabledEntities) != 0) opts |= QueryOptions.IncludeDisabled;
             _desc.Options = opts;
             return this;
         }
 
-        public EntityQueryBuilder Reset() { _desc = default; return this; }
+        public EntityQueryBuilder Reset()
+        {
+            _desc = default;
+            _extra?.Clear();
+            return this;
+        }
 
-        public EntityQueryBuilder AddAdditionalQuery() => this;
+        public EntityQueryBuilder AddAdditionalQuery()
+        {
+            _extra ??= new List<QueryDesc>(2);
+            _extra.Add(_desc);
+            _desc = default;
+            return this;
+        }
 
-        public readonly EntityQuery Build(ref SystemState state) => state.GetEntityQuery(_desc);
+        public readonly EntityQuery Build(ref SystemState state) => Build(state.EntityManager);
 
-        public readonly EntityQuery Build(EntityManager entityManager) => entityManager.CreateEntityQuery(_desc);
+        public readonly EntityQuery Build(EntityManager entityManager)
+        {
+            if (_extra == null || _extra.Count == 0)
+                return entityManager.CreateEntityQuery(_desc);
+            var descs = new QueryDesc[_extra.Count + 1];
+            for (int i = 0; i < _extra.Count; i++) descs[i] = _extra[i];
+            descs[_extra.Count] = _desc;
+            return entityManager.CreateEntityQuery(descs);
+        }
 
         public void Dispose() { }
     }
@@ -122,15 +149,30 @@ namespace Unity.Entities
 
         public readonly bool IsCreated => Native.IsCreated;
 
+        internal readonly NativeQuery EffectiveNative
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get
+            {
+                if (Native.HasChangeFilter || Native._query->OrderFilter != 0)
+                    return Native.WithChangeVersion(Runtime != null ? Runtime->CurrentLastSystemVersion : 0u);
+                return Native;
+            }
+        }
+
         public readonly bool IsEmpty
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
-                if (MultiSlot == 0) return Native.IsEmpty;
+                uint liveSince = Runtime != null ? Runtime->CurrentLastSystemVersion : 0u;
+                if (MultiSlot == 0) return EffectiveNative.IsEmpty;
                 NativeQuery[] all = Runtime->ManagedWorld.GetMultiQuery(MultiSlot);
                 for (int i = 0; i < all.Length; i++)
-                    if (!all[i].IsEmpty) return false;
+                {
+                    NativeQuery qi = (all[i].HasChangeFilter || all[i]._query->OrderFilter != 0) ? all[i].WithChangeVersion(liveSince) : all[i];
+                    if (!qi.IsEmpty) return false;
+                }
                 return true;
             }
         }
@@ -164,19 +206,53 @@ namespace Unity.Entities
 
         public readonly int CalculateEntityCount()
         {
-            if (MultiSlot == 0) return Native.CalculateEntityCount();
+            if (MultiSlot == 0) return EffectiveNative.CalculateEntityCount();
             using NativeArray<Entity> unique = ToEntityArray(Allocator.Temp);
             return unique.Length;
         }
 
-        public readonly int CalculateEntityCountWithoutFiltering() => Native.CalculateEntityCountWithoutFiltering();
+        public readonly int CalculateEntityCountWithoutFiltering()
+        {
+            if (MultiSlot == 0) return Native.CalculateEntityCountWithoutFiltering();
+            NativeQuery[] all = Runtime->ManagedWorld.GetMultiQuery(MultiSlot);
+            var seen = new HashSet<IntPtr>();
+            int total = 0;
+            for (int qi = 0; qi < all.Length; qi++)
+            {
+                WorldOps.UpdateMatches(all[qi]._world, all[qi]._query);
+                QueryData* q = all[qi]._query;
+                for (int i = 0; i < q->MatchCount; i++)
+                {
+                    ArchetypeData* a = q->Matches[i];
+                    if (seen.Add((IntPtr)a)) total += a->EntityCount;
+                }
+            }
+            return total;
+        }
 
         public readonly int CalculateChunkCount()
         {
+            if (MultiSlot != 0)
+            {
+                uint liveSince = Runtime != null ? Runtime->CurrentLastSystemVersion : 0u;
+                NativeQuery[] all = Runtime->ManagedWorld.GetMultiQuery(MultiSlot);
+                var seen = new HashSet<(IntPtr, int)>();
+                for (int qi = 0; qi < all.Length; qi++)
+                {
+                    NativeQuery nq = (all[qi].HasChangeFilter || all[qi]._query->OrderFilter != 0) ? all[qi].WithChangeVersion(liveSince) : all[qi];
+                    CollectMatchingSubChunks(nq, seen);
+                }
+                return seen.Count;
+            }
+            return CountMatchingSubChunks(EffectiveNative);
+        }
+
+        private static int CountMatchingSubChunks(NativeQuery nq)
+        {
             int count = 0;
-            WorldOps.UpdateMatches(Native._world, Native._query);
-            QueryData* q = Native._query;
-            uint since = Native._changeVersion;
+            WorldOps.UpdateMatches(nq._world, nq._query);
+            QueryData* q = nq._query;
+            uint since = nq._changeVersion;
             var scratch = stackalloc byte[EnableOps.ScratchBytes];
             var filter = (ArchFilter*)scratch;
             var mask = (ulong*)Mem.AlignUp8(scratch + sizeof(ArchFilter));
@@ -211,14 +287,75 @@ namespace Unity.Entities
             return count;
         }
 
-        public readonly int CalculateChunkCountWithoutFiltering()
+        private static void CollectMatchingSubChunks(NativeQuery nq, HashSet<(IntPtr, int)> seen)
         {
-            int count = 0;
-            WorldOps.UpdateMatches(Native._world, Native._query);
-            QueryData* q = Native._query;
+            WorldOps.UpdateMatches(nq._world, nq._query);
+            QueryData* q = nq._query;
+            uint since = nq._changeVersion;
+            var scratch = stackalloc byte[EnableOps.ScratchBytes];
+            var filter = (ArchFilter*)scratch;
+            var mask = (ulong*)Mem.AlignUp8(scratch + sizeof(ArchFilter));
             for (int i = 0; i < q->MatchCount; i++)
             {
                 ArchetypeData* a = q->Matches[i];
+                bool hasFilter = WorldOps.HasFilter(q, a);
+                if (hasFilter) EnableOps.Resolve(q, a, filter, since);
+                for (int ci = 0; ci < a->ChunkCount; ci++)
+                {
+                    ChunkHeader* c = a->Chunks[ci];
+                    int physCount = c->Count;
+                    if (physCount == 0) continue;
+                    int r = hasFilter ? EnableOps.Evaluate(filter, a, c, mask) : -1;
+                    if (r == 0) continue;
+                    int subCount = (physCount + ArchetypeChunk.MaxEntitiesPerChunk - 1) >> 7;
+                    if (r < 0)
+                    {
+                        for (int s = 0; s < subCount; s++)
+                            seen.Add(((IntPtr)c, s * ArchetypeChunk.MaxEntitiesPerChunk));
+                    }
+                    else
+                    {
+                        for (int s = 0; s < subCount; s++)
+                        {
+                            ulong m0 = mask[s * 2];
+                            ulong m1 = ((s * 2 + 1) < ((physCount + 63) >> 6)) ? mask[s * 2 + 1] : 0UL;
+                            if ((m0 | m1) != 0) seen.Add(((IntPtr)c, s * ArchetypeChunk.MaxEntitiesPerChunk));
+                        }
+                    }
+                }
+            }
+        }
+
+        public readonly int CalculateChunkCountWithoutFiltering()
+        {
+            if (MultiSlot != 0)
+            {
+                NativeQuery[] all = Runtime->ManagedWorld.GetMultiQuery(MultiSlot);
+                var seen = new HashSet<IntPtr>();
+                int total = 0;
+                for (int qi = 0; qi < all.Length; qi++)
+                {
+                    WorldOps.UpdateMatches(all[qi]._world, all[qi]._query);
+                    QueryData* q = all[qi]._query;
+                    for (int i = 0; i < q->MatchCount; i++)
+                    {
+                        ArchetypeData* a = q->Matches[i];
+                        if (!seen.Add((IntPtr)a)) continue;
+                        for (int ci = 0; ci < a->ChunkCount; ci++)
+                        {
+                            int physCount = a->Chunks[ci]->Count;
+                            total += (physCount + ArchetypeChunk.MaxEntitiesPerChunk - 1) >> 7;
+                        }
+                    }
+                }
+                return total;
+            }
+            int count = 0;
+            WorldOps.UpdateMatches(Native._world, Native._query);
+            QueryData* single = Native._query;
+            for (int i = 0; i < single->MatchCount; i++)
+            {
+                ArchetypeData* a = single->Matches[i];
                 for (int ci = 0; ci < a->ChunkCount; ci++)
                 {
                     int physCount = a->Chunks[ci]->Count;
@@ -288,46 +425,66 @@ namespace Unity.Entities
 
         public readonly NativeArray<Entity> ToEntityArray(Allocator allocator)
         {
+            uint liveSince = Runtime != null ? Runtime->CurrentLastSystemVersion : 0u;
             if (MultiSlot != 0)
             {
                 NativeQuery[] all = Runtime->ManagedWorld.GetMultiQuery(MultiSlot);
                 using var set = new NativeHashSet<Entity>(32, Allocator.Temp);
                 for (int qi = 0; qi < all.Length; qi++)
                 {
-                    int cnt = all[qi].CalculateEntityCount();
+                    NativeQuery nq = (all[qi].HasChangeFilter || all[qi]._query->OrderFilter != 0) ? all[qi].WithChangeVersion(liveSince) : all[qi];
+                    int cnt = nq.CalculateEntityCount();
                     if (cnt <= 0) continue;
                     using var part = new NativeArray<Entity>(cnt, Allocator.Temp, NativeArrayOptions.UninitializedMemory);
-                    int copied = CopyEntities(all[qi], (Frent.Native.Entity*)part._buffer, cnt);
+                    int copied = CopyEntities(nq, (Frent.Native.Entity*)part._buffer, cnt);
                     for (int k = 0; k < copied; k++) set.Add(part[k]);
                 }
                 return set.ToNativeArray(allocator);
             }
-            int total = CalculateEntityCount();
+            NativeQuery eff = EffectiveNative;
+            int total = eff.CalculateEntityCount();
             var arr = new NativeArray<Entity>(total, allocator, NativeArrayOptions.UninitializedMemory);
             if (total > 0)
-                CopyEntities(Native, (Frent.Native.Entity*)arr._buffer, total);
+                CopyEntities(eff, (Frent.Native.Entity*)arr._buffer, total);
             return arr;
         }
 
         public readonly NativeList<Entity> ToEntityListAsync(Allocator allocator, out JobHandle outDeps)
         {
-            int total = CalculateEntityCount();
-            var list = new NativeList<Entity>(total, allocator);
-            list.ResizeUninitialized(total);
-            if (total > 0)
-                CopyEntities(Native, (Frent.Native.Entity*)list.GetUnsafePtr(), total);
+            using NativeArray<Entity> arr = ToEntityArray(Allocator.Temp);
+            var list = new NativeList<Entity>(arr.Length, allocator);
+            list.ResizeUninitialized(arr.Length);
+            if (arr.Length > 0)
+                Buffer.MemoryCopy(arr._buffer, list.GetUnsafePtr(), (long)arr.Length * sizeof(Entity), (long)arr.Length * sizeof(Entity));
             outDeps = default;
             return list;
         }
 
         public readonly NativeArray<T> ToComponentDataArray<T>(Allocator allocator) where T : unmanaged, IComponentData
         {
-            int total = CalculateEntityCount();
+            if (MultiSlot != 0)
+            {
+                using NativeArray<Entity> ents = ToEntityArray(Allocator.Temp);
+                var result = new NativeArray<T>(ents.Length, allocator, NativeArrayOptions.UninitializedMemory);
+                var dstMulti = (T*)result._buffer;
+                Frent.Native.ComponentType ctMulti = ComponentType<T>.Value;
+                for (int i = 0; i < ents.Length; i++)
+                {
+                    EntityRecord* r = WorldOps.GetRecordChecked(Native._world, ents[i].ToNative());
+                    ChunkSlot s = Native._world->ChunkTable[r->ChunkId];
+                    int off = WorldOps.OffsetOf(s.Archetype, ctMulti.TypeIndex);
+                    if (off < 0) WorldOps.ThrowMissing(ents[i].ToNative(), ctMulti.TypeIndex);
+                    dstMulti[i] = *((T*)((byte*)s.Chunk + off) + r->Row);
+                }
+                return result;
+            }
+            NativeQuery eff = EffectiveNative;
+            int total = eff.CalculateEntityCount();
             var arr = new NativeArray<T>(total, allocator, NativeArrayOptions.UninitializedMemory);
             var dst = (T*)arr._buffer;
             int k = 0;
             Frent.Native.ComponentType ct = ComponentType<T>.Value;
-            ChunkIterator it = Native.GetChunkIterator();
+            ChunkIterator it = eff.GetChunkIterator();
             var mask = stackalloc ulong[ChunkView.EnabledMaskWords];
             while (it.MoveNext())
             {
@@ -351,6 +508,14 @@ namespace Unity.Entities
 
         public readonly NativeArray<ArchetypeChunk> ToArchetypeChunkArray(Allocator allocator)
         {
+            if (MultiSlot != 0)
+            {
+                using NativeList<ArchetypeChunk> tmp = ToArchetypeChunkList(Allocator.Temp);
+                var outArr = new NativeArray<ArchetypeChunk>(tmp.Length, allocator, NativeArrayOptions.UninitializedMemory);
+                if (tmp.Length > 0)
+                    Buffer.MemoryCopy(tmp.GetUnsafePtr(), outArr._buffer, (long)tmp.Length * sizeof(ArchetypeChunk), (long)tmp.Length * sizeof(ArchetypeChunk));
+                return outArr;
+            }
             int total = CalculateChunkCountWithoutFiltering();
             var arr = new NativeArray<ArchetypeChunk>(total, allocator, NativeArrayOptions.UninitializedMemory);
             var dst = (ArchetypeChunk*)arr._buffer;
@@ -377,6 +542,33 @@ namespace Unity.Entities
 
         public readonly void ToArchetypeChunkList(NativeList<ArchetypeChunk> list)
         {
+            if (MultiSlot != 0)
+            {
+                NativeQuery[] all = Runtime->ManagedWorld.GetMultiQuery(MultiSlot);
+                var seen = new HashSet<IntPtr>();
+                for (int qi = 0; qi < all.Length; qi++)
+                {
+                    WorldOps.UpdateMatches(all[qi]._world, all[qi]._query);
+                    QueryData* mq = all[qi]._query;
+                    for (int i = 0; i < mq->MatchCount; i++)
+                    {
+                        ArchetypeData* a = mq->Matches[i];
+                        if (!seen.Add((IntPtr)a)) continue;
+                        for (int ci = 0; ci < a->ChunkCount; ci++)
+                        {
+                            ChunkHeader* c = a->Chunks[ci];
+                            int physCount = c->Count;
+                            for (int baseRow = 0; baseRow < physCount; baseRow += ArchetypeChunk.MaxEntitiesPerChunk)
+                            {
+                                int take = physCount - baseRow;
+                                if (take > ArchetypeChunk.MaxEntitiesPerChunk) take = ArchetypeChunk.MaxEntitiesPerChunk;
+                                list.Add(new ArchetypeChunk(c, a, baseRow, take));
+                            }
+                        }
+                    }
+                }
+                return;
+            }
             WorldOps.UpdateMatches(Native._world, Native._query);
             QueryData* q = Native._query;
             for (int i = 0; i < q->MatchCount; i++)
@@ -467,6 +659,14 @@ namespace Unity.Entities
             Native = new NativeQuery(Native._world, WorldOps.GetOrCreateQuery(Native._world, d)).WithChangeVersion(Runtime->CurrentLastSystemVersion);
         }
 
+        public void SetChangedVersionFilter(ComponentType[] componentTypes)
+        {
+            if (componentTypes == null || componentTypes.Length == 0) return;
+            QueryDesc d = Native.Desc;
+            for (int i = 0; i < componentTypes.Length; i++) d.AddChangeFilter(componentTypes[i].Native);
+            Native = new NativeQuery(Native._world, WorldOps.GetOrCreateQuery(Native._world, d)).WithChangeVersion(Runtime->CurrentLastSystemVersion);
+        }
+
         public void AddChangedVersionFilter(ComponentType componentType) => SetChangedVersionFilter(componentType);
 
         public void SetOrderVersionFilter()
@@ -486,9 +686,9 @@ namespace Unity.Entities
 
         public readonly void Dispose() { }
 
-        public readonly bool Equals(EntityQuery other) => Native._query == other.Native._query;
+        public readonly bool Equals(EntityQuery other) => Native._query == other.Native._query && MultiSlot == other.MultiSlot;
         public override readonly bool Equals(object? obj) => obj is EntityQuery o && Equals(o);
-        public override readonly int GetHashCode() => ((IntPtr)Native._query).GetHashCode();
+        public override readonly int GetHashCode() => HashCode.Combine(((IntPtr)Native._query).GetHashCode(), MultiSlot);
         public static bool operator ==(EntityQuery a, EntityQuery b) => a.Equals(b);
         public static bool operator !=(EntityQuery a, EntityQuery b) => !a.Equals(b);
     }

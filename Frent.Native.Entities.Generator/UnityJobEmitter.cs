@@ -95,6 +95,7 @@ namespace Frent.Native.Entities.Generator
                 w.Line($"{F}QueryOptions opts = {F}QueryOptions.Default;");
                 if ((m.Options & 8) != 0) w.Line($"opts |= {F}QueryOptions.IgnoreEnabledState;");
                 if ((m.Options & 1) != 0) w.Line($"opts |= {F}QueryOptions.IncludePrefab;");
+                if ((m.Options & 2) != 0) w.Line($"opts |= {F}QueryOptions.IncludeDisabled;");
                 w.Line("d.Options = opts;");
             }
             w.Line("return d;");
@@ -258,7 +259,7 @@ namespace Frent.Native.Entities.Generator
             w.Open();
             w.Line($"var __w = __BuildWrapper(this, in query);");
             w.Line($"var __h = {E}JobChunkExtensions.ScheduleByRef(ref __w, query, dependsOn);");
-            if (eiq) w.Line("if (__w.Handles.BaseIndices.IsCreated) { __h.Complete(); __w.Handles.BaseIndices.Dispose(); }");
+            if (eiq) w.Line("if (__w.Handles.BaseIndices.IsCreated) __h = __w.Handles.BaseIndices.Dispose(__h);");
             w.Line("return __h;");
             w.Close();
             w.Line($"public {J}JobHandle ScheduleByRef({E}EntityQuery query, {J}JobHandle dependsOn) => Schedule(query, dependsOn);");
@@ -294,7 +295,7 @@ namespace Frent.Native.Entities.Generator
             w.Open();
             w.Line($"var __w = __BuildWrapper(this, in query);");
             w.Line($"var __h = {E}JobChunkExtensions.ScheduleParallelByRef(ref __w, query, dependsOn);");
-            if (eiq) w.Line("if (__w.Handles.BaseIndices.IsCreated) { __h.Complete(); __w.Handles.BaseIndices.Dispose(); }");
+            if (eiq) w.Line("if (__w.Handles.BaseIndices.IsCreated) __h = __w.Handles.BaseIndices.Dispose(__h);");
             w.Line("return __h;");
             w.Close();
             w.Line($"public {J}JobHandle ScheduleParallelByRef({E}EntityQuery query, {J}JobHandle dependsOn) => ScheduleParallel(query, dependsOn);");

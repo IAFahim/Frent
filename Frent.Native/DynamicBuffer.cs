@@ -641,5 +641,30 @@ namespace Frent.Native
             Mem.Copy(data, src, (long)count * elemSize);
             h->Length = count;
         }
+
+        public static void AppendRange(WorldData* w, ArchetypeData* a, int col, BufferHeader* h, byte* src, int count)
+        {
+            if (count <= 0) return;
+            int elemSize = a->Infos[col] >> 8;
+            int inline = (a->Sizes[col] - BufferHeader.Size) / elemSize;
+            int n = h->Length;
+            int needed = n + count;
+            int cap = h->Pointer != null ? h->Capacity : inline;
+            if (needed > cap)
+            {
+                int align = HeapAlign(a, col);
+                long newCap = cap < 4 ? 8 : (long)cap * 2;
+                if (newCap < needed) newCap = needed;
+                byte* p = (byte*)Mem.Alloc(w->Allocator, newCap * elemSize, align);
+                byte* old = h->Pointer;
+                if (n > 0) Mem.Copy(p, old != null ? old : (byte*)h + BufferHeader.Size, (long)n * elemSize);
+                if (old != null) Mem.Free(w->Allocator, old, (long)h->Capacity * elemSize, align);
+                h->Pointer = p;
+                h->Capacity = (int)newCap;
+            }
+            byte* data = h->Pointer != null ? h->Pointer : (byte*)h + BufferHeader.Size;
+            Mem.Copy(data + (long)n * elemSize, src, (long)count * elemSize);
+            h->Length = needed;
+        }
     }
 }

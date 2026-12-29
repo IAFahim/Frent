@@ -84,8 +84,8 @@ other.
 
 - Frent.Native targets `netstandard2.1`, `net8.0` and `net10.0` with no package dependencies. Its test suite passes on
   .NET (Release and Debug, plus the generator tests).
-- `Frent.Native.Entities` + `Frent.Native.Entities.Generator` target `.NET 10` (`21/21` compat tests with 0 B warm GC allocations) and share an unmodified UPM benchmark package (`Frent.Native.Entities.Benchmarks`) with Unity `7000.0.0b2` Burst 2.0.0 (**28/28 bit-exact checksums**, **20/28 rows faster on `.NET 10`**; see [The Unity Way](unity-entities.md)).
-- The Unity package (`com.frent.native`) runs in Unity 7 with Burst: in the Editor and in IL2CPP and CoreCLR players on Linux, and in the Editor on Windows (see [Unity](unity.md#what-was-tested-in-unity) for exact counts and what remains unverified).
+- `Frent.Native.Entities` + `Frent.Native.Entities.Generator` target `.NET 10` (`38/38` Entities tests with `0` skipped, including `minigame.frentscene` 7/7 bit-exact parity against Unity `7000.0.0b2` Burst `2.0.0`, and `10/10` StudioCompat tests with `0` skipped, including `sv-columns.frentscene` and `StudioTl` / `StudioTlCore` / `StudioSa` / `StudioPy` / `StudioSv*` / `StudioGi` / `StudioInp` / `StudioBondCore` / `StudioNeedle`) and share an unmodified UPM benchmark package (`Frent.Native.Entities.Benchmarks`) with Unity `7000.0.0b2` Burst `2.0.0` (**28/28 bit-exact checksums**, **20/28 rows faster on `.NET 10`**; see [The Unity Way](unity-entities.md)).
+- The Unity package (`com.frent.native`) installs from its Git link and runs in Unity `7000.0.0b2` with Burst `2.0.0` (**93/93 EditMode**, **5/5 PlayMode**, Burst main-thread scheduling, and `FrentSceneExporter` Scene/`SubScene` baking; see [Unity](unity.md#what-was-tested-in-unity) for exact counts and what remains unverified).
 
 ## Pages
 

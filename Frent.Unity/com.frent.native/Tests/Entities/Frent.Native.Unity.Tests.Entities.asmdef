@@ -4,10 +4,13 @@
     "references": [
         "Frent.Native.Unity",
         "Frent.Native.Unity.Entities",
+        "Frent.Native.Unity.Entities.Editor",
         "Unity.Burst",
         "Unity.Collections",
         "Unity.Entities",
+        "Unity.Entities.Hybrid",
         "Unity.Mathematics",
+        "Unity.Scenes",
         "Unity.Transforms",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"

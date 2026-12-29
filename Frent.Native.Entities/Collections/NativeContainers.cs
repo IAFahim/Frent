@@ -149,7 +149,7 @@ namespace Unity.Collections
         public readonly NativeArray<T> AsArray() => new NativeArray<T>(_data->Ptr, _data->Length, Allocator.None);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public readonly NativeArray<T> AsDeferredJobArray() => new NativeArray<T>(_data->Ptr, _data->Length, Allocator.None);
+        public readonly NativeArray<T> AsDeferredJobArray() => new NativeArray<T>(_data, -1, Allocator.None);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public readonly T* GetUnsafePtr() => _data->Ptr;

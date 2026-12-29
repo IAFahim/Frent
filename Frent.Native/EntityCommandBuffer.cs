@@ -383,6 +383,17 @@ namespace Frent.Native
         // one bit per slot that may hold commands (set on a slot's first write after a reset), so empty buffers and
         // buffers with a few writers are checked, played and reset without walking all 193 slots
         public fixed ulong UsedSlots[EcbOps.MaskWords];
+        public StagedBuffer* StagedHead;
+        public int StagedLock;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe struct StagedBuffer
+    {
+        public BufferHeader Header;
+        public StagedBuffer* Next;
+        public int ElementSize;
+        public int ElementAlign;
     }
 
     /// <summary>A run of commands with one sort key in one slot.</summary>
@@ -445,6 +456,8 @@ namespace Frent.Native
         public const int SpecialKindBit = 1 << 20;
         /// <summary>Bit 7 of a typed command's op byte: the type is a shared or chunk component (alignment needs bits 4..6).</summary>
         public const int SpecialKindFlag = 0x80;
+        public const int StagedAppendFlag = 0x20;
+        public const int StagedSetFlag = 0x40;
         private const int MaxPending = 256;
 
         public static EcbData* Create(in NativeAllocator alloc)
@@ -475,6 +488,7 @@ namespace Frent.Native
             Mem.Free(d->Allocator, d->Scratch, d->ScratchBytes, 64);
             d->Scratch = null;
             d->ScratchBytes = 0;
+            FreeStagedBuffers(d);
         }
 
         private static void FreeSlot(EcbData* d, EcbSlot* slot)
@@ -510,6 +524,51 @@ namespace Frent.Native
                     s->OpMask = 0;
                 }
             }
+            FreeStagedBuffers(d);
+        }
+
+        internal static StagedBuffer* AllocStagedBuffer(EcbData* d, int elemSize, int elemAlign)
+        {
+            var sb = (StagedBuffer*)Mem.AllocZeroed(d->Allocator, sizeof(StagedBuffer), 16);
+            sb->ElementSize = elemSize;
+            sb->ElementAlign = elemAlign;
+            while (Interlocked.CompareExchange(ref d->StagedLock, 1, 0) != 0)
+            {
+                while (Volatile.Read(ref d->StagedLock) != 0) { }
+            }
+            sb->Next = d->StagedHead;
+            d->StagedHead = sb;
+            Volatile.Write(ref d->StagedLock, 0);
+            return sb;
+        }
+
+        internal static void FreeStagedBuffers(EcbData* d)
+        {
+            StagedBuffer* sb = d->StagedHead;
+            d->StagedHead = null;
+            while (sb != null)
+            {
+                StagedBuffer* next = sb->Next;
+                if (sb->Header.Pointer != null)
+                    Mem.Free(d->Allocator, sb->Header.Pointer, (long)sb->Header.Capacity * sb->ElementSize, sb->ElementAlign);
+                Mem.Free(d->Allocator, sb, sizeof(StagedBuffer), 16);
+                sb = next;
+            }
+        }
+
+        internal static StagedBuffer* WriteStagedBuffer<T>(EcbData* d, int slot, int sortKey, Entity e, ComponentType type, bool isSet) where T : unmanaged
+        {
+            if (type.TypeIndex <= 0 | type.TypeIndex > ushort.MaxValue) ThrowInvalidType();
+            if (!type.IsBuffer || type.BufferElementSize != sizeof(T)) ThrowNotBuffer();
+            StagedBuffer* sb = AllocStagedBuffer(d, sizeof(T), DynamicBuffer<T>.HeapAlign);
+            byte* p = Begin(d, slot, sortKey, TypedHeader + sizeof(void*), out EcbSlot* s);
+            *p = (byte)(OpAppend | (isSet ? StagedSetFlag : StagedAppendFlag));
+            *(Entity*)(p + 1) = e;
+            *(ushort*)(p + 9) = (ushort)type.TypeIndex;
+            *(ushort*)(p + 11) = (ushort)sizeof(T);
+            *(StagedBuffer**)(p + TypedHeader) = sb;
+            End(s, slot, OpAppend);
+            return sb;
         }
 
         /// <summary>No commands recorded. O(1) for a buffer nobody wrote to since its last reset.</summary>
@@ -842,8 +901,20 @@ namespace Frent.Native
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void PlayAppend(WorldData* w, ArchetypeData* a, int col, BufferHeader* bh, byte* p)
         {
-            if (*p == (OpAppend | BulkSetFlag)) BufferOps.Assign(w, a, col, bh, p + BulkHeader, *(int*)(p + TypedHeader));
-            else if (*(ushort*)(p + 11) == 0) bh->Length = 0; // clear (see WriteClearBuffer)
+            byte tag = *p;
+            if ((tag & StagedSetFlag) != 0)
+            {
+                StagedBuffer* sb = *(StagedBuffer**)(p + TypedHeader);
+                if (sb->Header.Length == 0) bh->Length = 0;
+                else BufferOps.Assign(w, a, col, bh, sb->Header.Pointer, sb->Header.Length);
+            }
+            else if ((tag & StagedAppendFlag) != 0)
+            {
+                StagedBuffer* sb = *(StagedBuffer**)(p + TypedHeader);
+                if (sb->Header.Length > 0) BufferOps.AppendRange(w, a, col, bh, sb->Header.Pointer, sb->Header.Length);
+            }
+            else if (tag == (OpAppend | BulkSetFlag)) BufferOps.Assign(w, a, col, bh, p + BulkHeader, *(int*)(p + TypedHeader));
+            else if (*(ushort*)(p + 11) == 0) bh->Length = 0;
             else BufferOps.Append(w, a, col, bh, p + TypedHeader);
         }
 
@@ -882,8 +953,12 @@ namespace Frent.Native
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int SizeOf(byte* p)
         {
-            // only an append's op byte can carry BulkSetFlag: on Add and Set records bit 4 is part of the alignment
-            if (*p == (OpAppend | BulkSetFlag)) return BulkHeader + *(int*)(p + TypedHeader) * *(ushort*)(p + 11);
+            if ((*p & 15) == OpAppend)
+            {
+                if ((*p & (StagedAppendFlag | StagedSetFlag)) != 0) return TypedHeader + sizeof(void*);
+                if (*p == (OpAppend | BulkSetFlag)) return BulkHeader + *(int*)(p + TypedHeader) * *(ushort*)(p + 11);
+                return TypedHeader + *(ushort*)(p + 11);
+            }
             switch (*p & 15)
             {
                 case OpKey: return KeyRecord;
@@ -891,8 +966,7 @@ namespace Frent.Native
                 case OpInstantiate: return 17;
                 case OpDestroy: return 9;
                 case OpAdd:
-                case OpSet:
-                case OpAppend: return TypedHeader + *(ushort*)(p + 11);
+                case OpSet: return TypedHeader + *(ushort*)(p + 11);
                 default: return TypedHeader;
             }
         }
@@ -911,7 +985,9 @@ namespace Frent.Native
             return d->Scratch;
         }
 
-        public static void Playback(EcbData* d, WorldData* w)
+        public static void Playback(EcbData* d, WorldData* w) => Playback(d, w, reset: true);
+
+        public static void Playback(EcbData* d, WorldData* w, bool reset)
         {
             if (w == null) throw new ArgumentException("World is not created.");
             d->LastMoves = d->LastCreates = d->LastDestroys = d->LastGroups = 0;
@@ -1096,7 +1172,7 @@ namespace Frent.Native
             finally
             {
                 if (w->SharedFreshCount != 0) SharedOps.SweepFresh(w); // shared values interned on the way that no entity kept
-                Reset(d);
+                if (reset) Reset(d);
             }
         }
 

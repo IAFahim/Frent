@@ -348,7 +348,9 @@ bit-for-bit**, and `.NET 10` beats Unity Burst on **20/28 rows**:
 | `SystemAPI_Query_PosVel` | 100k | 1 | 0.1490 | 0.1049 |
 
 See [The Unity Way](unity-entities.md#head-to-head-performance-unity-7-burst-200-vs-net-10) for all 28 rows, exact
-checksums, and the `--burst-disable-compilation` negative control proof.
+checksums, and the `--burst-disable-compilation` negative control proof. Re-verified `28/28` checksums bit-exact after
+PR #82 and parity updates; parallel `IJobParallelForDefer` improved `Transforms_10kx10_Chg` 8T from `0.2800` to `0.2064 ms`
+(idle baseline table retained above).
 
 <!-- pager -->
 

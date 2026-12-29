@@ -7,6 +7,7 @@
     <Nullable>disable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <DefineConstants>$(DefineConstants);TL_ENTITIES</DefineConstants>
     <NoWarn>$(NoWarn);CS0162;CS0219;CS0414;CS0649;CS0169;CS0618;CA1050;CA1416;CA1822;CA2014</NoWarn>
     <StudioLibsRoot Condition="'$(StudioLibsRoot)' == ''">/home/i/GitHub/studio-new/libs</StudioLibsRoot>
   </PropertyGroup>

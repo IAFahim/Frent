@@ -109,11 +109,11 @@ namespace StudioFrentSceneTests
         public void LoadedUnityMiniGameSceneMatchesUnityBurstDigestsBitExact()
         {
             string scenePath = Environment.GetEnvironmentVariable("FRENT_MINIGAME_SCENE")
-                ?? "/home/i/GitHub/_work/frent-unity7-probe/minigame.frentscene";
+                ?? Path.Combine(AppContext.BaseDirectory, "Fixtures", "minigame.frentscene");
             string expectedPath = Environment.GetEnvironmentVariable("FRENT_MINIGAME_UNITY_TXT")
-                ?? "/home/i/GitHub/_work/frent-unity7-probe/minigame-unity.txt";
-            if (!File.Exists(scenePath) || !File.Exists(expectedPath))
-                Assert.Ignore("Unity-exported minigame.frentscene not present.");
+                ?? Path.Combine(AppContext.BaseDirectory, "Fixtures", "minigame-unity.txt");
+            Assert.That(File.Exists(scenePath), Is.True, $"Missing fixture: {scenePath}");
+            Assert.That(File.Exists(expectedPath), Is.True, $"Missing fixture: {expectedPath}");
 
             long liveBefore = UnsafeUtility.LiveBlocks;
             using var world = new World("SwordJumpFromUnity");

@@ -19,6 +19,8 @@ namespace Frent.Native
         /// type lists names <see cref="Prefab"/>.
         /// </summary>
         IncludePrefab = 2,
+        /// <summary>Match entities that carry the disabled tag too when the world configures one.</summary>
+        IncludeDisabled = 4,
     }
 
     /// <summary>

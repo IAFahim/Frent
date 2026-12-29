@@ -237,6 +237,7 @@ namespace Frent.Native
         public IntMap SharedStores;
         // prefabs (Internal/PrefabOps.cs): type indices captured at world creation, lazily built instantiate plans
         public int PrefabTypeIndex;      // Prefab tag: excluded by queries unless asked for
+        public int DisabledTypeIndex;
         public int LinkedGroupTypeIndex; // LinkedEntityGroup buffer: instantiated and destroyed with its root
         public int CapChunkComponentCapacity;
         public WorldExtras* Extras;      // instantiate plans and singleton queries; null until first used
