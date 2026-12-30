@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>Tl.Pack.Motion.Tests</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <LangVersion>latest</LangVersion>
+    <Nullable>annotations</Nullable>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <DefineConstants>$(DefineConstants);TL_PACK_UNITY;TL_ENTITIES;UNITY_7000_0_OR_NEWER</DefineConstants>
+    <StudioLibsRoot Condition="'$(StudioLibsRoot)'==''">$(MSBuildThisFileDirectory)../libs</StudioLibsRoot>
+    <MotionFixture>$(StudioLibsRoot)/tl.motion/Tl.Pack.Motion.Tests/MotionPackTests.cs</MotionFixture>
+    <MotionLibrary>$(StudioLibsRoot)/tl.motion/Tl.Pack.Motion.Tests/MotionLibraryBytes.cs</MotionLibrary>
+    <MotionCompanion Condition="'$(MotionCompanion)'==''">$(MSBuildThisFileDirectory)generated/MotionStandaloneManagedProbe.cs</MotionCompanion>
+  </PropertyGroup>
+  <ItemGroup>
+    <MotionTestSource Include="$(MotionFixture);$(MotionLibrary);$(MotionCompanion)" />
+    <Compile Include="@(MotionTestSource)" />
+    <ProjectReference Include="MotionProduct.csproj" />
+    <PackageReference Include="NUnit" Version="3.14.0" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageReference Include="NUnit3TestAdapter" Version="4.5.0" />
+  </ItemGroup>
+  <Target Name="VerifyPinnedMotionFixture" BeforeTargets="PrepareForBuild">
+    <Error Condition="!Exists('$(MotionFixture)') Or !Exists('$(MotionLibrary)') Or !Exists('$(MotionCompanion)') Or '@(MotionTestSource->Count())' != '3'" Text="Both original Motion fixture sources and the exact standalone managed companion are required." />
+    <Message Importance="high" Text="Motion linked test sources: @(MotionTestSource->'%(FullPath)', ' | ')" />
+  </Target>
+</Project>

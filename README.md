@@ -402,3 +402,13 @@ dotnet test Frent.Native.Entities.StudioTl.Tests/StudioTl.Tests.csproj \
 Separate artifacts are necessary because sibling compatibility projects share a source directory. Missing required sources fail the build instead of yielding empty assemblies. `NativeList<T>.GetUnsafeList()` borrows the actual shared list header; its lifetime ends with the owning list. This lane validates standalone ECS playback, capture/restore, rewind and the original allocation assertions; it does not replace native Unity Editor, baking, graphics or Burst qualification.
 
 The hosted compatibility matrix also validates TL `92195bc3728a8f7664a9078c908bf83e711e3744` (Studio's proposed graph) and `fb42b4e9394d131dad67713746e15cb743c6725f` (Bond's accepted dependency graph), 30 original tests apiece. The 26-test accepted Studio baseline remains independent. SV `92931c84d77fcb506e6279326bf9fb72852cd9d6` (legacy Studio layout) and `e311892959449399dcb2b53166bc37576bc44616` (Bond's accepted asmdef layout) each validate two original Arena health/death methods, extracted byte-for-byte from their respective Unity fixtures with only the Editor-dependent third method omitted. Set `-p:SvColumnsLayout=asmdef` for the latter pin; the default is `legacy`. The actual runtime sources execute on Frent, not Burst. No claims of native Unity graphics, Editor or Burst parity.
+
+The combined Bond graph uses Bond `817f62fc0e2b266b90d1a8bf24e2449c597b48f7` and its locked SV `e311892959449399dcb2b53166bc37576bc44616` and TL `fb42b4e9394d131dad67713746e15cb743c6725f`. It compiles the real Bond Core, SV glue, generated catalog and ECS timeline host: an SV LowHealth entry starts the standalone catalog's named IntroClip on the affected actor only; shield, threshold, no-repeat, neighbor isolation and rewind/replay are checked. This is a combined runtime test, not the authored Retreat scene or Editor path.
+
+```sh
+dotnet test Frent.Native.Entities.StudioBondTl.Tests/StudioBondTl.Tests.csproj \
+  -c Release -warnaserror -p:StudioLibsRoot=/path/to/studio/libs \
+  -p:StudioBondLayout=asmdef -p:ExpectedBondCoreSources=13
+```
+
+Motion's independently accepted upstream standalone pair (TL `7ec86928f13eb8be909e7eb5cfeb617b224ec988`, Motion `6edbc1fb60aba06f270fcc272fac5a6cd4c21091`) adds its original 600-tick hash and zero-warm-allocation playback test, plus nine separately named standalone managed direct/scheduled job controls from a source-hash-checked companion. This pair is not the older Bond-locked TL graph. The original nine native Burst cases remain unchanged and require actual Unity/Burst; they are not counted in the standalone lane. The accepted corrected TL analyzer builds with warnings treated as errors, with no warning exceptions.
