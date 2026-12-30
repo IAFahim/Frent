@@ -713,12 +713,57 @@ namespace Unity.Entities
         }
 
         public readonly bool HasSingleton<T>() where T : unmanaged, IComponentData => Native.HasSingleton();
-        public readonly Entity GetSingletonEntity() => Entity.FromNative(Native.GetSingletonEntity());
+        public readonly Entity GetSingletonEntity()
+        {
+            if (MultiSlot != 0)
+            {
+                NativeQuery[]? queries = GetUnfilteredMultiSingletonQueries();
+                if (queries != null)
+                {
+                    if (TryGetMultiSingletonEntity(queries, out Entity entity)) return entity;
+                    throw new InvalidOperationException("Singleton access requires the query to match exactly one entity.");
+                }
+            }
+            return Entity.FromNative(Native.GetSingletonEntity());
+        }
+
         public readonly bool TryGetSingletonEntity(out Entity entity)
         {
+            if (MultiSlot != 0)
+            {
+                NativeQuery[]? queries = GetUnfilteredMultiSingletonQueries();
+                if (queries != null) return TryGetMultiSingletonEntity(queries, out entity);
+            }
             bool ok = Native.TryGetSingletonEntity(out Frent.Native.Entity ne);
             entity = Entity.FromNative(ne);
             return ok;
+        }
+
+        private readonly NativeQuery[]? GetUnfilteredMultiSingletonQueries()
+        {
+            if (HasFilter()) return null;
+            NativeQuery[] queries = Runtime->ManagedWorld.GetMultiQuery(MultiSlot);
+            foreach (NativeQuery query in queries)
+                if (new EntityQuery(query, Runtime).HasFilter()) return null;
+            return queries;
+        }
+
+        private static bool TryGetMultiSingletonEntity(NativeQuery[] queries, out Entity entity)
+        {
+            entity = Entity.Null;
+            Entity selected = Entity.Null;
+            bool found = false;
+            foreach (NativeQuery query in queries)
+            {
+                var matches = query.Entities.GetEnumerator();
+                if (!matches.MoveNext()) continue;
+                Entity current = Entity.FromNative(matches.Current);
+                if (matches.MoveNext() || (found && current != selected)) return false;
+                selected = current;
+                found = true;
+            }
+            entity = selected;
+            return found;
         }
         public readonly T GetSingleton<T>() where T : unmanaged, IComponentData => Native.GetSingleton<T>();
         public readonly RefRW<T> GetSingletonRW<T>() where T : unmanaged, IComponentData
