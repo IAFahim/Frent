@@ -19,6 +19,7 @@ namespace Unity.Entities
         public int Value;
         public static TypeIndex Null => new TypeIndex { Value = 0 };
         public readonly bool IsZeroSized => TypeManager.GetTypeInfo(this).IsZeroSized;
+        public readonly bool IsBuffer => Frent.Native.TypeRegistry.Get(Value).IsBuffer;
         public readonly bool Equals(TypeIndex other) => Value == other.Value;
         public override readonly bool Equals(object? obj) => obj is TypeIndex o && Equals(o);
         public override readonly int GetHashCode() => Value;
@@ -129,11 +130,21 @@ namespace Unity.Entities
         {
             if (s_infoByIndex.TryGetValue(typeIndex.Value, out TypeInfo info))
                 return info;
-            throw new InvalidOperationException($"TypeIndex {typeIndex.Value} is not registered in TypeManager.");
+            var ct = Frent.Native.TypeRegistry.Get(typeIndex.Value);
+            var type = ct.IsValid ? Frent.Native.ComponentType.GetManagedType(ct.TypeIndex) : null;
+            if (type == null)
+                throw new InvalidOperationException($"TypeIndex {typeIndex.Value} is not registered in TypeManager.");
+            return Register(type, ct);
         }
 
         public static Type? GetType(TypeIndex typeIndex)
-            => s_typeByIndex.TryGetValue(typeIndex.Value, out Type? t) ? t : null;
+        {
+            if (s_typeByIndex.TryGetValue(typeIndex.Value, out Type? type)) return type;
+            var ct = Frent.Native.TypeRegistry.Get(typeIndex.Value);
+            type = ct.IsValid ? Frent.Native.ComponentType.GetManagedType(ct.TypeIndex) : null;
+            if (type != null) Register(type, ct);
+            return type;
+        }
 
         public static TypeIndex GetTypeIndexFromStableTypeHash(ulong stableTypeHash)
             => s_indexByStableHash.TryGetValue(stableTypeHash, out int idx) ? new TypeIndex { Value = idx } : TypeIndex.Null;

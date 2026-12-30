@@ -463,62 +463,125 @@ namespace UnityCompatTests
             [ReadOnly] public NativeArray<int> Input;
             public NativeArray<int> Output;
             public NativeArray<int> ThreadMask;
+            public NativeArray<int> Handshake;
+
+            private static void WaitFor(ref int ready, int* gate)
+            {
+                long deadline = System.Diagnostics.Stopwatch.GetTimestamp() + 5 * System.Diagnostics.Stopwatch.Frequency;
+                SpinWait spin = default;
+                while (Volatile.Read(ref ready) == 0)
+                {
+                    if (System.Diagnostics.Stopwatch.GetTimestamp() >= deadline)
+                    {
+                        Interlocked.Increment(ref gate[6]);
+                        return;
+                    }
+                    spin.SpinOnce();
+                }
+            }
+
             public void Execute(int index)
             {
                 Output[index] = Input[index] * 2;
-                int slot = JobsUtility.ThreadIndex & 31;
+                int threadIndex = JobsUtility.ThreadIndex;
+                int slot = threadIndex & 31;
                 int* maskPtr = (int*)ThreadMask.GetUnsafePtr();
                 Interlocked.Or(ref maskPtr[0], 1 << slot);
+                int* gate = (int*)Handshake.GetUnsafePtr();
+                int tid = Environment.CurrentManagedThreadId;
+                int first = Interlocked.CompareExchange(ref gate[0], tid, 0);
+                if (first == 0)
+                {
+                    Volatile.Write(ref gate[2], threadIndex);
+                    Volatile.Write(ref gate[4], 1);
+                    WaitFor(ref gate[5], gate);
+                }
+                else if (first != tid && Interlocked.CompareExchange(ref gate[1], tid, 0) == 0)
+                {
+                    Volatile.Write(ref gate[3], threadIndex);
+                    Volatile.Write(ref gate[5], 1);
+                    WaitFor(ref gate[4], gate);
+                }
             }
         }
 
         [Test]
+        [NonParallelizable]
         public void ParallelForDefer_AndAsyncEntityIndexInQuery_NoLeaks()
         {
+            const int n = 4096;
             long liveBefore = UnsafeUtility.LiveBlocks;
             int prevWorkers = JobsUtility.JobWorkerCount;
             JobsUtility.JobWorkerCount = Math.Max(2, Math.Min(4, Environment.ProcessorCount));
+            bool requireParallel = JobsUtility.JobWorkerCount >= 2;
+            int[] actual = Array.Empty<int>();
+            int[] overlap = Array.Empty<int>();
+            uint observedMask = 0;
             try
             {
-                const int n = 4096;
-                var list = new NativeList<int>(4, Allocator.TempJob);
-                var output = new NativeArray<int>(n, Allocator.TempJob);
-                var mask = new NativeArray<int>(1, Allocator.TempJob);
-
-                JobHandle h1 = new FillListJob { List = list, Count = n }.Schedule();
-                JobHandle h2 = new DeferWriteJob { Input = list.AsDeferredJobArray(), Output = output, ThreadMask = mask }.Schedule(list, 64, h1);
-                h2.Complete();
-
-                for (int i = 0; i < n; i++)
-                    Assert.That(output[i], Is.EqualTo((i + 1) * 2));
-
-                if (JobsUtility.JobWorkerCount >= 2)
-                    Assert.That(System.Numerics.BitOperations.PopCount((uint)mask[0]), Is.GreaterThanOrEqualTo(2));
-
-                JobHandle d1 = list.Dispose(default);
-                JobHandle d2 = output.Dispose(d1);
-                JobHandle d3 = mask.Dispose(d2);
-                d3.Complete();
-
+                var list = default(NativeList<int>);
+                var output = default(NativeArray<int>);
+                var mask = default(NativeArray<int>);
+                var handshake = default(NativeArray<int>);
+                JobHandle scheduled = default;
+                bool finished = false;
+                try
+                {
+                    list = new NativeList<int>(4, Allocator.TempJob);
+                    output = new NativeArray<int>(n, Allocator.TempJob);
+                    mask = new NativeArray<int>(1, Allocator.TempJob);
+                    handshake = new NativeArray<int>(7, Allocator.TempJob);
+                    JobHandle h1 = new FillListJob { List = list, Count = n }.Schedule();
+                    scheduled = h1;
+                    JobHandle h2 = new DeferWriteJob { Input = list.AsDeferredJobArray(), Output = output, ThreadMask = mask, Handshake = handshake }.Schedule(list, 64, h1);
+                    scheduled = h2;
+                    h2.Complete();
+                    finished = true;
+                    actual = output.ToArray();
+                    observedMask = (uint)mask[0];
+                    overlap = handshake.ToArray();
+                }
+                finally
+                {
+                    try { if (!finished) scheduled.Complete(); }
+                    finally
+                    {
+                        JobHandle d1 = list.Dispose(default);
+                        JobHandle d2 = output.Dispose(d1);
+                        JobHandle d3 = mask.Dispose(d2);
+                        JobHandle d4 = handshake.Dispose(d3);
+                        d4.Complete();
+                    }
+                }
                 using var world = new World("eiq_async");
                 EntityManager em = world.EntityManager;
                 var ents = new NativeArray<Entity>(200, Allocator.Temp);
                 em.CreateEntity(em.CreateArchetype(ComponentType.ReadWrite<Pos>()), ents);
-                for (int i = 0; i < ents.Length; i++)
-                    em.SetComponentData(ents[i], new Pos { X = i + 1 });
+                for (int i = 0; i < ents.Length; i++) em.SetComponentData(ents[i], new Pos { X = i + 1 });
                 ents.Dispose();
-
                 EntityQuery q = em.CreateEntityQuery(ComponentType.ReadOnly<Pos>());
                 var eiqOut = new NativeArray<float>(200, Allocator.TempJob);
                 JobHandle jh = new IndexInQueryPosJob { Output = eiqOut }.ScheduleParallel(q, default);
                 JobHandle dh = eiqOut.Dispose(jh);
                 dh.Complete();
             }
-            finally
+            finally { JobsUtility.JobWorkerCount = prevWorkers; }
+            TestContext.WriteLine($"records={actual.Length}; mask=0x{observedMask:X8}; tids={overlap[0]},{overlap[1]}; indices={overlap[2]},{overlap[3]}; timeouts={overlap[6]}");
+            Assert.Multiple(() =>
             {
-                JobsUtility.JobWorkerCount = prevWorkers;
-            }
-            Assert.That(UnsafeUtility.LiveBlocks, Is.EqualTo(liveBefore));
+                Assert.That(actual.Length, Is.EqualTo(n));
+                for (int i = 0; i < n; i++) Assert.That(actual[i], Is.EqualTo((i + 1) * 2));
+                if (requireParallel)
+                {
+                    Assert.That(overlap[6], Is.Zero, "INCONCLUSIVE host overlap: no second concurrent worker before bounded deadline; this attempt is a failure, not a qualification");
+                    Assert.That(overlap[0], Is.Positive); Assert.That(overlap[1], Is.Positive);
+                    Assert.That(overlap[1], Is.Not.EqualTo(overlap[0]), "two actual managed threads must overlap");
+                    Assert.That(overlap[4], Is.EqualTo(1)); Assert.That(overlap[5], Is.EqualTo(1));
+                    Assert.That(overlap[3], Is.Not.EqualTo(overlap[2]), "overlapping workers must have distinct actual job indices");
+                    Assert.That(System.Numerics.BitOperations.PopCount(observedMask), Is.GreaterThanOrEqualTo(2));
+                }
+                Assert.That(UnsafeUtility.LiveBlocks, Is.EqualTo(liveBefore));
+            });
         }
     }
 }

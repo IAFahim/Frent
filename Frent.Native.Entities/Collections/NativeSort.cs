@@ -46,10 +46,10 @@ namespace Unity.Collections
             => Sort((T*)array._buffer, array._length, comp);
 
         public static void Sort<T>(this NativeList<T> list) where T : unmanaged, IComparable<T>
-            => Sort(list._data->Ptr, list._data->Length, default(DefaultComparer<T>));
+            => Sort(list._data->Ptr, list._data->m_length, default(DefaultComparer<T>));
 
         public static void Sort<T, U>(this NativeList<T> list, U comp) where T : unmanaged where U : IComparer<T>
-            => Sort(list._data->Ptr, list._data->Length, comp);
+            => Sort(list._data->Ptr, list._data->m_length, comp);
 
         public static void Sort<T>(this UnsafeList<T> list) where T : unmanaged, IComparable<T>
             => Sort(list.Ptr, list.m_length, default(DefaultComparer<T>));

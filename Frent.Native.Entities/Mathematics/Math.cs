@@ -72,6 +72,9 @@ namespace Unity.Mathematics
         public static int min(int a, int b) => a < b ? a : b;
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int max(int a, int b) => a > b ? a : b;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static uint max(uint a, uint b) => a > b ? a : b;
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static float3 min(float3 a, float3 b) => new float3(min(a.x, b.x), min(a.y, b.y), min(a.z, b.z));
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -399,5 +402,8 @@ namespace Unity.Mathematics
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static uint hash(uint2 v) => (v.x * 0x9E3779B9u) ^ (v.y * 0x85EBCA6Bu);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static uint hash(uint4 v) => unchecked(v.x * 0xB492BF15u + v.y * 0xD37220E3u + v.z * 0x7AA2C2BDu + v.w * 0xE16BC89Du + 0x7AA07CD3u);
     }
 }
