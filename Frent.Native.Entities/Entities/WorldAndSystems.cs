@@ -74,6 +74,14 @@ namespace Unity.Entities
     {
     }
 
+    /// <summary>Declares a concrete generic unmanaged ISystem for standalone world discovery.</summary>
+    [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
+    public class RegisterGenericSystemTypeAttribute : Attribute
+    {
+        public Type ConcreteType;
+        public RegisterGenericSystemTypeAttribute(Type type) => ConcreteType = type ?? throw new ArgumentNullException(nameof(type));
+    }
+
     [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct)]
     public sealed class RequireMatchingQueriesForUpdateAttribute : Attribute
     {
@@ -823,6 +831,31 @@ namespace Unity.Entities
             return CreateSystemEntry<T>();
         }
 
+        /// <summary>Creates a distinct unmanaged ISystem from a closed runtime type, using the existing world lifecycle.</summary>
+        /// <remarks>This managed reflection path is intended for world setup, not Burst code or a per-tick hot path.</remarks>
+        public SystemHandle CreateSystem(Type systemType)
+        {
+            if (_runtime == null) throw new ObjectDisposedException(nameof(World));
+            ArgumentNullException.ThrowIfNull(systemType);
+            if (!systemType.IsValueType || systemType.IsByRefLike || !typeof(ISystem).IsAssignableFrom(systemType) || systemType.ContainsGenericParameters)
+                throw new ArgumentException("Expected a closed unmanaged ISystem type.", nameof(systemType));
+            var method = typeof(World).GetMethod(nameof(CreateSystemFromType), BindingFlags.Instance | BindingFlags.NonPublic)!;
+            try { return (SystemHandle)method.MakeGenericMethod(systemType).Invoke(this, null)!; }
+            catch (TargetInvocationException ex) when (ex.InnerException != null)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
+                throw;
+            }
+        }
+
+        private SystemHandle CreateSystemFromType<T>() where T : struct, ISystem
+        {
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+                throw new ArgumentException("Expected an unmanaged ISystem type.");
+            _runtime->CompleteAllJobs();
+            return CreateSystemEntry<T>();
+        }
+
         private SystemHandle CreateSystemEntry<T>() where T : struct, ISystem
         {
             var entry = new UnmanagedSystemEntry<T>
@@ -887,32 +920,57 @@ namespace Unity.Entities
 
     public static class DefaultWorldInitialization
     {
+        private static bool IsUnmanagedRegistration<T>() where T : struct => !RuntimeHelpers.IsReferenceOrContainsReferences<T>();
+
+        internal static void ValidateRegisteredSystemType(Type t)
+        {
+            ArgumentNullException.ThrowIfNull(t);
+            if (!t.IsConstructedGenericType || t.ContainsGenericParameters || !t.IsValueType || t.IsByRefLike || !typeof(ISystem).IsAssignableFrom(t))
+                throw new ArgumentException($"{t}: RegisterGenericSystemType requires a closed unmanaged ISystem.");
+            var probe = typeof(DefaultWorldInitialization).GetMethod(nameof(IsUnmanagedRegistration), BindingFlags.NonPublic | BindingFlags.Static)!;
+            if (!(bool)probe.MakeGenericMethod(t).Invoke(null, null)!)
+                throw new ArgumentException($"{t}: RegisterGenericSystemType requires an unmanaged ISystem.");
+        }
+
         public static NativeList<SystemTypeIndex> GetAllSystemTypeIndices(WorldSystemFilterFlags filterFlags, bool requireExecuteAlways = false)
         {
             var list = new NativeList<SystemTypeIndex>(32, Allocator.Temp);
-            foreach (Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
+            var seen = new HashSet<Type>();
+            void AddCandidate(Type t)
             {
-                Type[] types;
-                try { types = asm.GetTypes(); }
-                catch (ReflectionTypeLoadException ex)
-                {
-                    var nonNull = new List<Type>(ex.Types.Length);
-                    for (int k = 0; k < ex.Types.Length; k++) if (ex.Types[k] != null) nonNull.Add(ex.Types[k]!);
-                    types = nonNull.ToArray();
-                }
-                foreach (Type t in types)
-                {
-                    if (t == null || t.IsAbstract || t.ContainsGenericParameters) continue;
-                    if (t.GetCustomAttribute<DisableAutoCreationAttribute>() != null) continue;
-                    bool isSys = t.IsValueType && typeof(ISystem).IsAssignableFrom(t);
-                    bool isGrp = t.IsClass && typeof(ComponentSystemGroup).IsAssignableFrom(t);
-                    if (!isSys && !isGrp) continue;
-                    var filter = t.GetCustomAttribute<WorldSystemFilterAttribute>();
-                    if (filter != null && (filter.FilterFlags & filterFlags) == 0) continue;
-                    list.Add(TypeManager.GetSystemTypeIndex(t));
-                }
+                if (t == null || t.IsAbstract || t.ContainsGenericParameters) return;
+                if (t.GetCustomAttribute<DisableAutoCreationAttribute>() != null) return;
+                bool isSys = t.IsValueType && typeof(ISystem).IsAssignableFrom(t);
+                bool isGrp = t.IsClass && typeof(ComponentSystemGroup).IsAssignableFrom(t);
+                if (!isSys && !isGrp) return;
+                var filter = t.GetCustomAttribute<WorldSystemFilterAttribute>();
+                if (filter != null && (filter.FilterFlags & filterFlags) == 0) return;
+                if (seen.Add(t)) list.Add(TypeManager.GetSystemTypeIndex(t));
             }
-            return list;
+            try
+            {
+                foreach (Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    Type[] types;
+                    try { types = asm.GetTypes(); }
+                    catch (ReflectionTypeLoadException ex)
+                    {
+                        var nonNull = new List<Type>(ex.Types.Length);
+                        for (int k = 0; k < ex.Types.Length; k++) if (ex.Types[k] != null) nonNull.Add(ex.Types[k]!);
+                        types = nonNull.ToArray();
+                    }
+                    foreach (Type t in types) AddCandidate(t);
+                    foreach (var declaration in asm.GetCustomAttributes<RegisterGenericSystemTypeAttribute>())
+                    {
+                        var t = declaration.ConcreteType;
+                        ValidateRegisteredSystemType(t);
+                        TypeManager.GetSystemTypeIndex(t);
+                        if (t.Assembly.GetCustomAttribute<DisableAutoCreationAttribute>() == null) AddCandidate(t);
+                    }
+                }
+                return list;
+            }
+            catch { list.Dispose(); throw; }
         }
 
         public static void AddSystemsToRootLevelSystemGroups(World world, IReadOnlyList<Type> systemTypes)

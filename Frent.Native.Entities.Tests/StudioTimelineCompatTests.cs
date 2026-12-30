@@ -26,6 +26,31 @@ public unsafe class StudioTimelineCompatTests
         public void OnUpdate(ref SystemState state) => Updated++;
     }
 
+    [DisableAutoCreation]
+    public struct ManagedReferenceSystem : global::Unity.Entities.ISystem { public object? Reference; }
+
+    [Test]
+    public void RuntimeTypeCreatesDistinctSystemsAndRejectsInvalidTypes()
+    {
+        using var world = new World("runtime-type");
+        var a = world.CreateSystem(typeof(CounterSystem));
+        var b = world.CreateSystem(typeof(CounterSystem));
+        Assert.That(a, Is.Not.EqualTo(b));
+        Assert.That(world.GetExistingSystem<CounterSystem>(), Is.EqualTo(a));
+        Assert.That(world.GetOrCreateSystem<CounterSystem>(), Is.EqualTo(a));
+        Assert.That(world.Unmanaged.GetUnsafeSystemRef<CounterSystem>(a).Created, Is.EqualTo(1));
+        Assert.That(world.Unmanaged.GetUnsafeSystemRef<CounterSystem>(b).Created, Is.EqualTo(1));
+        a.Update(world.Unmanaged);
+        Assert.That(world.Unmanaged.GetUnsafeSystemRef<CounterSystem>(a).Updated, Is.EqualTo(1));
+        Assert.That(world.Unmanaged.GetUnsafeSystemRef<CounterSystem>(b).Updated, Is.Zero);
+        Assert.Throws<ArgumentNullException>(() => world.CreateSystem(null!));
+        Assert.Throws<ArgumentException>(() => world.CreateSystem(typeof(string)));
+        Assert.Throws<ArgumentException>(() => world.CreateSystem(typeof(ManagedReferenceSystem)));
+        Assert.Throws<ArgumentException>(() => world.CreateSystem(typeof(Data)));
+        world.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => world.CreateSystem(typeof(CounterSystem)));
+    }
+
     [Test]
     public void BufferTypeIndexUsesActualRegistry()
     {
