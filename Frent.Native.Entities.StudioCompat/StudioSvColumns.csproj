@@ -14,15 +14,21 @@
     <ProjectReference Include="../Frent.Native.Entities.Generator/Frent.Native.Entities.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
   <PropertyGroup>
-    <SvColumnsDir>$(StudioLibsRoot)/sv/packages/com.sv.columns/Runtime/Columns</SvColumnsDir>
-    <SvColumnsEntitiesDir>$(StudioLibsRoot)/sv/packages/com.sv.columns.entities/Runtime</SvColumnsEntitiesDir>
+    <SvColumnsLayout Condition="'$(SvColumnsLayout)' == ''">legacy</SvColumnsLayout>
+    <SvColumnsDir Condition="'$(SvColumnsLayout)' == 'legacy'">$(StudioLibsRoot)/sv/packages/com.sv.columns/Runtime/Columns</SvColumnsDir>
+    <SvColumnsEntitiesDir Condition="'$(SvColumnsLayout)' == 'legacy'">$(StudioLibsRoot)/sv/packages/com.sv.columns.entities/Runtime</SvColumnsEntitiesDir>
+    <SvColumnsDir Condition="'$(SvColumnsLayout)' == 'asmdef'">$(StudioLibsRoot)/sv/packages/com.sv.columns/Sv.Columns</SvColumnsDir>
+    <SvColumnsEntitiesDir Condition="'$(SvColumnsLayout)' == 'asmdef'">$(StudioLibsRoot)/sv/packages/com.sv.columns.entities/Sv.Columns.Entities</SvColumnsEntitiesDir>
   </PropertyGroup>
-  <ItemGroup>
+  <ItemGroup Condition="'$(SvColumnsLayout)' == 'legacy' Or '$(SvColumnsLayout)' == 'asmdef'">
     <SvColumnsSource Include="$(SvColumnsDir)/**/*.cs" Exclude="$(SvColumnsDir)/**/obj/**/*.cs;$(SvColumnsDir)/**/bin/**/*.cs;$(SvColumnsDir)/**/Editor/**/*.cs;$(SvColumnsDir)/**/Tests/**/*.cs" />
     <SvColumnsEntitiesSource Include="$(SvColumnsEntitiesDir)/**/*.cs" Exclude="$(SvColumnsEntitiesDir)/**/obj/**/*.cs;$(SvColumnsEntitiesDir)/**/bin/**/*.cs;$(SvColumnsEntitiesDir)/**/Editor/**/*.cs;$(SvColumnsEntitiesDir)/**/Tests/**/*.cs" />
     <Compile Include="@(SvColumnsSource);@(SvColumnsEntitiesSource)" />
   </ItemGroup>
-  <Target Name="RequireStudioSvColumns" BeforeTargets="CoreCompile">
-    <Error Condition="!Exists('$(SvColumnsDir)/Runtime/ColumnWorld.cs') Or !Exists('$(SvColumnsEntitiesDir)/ColumnsStepSystem.cs') Or !Exists('$(SvColumnsEntitiesDir)/Sv.Columns.Entities.asmdef') Or '@(SvColumnsSource)' == '' Or '@(SvColumnsEntitiesSource)' == ''" Text="Missing pinned SV Columns runtime or ECS sources. Set StudioLibsRoot to the Studio libs directory." />
+  <Target Name="RequireStudioSvColumns" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(SvColumnsLayout)' != 'legacy' And '$(SvColumnsLayout)' != 'asmdef'" Text="Unknown SvColumnsLayout '$(SvColumnsLayout)'; expected legacy or asmdef." />
+    <Error Condition="!Exists('$(SvColumnsDir)/Runtime/ColumnWorld.cs') Or !Exists('$(SvColumnsEntitiesDir)/ColumnsStepSystem.cs') Or !Exists('$(SvColumnsEntitiesDir)/Sv.Columns.Entities.asmdef') Or '@(SvColumnsSource)' == '' Or '@(SvColumnsEntitiesSource)' == ''" Text="Missing pinned SV Columns runtime or ECS sources. Set StudioLibsRoot and SvColumnsLayout (legacy or asmdef) for the exact pin." />
+    <Error Condition="'$(ExpectedSvCoreSources)' != '' And '@(SvColumnsSource->Count())' != '$(ExpectedSvCoreSources)'" Text="Expected $(ExpectedSvCoreSources) SV core runtime sources, found @(SvColumnsSource->Count())." />
+    <Error Condition="'$(ExpectedSvEcsSources)' != '' And '@(SvColumnsEntitiesSource->Count())' != '$(ExpectedSvEcsSources)'" Text="Expected $(ExpectedSvEcsSources) SV ECS runtime sources, found @(SvColumnsEntitiesSource->Count())." />
   </Target>
 </Project>
