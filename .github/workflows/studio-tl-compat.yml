@@ -193,7 +193,7 @@ jobs:
   motion-runtime:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    name: Motion runtime (Bond accepted, managed only)
+    name: Motion runtime (accepted upstream TL + Motion, managed only)
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -201,7 +201,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: IAFahim/tl
-          ref: fb42b4e9394d131dad67713746e15cb743c6725f
+          ref: 7ec86928f13eb8be909e7eb5cfeb617b224ec988
           path: studio-libs/tl
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -215,11 +215,11 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Verify both exact pins and extract managed-only companion
         run: |
-          test "$(git -C studio-libs/tl rev-parse HEAD)" = fb42b4e9394d131dad67713746e15cb743c6725f
+          test "$(git -C studio-libs/tl rev-parse HEAD)" = 7ec86928f13eb8be909e7eb5cfeb617b224ec988
           test "$(git -C studio-libs/tl.motion rev-parse HEAD)" = 6edbc1fb60aba06f270fcc272fac5a6cd4c21091
-          test "$(git hash-object studio-libs/tl/unity/com.tl.unity/Tl.Unity/Tl.Gen.Unity.dll)" = a2bcf722f36b62f1629d193a8a3d7ae0265de484
+          test "$(git hash-object studio-libs/tl/unity/com.tl.unity/Tl.Unity/Tl.Gen.Unity.dll)" = 24145557c894264b491b9be0a68e8cab5feb277a
           python3 Frent.Native.Entities.StudioMotion.Tests/extract_fixture.py studio-libs/tl.motion "$RUNNER_TEMP/MotionStandaloneManagedProbe.cs"
-      - name: Build exact product and tests (known upstream generator warning visible)
+      - name: Build exact product and tests (strict warnings-as-errors)
         env:
           DOTNET_CLI_UI_LANGUAGE: en-US
         shell: bash
@@ -227,9 +227,7 @@ jobs:
           set -euo pipefail
           project=Frent.Native.Entities.StudioMotion.Tests/MotionTests.csproj
           props=(-p:StudioLibsRoot="$GITHUB_WORKSPACE/studio-libs" -p:MotionCompanion="$RUNNER_TEMP/MotionStandaloneManagedProbe.cs")
-          # The raw upstream analyzer still emits a single CS0649. All other
-          # warnings are errors, and verify_run rejects any additional CS0649.
-          dotnet build "$project" -c Release -warnaserror -warnnotaserror:CS0649 \
+          dotnet build "$project" -c Release -warnaserror \
             --artifacts-path "$RUNNER_TEMP/motion-artifacts" "${props[@]}" \
             2>&1 | tee "$RUNNER_TEMP/motion-build.log"
           python3 Frent.Native.Entities.StudioMotion.Tests/verify_run.py build "$RUNNER_TEMP/motion-build.log"

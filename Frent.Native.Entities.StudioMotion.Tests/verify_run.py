@@ -14,17 +14,15 @@ if len(sys.argv) != 3 or sys.argv[1] not in ('build', 'trx'):
     raise SystemExit('usage: verify_run.py build|trx PATH')
 mode, path = sys.argv[1], pathlib.Path(sys.argv[2])
 if mode == 'build':
-    # This exact raw, accepted upstream analyzer emits CS0649 for the generated
-    # AutoFused.Skip field. Nothing else may use the warning exception.
     log = path.read_text()
-    warnings = [line for line in log.splitlines()
-                if re.search(r'\bwarning(?: [A-Z]+\d+)?\s*:', line)]
-    known = re.compile(r'TlUnity\.AutoFused\.g\.cs\(12,14\): warning CS0649: Field \'TimelineJobs\.Fused\.Skip\' is never assigned to, and will always have its default value 0 \[.*MotionProduct\.csproj\]$')
-    require(bool(warnings) and all(known.search(line.strip()) for line in warnings),
-            f'Missing known diagnostic, or unexpected warning: {warnings}')
-    require(re.findall(r'(?m)^\s*(\d+) Warning\(s\)\s*$', log)[-1:] == ['1'],
-            'Expected exactly one build warning in the fresh accepted-pin Motion build')
-    print('Known upstream raw-generator CS0649 is visible; no other warning accepted.')
+    diagnostics = [line for line in log.splitlines()
+                   if re.search(r'\b(?:warning|error)(?: [A-Z]+\d+)?\s*:', line)]
+    require(not diagnostics, f'Unexpected build diagnostics: {diagnostics}')
+    require(re.findall(r'(?m)^\s*(\d+) Warning\(s\)\s*$', log)[-1:] == ['0'],
+            'Expected zero warnings in the accepted-pin Motion build')
+    require(re.findall(r'(?m)^\s*(\d+) Error\(s\)\s*$', log)[-1:] == ['0'],
+            'Expected zero errors in the accepted-pin Motion build')
+    print('Exact accepted upstream Motion/TL build: zero warnings and errors.')
 else:
     root = ET.parse(path).getroot()
     cases = root.findall('.//{*}UnitTestResult')
