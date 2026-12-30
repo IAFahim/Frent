@@ -128,3 +128,119 @@ jobs:
           assert len(cases) == 2 and all(x.get('outcome') == 'Passed' for x in cases)
           assert {x.get('testName') for x in cases} == {'BurstAttacksAndReadsMatchTheClassicWorld','TheHealthReadCopiesTheDeadEventLikeTheClassicWorld'}
           PYTEST
+
+  bond-lowhealth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    name: Bond SV-to-Timeline (bond-accepted)
+    env:
+      BOND_PIN: 817f62fc0e2b266b90d1a8bf24e2449c597b48f7
+      SV_PIN: e311892959449399dcb2b53166bc37576bc44616
+      TL_PIN: fb42b4e9394d131dad67713746e15cb743c6725f
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: IAFahim/bond
+          ref: ${{ env.BOND_PIN }}
+          path: studio-libs/bond
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: IAFahim/sv
+          ref: ${{ env.SV_PIN }}
+          path: studio-libs/sv
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: IAFahim/tl
+          ref: ${{ env.TL_PIN }}
+          path: studio-libs/tl
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify exact locked Bond, SV and TL revisions
+        run: |
+          test "$(git -C studio-libs/bond rev-parse HEAD)" = "$BOND_PIN"
+          test "$(git -C studio-libs/sv rev-parse HEAD)" = "$SV_PIN"
+          test "$(git -C studio-libs/tl rev-parse HEAD)" = "$TL_PIN"
+          test "$(awk '$1 == "sv" { print $3 }' studio-libs/bond/eng/siblings.lock)" = "$SV_PIN"
+          test "$(awk '$1 == "tl" { print $3 }' studio-libs/bond/eng/siblings.lock)" = "$TL_PIN"
+      - name: Run actual SV-to-Bond-to-Timeline ECS reaction and replay
+        run: |
+          dotnet test Frent.Native.Entities.StudioBondTl.Tests/StudioBondTl.Tests.csproj -c Release -warnaserror \
+            --artifacts-path "$RUNNER_TEMP/frent-bond-lowhealth" \
+            -p:StudioLibsRoot="$GITHUB_WORKSPACE/studio-libs" -p:StudioBondLayout=asmdef -p:ExpectedBondCoreSources=13 \
+            --logger "trx;LogFileName=bond-lowhealth.trx" \
+            --results-directory "$RUNNER_TEMP/frent-bond-lowhealth-results" \
+            -- RunConfiguration.TreatNoTestsAsError=true
+      - name: Require the complete named combined runtime test
+        run: |
+          python3 - <<'PYTEST'
+          import os, pathlib, xml.etree.ElementTree as ET
+          root = ET.parse(pathlib.Path(os.environ['RUNNER_TEMP'])/'frent-bond-lowhealth-results/bond-lowhealth.trx').getroot()
+          counters = root.find('.//{*}Counters')
+          cases = root.findall('.//{*}UnitTestResult')
+          assert counters is not None
+          assert all(counters.get(k) == v for k, v in {'total':'1','executed':'1','passed':'1','failed':'0','notExecuted':'0'}.items()), counters.attrib
+          assert len(cases) == 1 and cases[0].get('outcome') == 'Passed'
+          assert cases[0].get('testName') == 'SvLowHealthEntryRunsNamedFrentTimelineOnlyForAffectedUnit', cases[0].attrib
+          PYTEST
+
+  motion-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    name: Motion runtime (accepted upstream TL + Motion, managed only)
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: IAFahim/tl
+          ref: 7ec86928f13eb8be909e7eb5cfeb617b224ec988
+          path: studio-libs/tl
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: IAFahim/tl.motion
+          ref: 6edbc1fb60aba06f270fcc272fac5a6cd4c21091
+          path: studio-libs/tl.motion
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify both exact pins and extract managed-only companion
+        run: |
+          test "$(git -C studio-libs/tl rev-parse HEAD)" = 7ec86928f13eb8be909e7eb5cfeb617b224ec988
+          test "$(git -C studio-libs/tl.motion rev-parse HEAD)" = 6edbc1fb60aba06f270fcc272fac5a6cd4c21091
+          test "$(git hash-object studio-libs/tl/unity/com.tl.unity/Tl.Unity/Tl.Gen.Unity.dll)" = 24145557c894264b491b9be0a68e8cab5feb277a
+          python3 Frent.Native.Entities.StudioMotion.Tests/extract_fixture.py studio-libs/tl.motion "$RUNNER_TEMP/MotionStandaloneManagedProbe.cs"
+      - name: Build exact product and tests (strict warnings-as-errors)
+        env:
+          DOTNET_CLI_UI_LANGUAGE: en-US
+        shell: bash
+        run: |
+          set -euo pipefail
+          project=Frent.Native.Entities.StudioMotion.Tests/MotionTests.csproj
+          props=(-p:StudioLibsRoot="$GITHUB_WORKSPACE/studio-libs" -p:MotionCompanion="$RUNNER_TEMP/MotionStandaloneManagedProbe.cs")
+          dotnet build "$project" -c Release -warnaserror \
+            --artifacts-path "$RUNNER_TEMP/motion-artifacts" "${props[@]}" \
+            2>&1 | tee "$RUNNER_TEMP/motion-build.log"
+          python3 Frent.Native.Entities.StudioMotion.Tests/verify_run.py build "$RUNNER_TEMP/motion-build.log"
+      - name: Run original timeline test and nine standalone managed job controls
+        run: |
+          project=Frent.Native.Entities.StudioMotion.Tests/MotionTests.csproj
+          props=(-p:StudioLibsRoot="$GITHUB_WORKSPACE/studio-libs" -p:MotionCompanion="$RUNNER_TEMP/MotionStandaloneManagedProbe.cs")
+          # The nine original Burst tests remain compiled and unchanged, but
+          # explicitly require native Unity/Burst and are not selected here.
+          dotnet test "$project" -c Release --no-build --no-restore \
+            --artifacts-path "$RUNNER_TEMP/motion-artifacts" "${props[@]}" \
+            --filter 'FullyQualifiedName=Tl.Pack.Motion.Tests.MotionPackTests.ThreeLoopingObjectsGiveTheDotNetHashAndAllocateNothingWarm|FullyQualifiedName~Tl.Pack.Motion.Tests.MotionStandaloneManagedProbeTests.' \
+            --logger "trx;LogFileName=motion-runtime.trx" \
+            --results-directory "$RUNNER_TEMP/motion-results" \
+            -- RunConfiguration.TreatNoTestsAsError=true
+          python3 Frent.Native.Entities.StudioMotion.Tests/verify_run.py trx "$RUNNER_TEMP/motion-results/motion-runtime.trx"

@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>Tl.Pack.Motion</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <LangVersion>latest</LangVersion>
+    <Nullable>annotations</Nullable>
+    <DefineConstants>$(DefineConstants);TL_PACK_UNITY;TL_ENTITIES;UNITY_7000_0_OR_NEWER</DefineConstants>
+    <StudioLibsRoot Condition="'$(StudioLibsRoot)'==''">$(MSBuildThisFileDirectory)../libs</StudioLibsRoot>
+    <MotionSource>$(StudioLibsRoot)/tl.motion/Tl.Pack.Motion/Motion.cs</MotionSource>
+    <TlUnityAnalyzer>$(StudioLibsRoot)/tl/unity/com.tl.unity/Tl.Unity/Tl.Gen.Unity.dll</TlUnityAnalyzer>
+  </PropertyGroup>
+  <ItemGroup>
+    <MotionRuntimeSource Include="$(MotionSource)" />
+    <Compile Include="@(MotionRuntimeSource)" />
+    <ProjectReference Include="../Frent.Native.Entities.StudioCompat/StudioTl.csproj" />
+    <Analyzer Include="$(TlUnityAnalyzer)" />
+  </ItemGroup>
+  <Target Name="RequirePinnedMotionInputs" BeforeTargets="PrepareForBuild">
+    <Error Condition="!Exists('$(MotionSource)') Or !Exists('$(TlUnityAnalyzer)') Or '@(MotionRuntimeSource->Count())' != '1'" Text="Pinned Motion runtime source and TL Unity analyzer are required." />
+  </Target>
+</Project>
