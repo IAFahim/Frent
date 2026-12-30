@@ -189,3 +189,60 @@ jobs:
           assert len(cases) == 1 and cases[0].get('outcome') == 'Passed'
           assert cases[0].get('testName') == 'SvLowHealthEntryRunsNamedFrentTimelineOnlyForAffectedUnit', cases[0].attrib
           PYTEST
+
+  motion-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    name: Motion runtime (Bond accepted, managed only)
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: IAFahim/tl
+          ref: fb42b4e9394d131dad67713746e15cb743c6725f
+          path: studio-libs/tl
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: IAFahim/tl.motion
+          ref: 6edbc1fb60aba06f270fcc272fac5a6cd4c21091
+          path: studio-libs/tl.motion
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify both exact pins and extract managed-only companion
+        run: |
+          test "$(git -C studio-libs/tl rev-parse HEAD)" = fb42b4e9394d131dad67713746e15cb743c6725f
+          test "$(git -C studio-libs/tl.motion rev-parse HEAD)" = 6edbc1fb60aba06f270fcc272fac5a6cd4c21091
+          test "$(git hash-object studio-libs/tl/unity/com.tl.unity/Tl.Unity/Tl.Gen.Unity.dll)" = a2bcf722f36b62f1629d193a8a3d7ae0265de484
+          python3 Frent.Native.Entities.StudioMotion.Tests/extract_fixture.py studio-libs/tl.motion "$RUNNER_TEMP/MotionStandaloneManagedProbe.cs"
+      - name: Build exact product and tests (known upstream generator warning visible)
+        env:
+          DOTNET_CLI_UI_LANGUAGE: en-US
+        shell: bash
+        run: |
+          set -euo pipefail
+          project=Frent.Native.Entities.StudioMotion.Tests/MotionTests.csproj
+          props=(-p:StudioLibsRoot="$GITHUB_WORKSPACE/studio-libs" -p:MotionCompanion="$RUNNER_TEMP/MotionStandaloneManagedProbe.cs")
+          # The raw upstream analyzer still emits a single CS0649. All other
+          # warnings are errors, and verify_run rejects any additional CS0649.
+          dotnet build "$project" -c Release -warnaserror -warnnotaserror:CS0649 \
+            --artifacts-path "$RUNNER_TEMP/motion-artifacts" "${props[@]}" \
+            2>&1 | tee "$RUNNER_TEMP/motion-build.log"
+          python3 Frent.Native.Entities.StudioMotion.Tests/verify_run.py build "$RUNNER_TEMP/motion-build.log"
+      - name: Run original timeline test and nine standalone managed job controls
+        run: |
+          project=Frent.Native.Entities.StudioMotion.Tests/MotionTests.csproj
+          props=(-p:StudioLibsRoot="$GITHUB_WORKSPACE/studio-libs" -p:MotionCompanion="$RUNNER_TEMP/MotionStandaloneManagedProbe.cs")
+          # The nine original Burst tests remain compiled and unchanged, but
+          # explicitly require native Unity/Burst and are not selected here.
+          dotnet test "$project" -c Release --no-build --no-restore \
+            --artifacts-path "$RUNNER_TEMP/motion-artifacts" "${props[@]}" \
+            --filter 'FullyQualifiedName=Tl.Pack.Motion.Tests.MotionPackTests.ThreeLoopingObjectsGiveTheDotNetHashAndAllocateNothingWarm|FullyQualifiedName~Tl.Pack.Motion.Tests.MotionStandaloneManagedProbeTests.' \
+            --logger "trx;LogFileName=motion-runtime.trx" \
+            --results-directory "$RUNNER_TEMP/motion-results" \
+            -- RunConfiguration.TreatNoTestsAsError=true
+          python3 Frent.Native.Entities.StudioMotion.Tests/verify_run.py trx "$RUNNER_TEMP/motion-results/motion-runtime.trx"

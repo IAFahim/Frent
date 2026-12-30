@@ -410,3 +410,5 @@ dotnet test Frent.Native.Entities.StudioBondTl.Tests/StudioBondTl.Tests.csproj \
   -c Release -warnaserror -p:StudioLibsRoot=/path/to/studio/libs \
   -p:StudioBondLayout=asmdef -p:ExpectedBondCoreSources=13
 ```
+
+Motion's accepted Bond graph (TL `fb42b4e9394d131dad67713746e15cb743c6725f`, Motion `6edbc1fb60aba06f270fcc272fac5a6cd4c21091`) adds its original 600-tick hash and zero-warm-allocation playback test, plus nine separately named standalone managed direct/scheduled job controls from a source-hash-checked companion. The original nine native Burst cases remain unchanged and require actual Unity/Burst; they are not counted in the standalone lane. The raw pinned TL analyzer's known generated `TimelineJobs.Fused.Skip` CS0649 warning remains visible; the Motion lane accepts only that specific upstream warning, not a blanket CS0649 suppression.
