@@ -74,6 +74,27 @@ namespace Unity.Entities
         public EntityQueryBuilder WithAny<T1, T2>() where T1 : unmanaged where T2 : unmanaged
         { _desc.AddAny(ComponentType<T1>.Value); _desc.AddAny(ComponentType<T2>.Value); return this; }
         public EntityQueryBuilder WithAnyRW<T>() where T : unmanaged { _desc.AddAny(ComponentType<T>.Value); return this; }
+        /// <summary>Adds the unique component types from a native list to the existing Any clause.</summary>
+        /// <remarks>Uses the native descriptor's existing matching semantics and 16-unique-type capacity.
+        /// The input is not changed; an invalid or full descriptor is rejected without a partial update.</remarks>
+        public EntityQueryBuilder WithAny<TList>(ref TList types) where TList : INativeList<ComponentType>
+        {
+            var next = _desc;
+            for (int i = 0, count = types.Length; i < count; i++)
+            {
+                var type = types[i].Native;
+                bool present = false;
+                for (int j = 0; j < next.AnyCount; j++)
+                {
+                    if (next.GetAny(j) != type.TypeIndex) continue;
+                    present = true;
+                    break;
+                }
+                if (!present) next.AddAny(type);
+            }
+            _desc = next;
+            return this;
+        }
 
         public EntityQueryBuilder WithNone<T>() where T : unmanaged { _desc.AddNone(ComponentType<T>.Value); return this; }
         public EntityQueryBuilder WithNone<T1, T2>() where T1 : unmanaged where T2 : unmanaged
