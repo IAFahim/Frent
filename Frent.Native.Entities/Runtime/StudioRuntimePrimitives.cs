@@ -596,3 +596,49 @@ namespace UnityEngine
         public override readonly int GetHashCode() => HashCode.Combine(center, extents);
     }
 }
+
+namespace UnityEngine.Scripting
+{
+    // Compatibility metadata for generated Unity package sources; these attributes alone do not configure a .NET trimmer.
+    [AttributeUsage(AttributeTargets.Assembly | AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Enum | AttributeTargets.Constructor | AttributeTargets.Method | AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Event | AttributeTargets.Interface | AttributeTargets.Delegate, Inherited = false)]
+    public class PreserveAttribute : Attribute { }
+
+    [AttributeUsage(AttributeTargets.Assembly)]
+    public class AlwaysLinkAssemblyAttribute : Attribute { }
+}
+
+namespace UnityEngine.Internal
+{
+    /// <summary>Registers generated component types with the actual standalone native type registry.</summary>
+    /// <remarks>Registration is setup-time managed code in a thread-local, nested scope, not Unity Editor or AOT tooling.</remarks>
+    public static class TypeManagerV2
+    {
+        [ThreadStatic] private static RegistrationScope? registration;
+        public sealed class RegistrationScope : IDisposable
+        {
+            internal readonly RegistrationScope? Previous;
+            internal readonly Type Owner;
+            private bool disposed;
+            internal RegistrationScope(Type owner, RegistrationScope? previous) { Owner = owner; Previous = previous; }
+            public void Dispose()
+            {
+                if (disposed) return;
+                if (!ReferenceEquals(registration, this)) throw new InvalidOperationException("Component registration scopes must be disposed in order.");
+                registration = Previous;
+                disposed = true;
+            }
+        }
+        public static RegistrationScope BeginRegistration(RuntimeTypeHandle owner)
+        {
+            var type = Type.GetTypeFromHandle(owner) ?? throw new ArgumentException("Invalid registration owner.", nameof(owner));
+            return registration = new RegistrationScope(type, registration);
+        }
+        public static void RegisterComponentType(RuntimeTypeHandle component)
+        {
+            if (registration == null) throw new InvalidOperationException("BeginRegistration must precede component registration.");
+            var type = Type.GetTypeFromHandle(component) ?? throw new ArgumentException("Invalid component registration.", nameof(component));
+            if (!type.IsValueType || type.IsByRefLike || type.ContainsGenericParameters) throw new ArgumentException("Expected a closed native component type.", nameof(component));
+            Unity.Entities.TypeManager.GetTypeIndex(type);
+        }
+    }
+}

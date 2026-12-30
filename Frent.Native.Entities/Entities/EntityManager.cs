@@ -75,8 +75,15 @@ namespace Unity.Entities
             for (int i = 0; i < entities.Length; i++) NativeWorld.DestroyEntity(entities[i].ToNative());
         }
 
+        private readonly void RequireOwnedQuery(EntityQuery query)
+        {
+            if (!query.IsCreated || query.Runtime != Runtime || query.Native._world != NativeWorld._data)
+                throw new ArgumentException("The query was not created by this world.", nameof(query));
+        }
+
         public readonly void DestroyEntity(EntityQuery query)
         {
+            RequireOwnedQuery(query);
             Runtime->CompleteAllJobs();
             if (query.MultiSlot != 0)
             {
@@ -109,6 +116,7 @@ namespace Unity.Entities
 
         public readonly void AddComponent<T>(EntityQuery query) where T : unmanaged
         {
+            RequireOwnedQuery(query);
             if (query.MultiSlot != 0)
             {
                 using NativeArray<Entity> ents = query.ToEntityArray(Allocator.Temp);
@@ -141,6 +149,7 @@ namespace Unity.Entities
 
         public readonly void RemoveComponent<T>(EntityQuery query) where T : unmanaged
         {
+            RequireOwnedQuery(query);
             if (query.MultiSlot != 0)
             {
                 using NativeArray<Entity> ents = query.ToEntityArray(Allocator.Temp);
@@ -348,6 +357,7 @@ namespace Unity.Entities
 
         public readonly void AddComponent(EntityQuery query, ComponentType componentType)
         {
+            RequireOwnedQuery(query);
             Runtime->CompleteAllJobs();
             if (query.MultiSlot != 0)
             {
@@ -360,6 +370,7 @@ namespace Unity.Entities
 
         public readonly void RemoveComponent(EntityQuery query, ComponentType componentType)
         {
+            RequireOwnedQuery(query);
             Runtime->CompleteAllJobs();
             if (query.MultiSlot != 0)
             {
@@ -372,6 +383,7 @@ namespace Unity.Entities
 
         public readonly void AddComponent(EntityQuery query, in ComponentTypeSet types)
         {
+            RequireOwnedQuery(query);
             Runtime->CompleteAllJobs();
             if (query.MultiSlot != 0)
             {
@@ -387,6 +399,7 @@ namespace Unity.Entities
 
         public readonly void RemoveComponent(EntityQuery query, in ComponentTypeSet types)
         {
+            RequireOwnedQuery(query);
             Runtime->CompleteAllJobs();
             if (query.MultiSlot != 0)
             {
@@ -410,6 +423,7 @@ namespace Unity.Entities
 
         public readonly void MoveEntitiesFrom(out NativeArray<Entity> movedEntities, EntityManager src, EntityQuery query)
         {
+            src.RequireOwnedQuery(query);
             src.Runtime->CompleteAllJobs();
             Runtime->CompleteAllJobs();
             using NativeArray<Entity> srcEntities = query.ToEntityArray(Allocator.Temp);

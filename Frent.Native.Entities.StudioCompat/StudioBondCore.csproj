@@ -13,7 +13,18 @@
     <ProjectReference Include="../Frent.Native.Entities/Frent.Native.Entities.csproj" />
     <ProjectReference Include="../Frent.Native.Entities.Generator/Frent.Native.Entities.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
-  <ItemGroup Condition="Exists('$(StudioLibsRoot)/bond/packages/com.bond.unity/Runtime/Core')">
-    <Compile Include="$(StudioLibsRoot)/bond/packages/com.bond.unity/Runtime/Core/**/*.cs" Exclude="$(StudioLibsRoot)/**/Editor/**;$(StudioLibsRoot)/**/Tests/**" />
+  <PropertyGroup>
+    <StudioBondLayout Condition="'$(StudioBondLayout)' == ''">legacy</StudioBondLayout>
+    <StudioBondCoreDir Condition="'$(StudioBondLayout)' == 'legacy'">$(StudioLibsRoot)/bond/packages/com.bond.unity/Runtime/Core</StudioBondCoreDir>
+    <StudioBondCoreDir Condition="'$(StudioBondLayout)' == 'asmdef'">$(StudioLibsRoot)/bond/packages/com.bond.unity/Bond.Core</StudioBondCoreDir>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(StudioBondLayout)' == 'legacy' Or '$(StudioBondLayout)' == 'asmdef'">
+    <StudioBondCoreSource Include="$(StudioBondCoreDir)/**/*.cs" Exclude="$(StudioBondCoreDir)/**/Editor/**/*.cs;$(StudioBondCoreDir)/**/Tests/**/*.cs;$(StudioBondCoreDir)/**/obj/**/*.cs;$(StudioBondCoreDir)/**/bin/**/*.cs" />
+    <Compile Include="@(StudioBondCoreSource)" />
   </ItemGroup>
+  <Target Name="VerifyStudioBondCore" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(StudioBondLayout)' != 'legacy' And '$(StudioBondLayout)' != 'asmdef'" Text="Unknown StudioBondLayout '$(StudioBondLayout)'." />
+    <Error Condition="!Exists('$(StudioBondCoreDir)/BondLoop.cs') Or !Exists('$(StudioBondCoreDir)/Host/Mem.cs') Or '@(StudioBondCoreSource)' == ''" Text="Missing exact Bond Core runtime sources." />
+    <Error Condition="'$(ExpectedBondCoreSources)' != '' And '@(StudioBondCoreSource->Count())' != '$(ExpectedBondCoreSources)'" Text="Expected $(ExpectedBondCoreSources) Bond Core runtime sources, found @(StudioBondCoreSource->Count())." />
+  </Target>
 </Project>

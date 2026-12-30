@@ -74,6 +74,27 @@ namespace Unity.Entities
         public EntityQueryBuilder WithAny<T1, T2>() where T1 : unmanaged where T2 : unmanaged
         { _desc.AddAny(ComponentType<T1>.Value); _desc.AddAny(ComponentType<T2>.Value); return this; }
         public EntityQueryBuilder WithAnyRW<T>() where T : unmanaged { _desc.AddAny(ComponentType<T>.Value); return this; }
+        /// <summary>Adds the unique component types from a native list to the existing Any clause.</summary>
+        /// <remarks>Uses the native descriptor's existing matching semantics and 16-unique-type capacity.
+        /// The input is not changed; an invalid or full descriptor is rejected without a partial update.</remarks>
+        public EntityQueryBuilder WithAny<TList>(ref TList types) where TList : INativeList<ComponentType>
+        {
+            var next = _desc;
+            for (int i = 0, count = types.Length; i < count; i++)
+            {
+                var type = types[i].Native;
+                bool present = false;
+                for (int j = 0; j < next.AnyCount; j++)
+                {
+                    if (next.GetAny(j) != type.TypeIndex) continue;
+                    present = true;
+                    break;
+                }
+                if (!present) next.AddAny(type);
+            }
+            _desc = next;
+            return this;
+        }
 
         public EntityQueryBuilder WithNone<T>() where T : unmanaged { _desc.AddNone(ComponentType<T>.Value); return this; }
         public EntityQueryBuilder WithNone<T1, T2>() where T1 : unmanaged where T2 : unmanaged
@@ -506,6 +527,101 @@ namespace Unity.Entities
             return arr;
         }
 
+        public readonly void CopyFromComponentDataArray<T>(NativeArray<T> componentDataArray) where T : unmanaged, IComponentData
+        {
+            if (!IsCreated) throw new InvalidOperationException("The query is not created.");
+            RequireCopyFilter(Native);
+            Frent.Native.ComponentType ct = ComponentType<T>.Value;
+            if (ct.Kind != ComponentKind.Component || ct.Size != sizeof(T))
+                throw new InvalidOperationException("The component type has no per-entity data column.");
+
+            if (MultiSlot != 0)
+            {
+                NativeQuery[] all = Runtime->ManagedWorld.GetMultiQuery(MultiSlot);
+                if (Native._query != all[0]._query)
+                    throw new NotSupportedException("Filters changed on a multi-query handle are not supported by component array copy.");
+                bool required = true;
+                for (int i = 0; i < all.Length; i++)
+                {
+                    RequireCopyFilter(all[i]);
+                    required &= CopyTypeRequired(all[i].Desc, ct.TypeIndex);
+                }
+                CompleteDependency();
+                using NativeArray<Entity> entities = ToEntityArray(Allocator.Temp);
+                RequireCopyLength(componentDataArray, entities.Length);
+                NativeWorld world = Native.World;
+                if (!required)
+                    for (int i = 0; i < entities.Length; i++)
+                        if (!world.HasComponent<T>(entities[i].ToNative()))
+                            throw new InvalidOperationException("A matching entity lacks the component type.");
+                for (int i = 0; i < entities.Length; i++)
+                {
+                    T value = componentDataArray[i];
+                    world.SetComponent(entities[i].ToNative(), in value);
+                }
+                return;
+            }
+
+            CompleteDependency();
+            NativeQuery eff = EffectiveNative;
+            bool typeRequired = CopyTypeRequired(eff.Desc, ct.TypeIndex);
+            RequireCopyLength(componentDataArray, eff.CalculateEntityCount());
+            if (componentDataArray.Length == 0) return;
+            var mask = stackalloc ulong[ChunkView.EnabledMaskWords];
+            if (!typeRequired)
+            {
+                ChunkIterator check = eff.GetChunkIterator();
+                while (check.MoveNext())
+                {
+                    ChunkView ch = check.Current;
+                    if (ch.Has(ct)) continue;
+                    if (!ch.GetEnabledMask(mask) || EnableOps.CountMask(mask, ch.Count) != 0)
+                        throw new InvalidOperationException("A matching entity lacks the component type.");
+                }
+            }
+
+            T* src = (T*)componentDataArray._buffer;
+            uint version = eff.World.GlobalVersion;
+            int k = 0;
+            ChunkIterator it = eff.GetChunkIterator();
+            while (it.MoveNext())
+            {
+                ChunkView ch = it.Current;
+                var rows = new Frent.Native.ChunkEntityEnumerator(ch.GetEnabledMask(mask), mask, ch.Count);
+                int before = k;
+                T* dst = ch.GetComponents<T>(ct);
+                while (rows.NextRun(out int start, out int end))
+                {
+                    int count = end - start;
+                    long bytes = (long)count * sizeof(T);
+                    Buffer.MemoryCopy(src + k, dst + start, bytes, bytes);
+                    k += count;
+                }
+                if (k != before) ch.MarkChanged(ct, version);
+            }
+        }
+
+        private static void RequireCopyFilter(NativeQuery query)
+        {
+            if (query._query->OrderFilter != 0 && !query.HasChangeFilter)
+                throw new NotSupportedException("Order-only filters are not supported by component array copy.");
+        }
+
+        private static bool CopyTypeRequired(QueryDesc desc, int type)
+        {
+            for (int i = 0; i < desc.AllCount; i++) if (desc.GetAll(i) == type) return true;
+            for (int i = 0; i < desc.PresentCount; i++) if (desc.GetPresent(i) == type) return true;
+            for (int i = 0; i < desc.DisabledCount; i++) if (desc.GetDisabled(i) == type) return true;
+            for (int i = 0; i < desc.AnyCount; i++) if (desc.GetAny(i) == type) return desc.AnyCount == 1;
+            throw new InvalidOperationException("The component type is not part of the query.");
+        }
+
+        private static void RequireCopyLength<T>(NativeArray<T> componentDataArray, int count) where T : unmanaged
+        {
+            if (!componentDataArray.IsCreated || componentDataArray.Length != count)
+                throw new ArgumentException("The array must be created and have one element per matching entity.", nameof(componentDataArray));
+        }
+
         public readonly NativeArray<ArchetypeChunk> ToArchetypeChunkArray(Allocator allocator)
         {
             if (MultiSlot != 0)
@@ -596,21 +712,145 @@ namespace Unity.Entities
             return list;
         }
 
-        public readonly bool HasSingleton<T>() where T : unmanaged, IComponentData => Native.HasSingleton();
-        public readonly Entity GetSingletonEntity() => Entity.FromNative(Native.GetSingletonEntity());
+        public readonly bool HasSingleton<T>() where T : unmanaged, IComponentData
+        {
+            if (MultiSlot != 0)
+            {
+                NativeQuery[]? queries = GetUnfilteredMultiSingletonQueries();
+                if (queries != null && EveryClauseRequiresSingletonType<T>(queries))
+                    return TryGetMultiSingletonEntity(queries, out _);
+            }
+            return Native.HasSingleton();
+        }
+
+        private static bool EveryClauseRequiresSingletonType<T>(NativeQuery[] queries, bool requireNonzeroData = false) where T : unmanaged, IComponentData
+        {
+            QueryDesc first = queries[0].Desc;
+            int typeIndex = 0;
+            for (int i = 0; i < first.AllCount; i++)
+            {
+                int index = first.GetAll(i);
+                if (Frent.Native.ComponentType.GetManagedType(index) != typeof(T)) continue;
+                var type = Frent.Native.TypeRegistry.Get(index);
+                if (!type.IsValid || type.Kind != ComponentKind.Component || type.IsEnableable || (requireNonzeroData && type.Size == 0)) return false;
+                typeIndex = index;
+                break;
+            }
+            if (typeIndex == 0) return false;
+            for (int i = 1; i < queries.Length; i++)
+            {
+                QueryDesc desc = queries[i].Desc;
+                bool found = false;
+                for (int j = 0; j < desc.AllCount; j++)
+                {
+                    if (desc.GetAll(j) != typeIndex) continue;
+                    found = true;
+                    break;
+                }
+                if (!found) return false;
+            }
+            return true;
+        }
+
+        public readonly Entity GetSingletonEntity()
+        {
+            if (MultiSlot != 0)
+            {
+                NativeQuery[]? queries = GetUnfilteredMultiSingletonQueries();
+                if (queries != null)
+                {
+                    if (TryGetMultiSingletonEntity(queries, out Entity entity)) return entity;
+                    throw new InvalidOperationException("Singleton access requires the query to match exactly one entity.");
+                }
+            }
+            return Entity.FromNative(Native.GetSingletonEntity());
+        }
+
         public readonly bool TryGetSingletonEntity(out Entity entity)
         {
+            if (MultiSlot != 0)
+            {
+                NativeQuery[]? queries = GetUnfilteredMultiSingletonQueries();
+                if (queries != null) return TryGetMultiSingletonEntity(queries, out entity);
+            }
             bool ok = Native.TryGetSingletonEntity(out Frent.Native.Entity ne);
             entity = Entity.FromNative(ne);
             return ok;
         }
-        public readonly T GetSingleton<T>() where T : unmanaged, IComponentData => Native.GetSingleton<T>();
+
+        private readonly NativeQuery[]? GetUnfilteredMultiSingletonQueries()
+        {
+            if (HasFilter()) return null;
+            NativeQuery[] queries = Runtime->ManagedWorld.GetMultiQuery(MultiSlot);
+            foreach (NativeQuery query in queries)
+                if (new EntityQuery(query, Runtime).HasFilter()) return null;
+            return queries;
+        }
+
+        private static bool TryGetMultiSingletonEntity(NativeQuery[] queries, out Entity entity)
+        {
+            entity = Entity.Null;
+            Entity selected = Entity.Null;
+            bool found = false;
+            foreach (NativeQuery query in queries)
+            {
+                var matches = query.Entities.GetEnumerator();
+                if (!matches.MoveNext()) continue;
+                Entity current = Entity.FromNative(matches.Current);
+                if (matches.MoveNext() || (found && current != selected)) return false;
+                selected = current;
+                found = true;
+            }
+            entity = selected;
+            return found;
+        }
+        private readonly bool TryGetMultiSingletonValue<T>(NativeQuery[] queries, out T value, out bool singleton) where T : unmanaged, IComponentData
+        {
+            bool first = Native.TryGetSingleton<T>(out T firstValue);
+            singleton = TryGetMultiSingletonEntity(queries, out Entity entity);
+            if (!singleton)
+            {
+                value = default;
+                return false;
+            }
+            if (first)
+            {
+                value = firstValue;
+                return true;
+            }
+            return Native.World.TryGetComponent<T>(entity.ToNative(), out value);
+        }
+
+        public readonly T GetSingleton<T>() where T : unmanaged, IComponentData
+        {
+            if (MultiSlot != 0)
+            {
+                NativeQuery[]? queries = GetUnfilteredMultiSingletonQueries();
+                if (queries != null && EveryClauseRequiresSingletonType<T>(queries, requireNonzeroData: true))
+                {
+                    if (TryGetMultiSingletonValue<T>(queries, out T value, out bool singleton)) return value;
+                    if (!singleton)
+                        throw new InvalidOperationException("Singleton access requires the query to match exactly one entity.");
+                    throw new InvalidOperationException("The singleton entity does not have the requested component.");
+                }
+            }
+            return Native.GetSingleton<T>();
+        }
         public readonly RefRW<T> GetSingletonRW<T>() where T : unmanaged, IComponentData
         {
             ref T r = ref Native.GetSingletonRW<T>();
             return new RefRW<T>((T*)Unsafe.AsPointer(ref r));
         }
-        public readonly bool TryGetSingleton<T>(out T value) where T : unmanaged, IComponentData => Native.TryGetSingleton(out value);
+        public readonly bool TryGetSingleton<T>(out T value) where T : unmanaged, IComponentData
+        {
+            if (MultiSlot != 0)
+            {
+                NativeQuery[]? queries = GetUnfilteredMultiSingletonQueries();
+                if (queries != null && EveryClauseRequiresSingletonType<T>(queries, requireNonzeroData: true))
+                    return TryGetMultiSingletonValue<T>(queries, out value, out _);
+            }
+            return Native.TryGetSingleton(out value);
+        }
         public readonly bool TryGetSingletonRW<T>(out RefRW<T> value) where T : unmanaged, IComponentData
         {
             if (Native.TryGetSingletonEntity(out Frent.Native.Entity ne))
