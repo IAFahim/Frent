@@ -139,7 +139,8 @@ namespace Frent.Native
         /// Destroys every entity matching <paramref name="query"/> without moving any component data. Archetypes with
         /// cleanup components move to their cleanup archetype in bulk instead (see <see cref="DestroyEntity"/>).
         /// </summary>
-        public readonly void DestroyEntities(NativeQuery query) => query.DestroyAll();
+        public readonly void DestroyEntities(NativeQuery query)
+            => WorldOps.DestroyForQuery(_data, QueryOf(query), query._changeVersion);
 
         // ------------------------------------------------------------------ bulk structural changes by query
 
