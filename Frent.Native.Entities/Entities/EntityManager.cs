@@ -232,7 +232,7 @@ namespace Unity.Entities
         public readonly DynamicBuffer<T> GetBuffer<T>(Entity entity, bool isReadOnly = false) where T : unmanaged, IBufferElementData
         {
             Runtime->CompleteAllJobs();
-            return new DynamicBuffer<T>(NativeWorld.GetBuffer<T>(entity.ToNative()));
+            return new DynamicBuffer<T>(NativeWorld.GetBufferLookup<T>(isReadOnly)[entity.ToNative()]);
         }
 
         public readonly T GetChunkComponentData<T>(Entity entity) where T : unmanaged, IComponentData
