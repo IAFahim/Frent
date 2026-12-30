@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>Tl.Unity.Tests</AssemblyName>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <StudioLibsRoot Condition="'$(StudioLibsRoot)' == ''">/home/i/GitHub/studio-new/libs</StudioLibsRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Frent.Native.Entities.StudioCompat/StudioTl.csproj" />
+    <Compile Include="$(StudioLibsRoot)/tl/unity/com.tl.unity/Tl.Unity.Tests/KindFreeStepTests.cs" />
+    <Compile Include="$(StudioLibsRoot)/tl/unity/com.tl.unity/Tl.Unity.Tests/TimelineSnapshotTests.cs" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageReference Include="NUnit" Version="3.14.0" />
+    <PackageReference Include="NUnit3TestAdapter" Version="4.5.0" />
+  </ItemGroup>
+  <Target Name="RequirePinnedTestSource" BeforeTargets="CoreCompile">
+    <Error Condition="!Exists('$(StudioLibsRoot)/tl/unity/com.tl.unity/Tl.Unity.Tests/KindFreeStepTests.cs') Or !Exists('$(StudioLibsRoot)/tl/unity/com.tl.unity/Tl.Unity.Tests/TimelineSnapshotTests.cs')" Text="Pinned TL ECS test source missing. Set StudioLibsRoot to the Studio libs directory." />
+  </Target>
+</Project>

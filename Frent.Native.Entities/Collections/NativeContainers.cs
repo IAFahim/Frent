@@ -23,42 +23,30 @@ namespace Unity.Collections
 
     public unsafe struct NativeList<T> : IDisposable, INativeList<T> where T : unmanaged
     {
-        internal struct Header
-        {
-            public T* Ptr;
-            public int Length;
-            public int Capacity;
-            public Allocator Allocator;
-        }
-
-        internal Header* _data;
+        internal UnsafeList<T>* _data;
 
         public NativeList(Allocator allocator) : this(4, allocator) { }
 
         public NativeList(int initialCapacity, Allocator allocator)
         {
             if (initialCapacity < 0) throw new ArgumentOutOfRangeException(nameof(initialCapacity));
-            _data = (Header*)UnsafeUtility.Malloc(sizeof(Header), 16, allocator);
-            _data->Capacity = initialCapacity < 4 ? 4 : initialCapacity;
-            _data->Length = 0;
-            _data->Allocator = allocator;
-            _data->Ptr = (T*)UnsafeUtility.Malloc((long)_data->Capacity * sizeof(T), 16, allocator);
+            _data = UnsafeList<T>.Create(Math.Max(4, initialCapacity), allocator);
         }
 
         public readonly bool IsCreated => _data != null;
-        public readonly bool IsEmpty => _data == null || _data->Length == 0;
+        public readonly bool IsEmpty => _data == null || _data->m_length == 0;
 
         public readonly int Length
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => _data->Length;
+            get => _data->m_length;
             set => ResizeUninitialized(value);
         }
 
         public readonly int Capacity
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => _data->Capacity;
+            get => _data->m_capacity;
             set => EnsureCapacity(value);
         }
 
@@ -76,77 +64,77 @@ namespace Unity.Collections
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public readonly void Add(in T value)
         {
-            Header* d = _data;
-            if (d->Length == d->Capacity) EnsureCapacity(d->Capacity * 2);
-            d->Ptr[d->Length++] = value;
+            UnsafeList<T>* d = _data;
+            if (d->m_length == d->m_capacity) EnsureCapacity(d->m_capacity == 0 ? 4 : d->m_capacity * 2);
+            d->Ptr[d->m_length++] = value;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public readonly void AddNoResize(T value)
         {
-            Header* d = _data;
-            d->Ptr[d->Length++] = value;
+            UnsafeList<T>* d = _data;
+            d->Ptr[d->m_length++] = value;
         }
 
         public readonly void AddRange(void* ptr, int count)
         {
             if (count <= 0) return;
-            Header* d = _data;
-            EnsureCapacity(d->Length + count);
-            UnsafeUtility.MemCpy(d->Ptr + d->Length, ptr, (long)count * sizeof(T));
-            d->Length += count;
+            UnsafeList<T>* d = _data;
+            EnsureCapacity(d->m_length + count);
+            UnsafeUtility.MemCpy(d->Ptr + d->m_length, ptr, (long)count * sizeof(T));
+            d->m_length += count;
         }
 
         public readonly void AddRange(NativeArray<T> array) => AddRange(array._buffer, array._length);
 
         public readonly void RemoveAt(int index)
         {
-            Header* d = _data;
-            int tail = d->Length - index - 1;
+            UnsafeList<T>* d = _data;
+            int tail = d->m_length - index - 1;
             if (tail > 0) UnsafeUtility.MemMove(d->Ptr + index, d->Ptr + index + 1, (long)tail * sizeof(T));
-            d->Length--;
+            d->m_length--;
         }
 
         public readonly void RemoveAtSwapBack(int index)
         {
-            Header* d = _data;
-            int last = --d->Length;
+            UnsafeList<T>* d = _data;
+            int last = --d->m_length;
             if (index < last) d->Ptr[index] = d->Ptr[last];
         }
 
-        public readonly void Clear() => _data->Length = 0;
+        public readonly void Clear() => _data->m_length = 0;
 
         public readonly void EnsureCapacity(int minCapacity)
         {
-            Header* d = _data;
-            if (minCapacity <= d->Capacity) return;
-            int next = d->Capacity == 0 ? 4 : d->Capacity;
+            UnsafeList<T>* d = _data;
+            if (minCapacity <= d->m_capacity) return;
+            int next = d->m_capacity == 0 ? 4 : d->m_capacity;
             while (next < minCapacity) next *= 2;
-            T* mem = (T*)UnsafeUtility.Malloc((long)next * sizeof(T), 16, d->Allocator);
-            if (d->Length > 0) UnsafeUtility.MemCpy(mem, d->Ptr, (long)d->Length * sizeof(T));
-            UnsafeUtility.Free(d->Ptr, d->Allocator);
+            T* mem = (T*)UnsafeUtility.Malloc((long)next * sizeof(T), 16, d->Manager);
+            if (d->m_length > 0) UnsafeUtility.MemCpy(mem, d->Ptr, (long)d->m_length * sizeof(T));
+            UnsafeUtility.Free(d->Ptr, d->Manager);
             d->Ptr = mem;
-            d->Capacity = next;
+            d->m_capacity = next;
         }
 
         public readonly void ResizeUninitialized(int length)
         {
             EnsureCapacity(length);
-            _data->Length = length;
+            _data->m_length = length;
         }
 
         public readonly void Resize(int length, NativeArrayOptions options)
         {
-            Header* d = _data;
-            int old = d->Length;
+            UnsafeList<T>* d = _data;
+            int old = d->m_length;
             EnsureCapacity(length);
             if (options == NativeArrayOptions.ClearMemory && length > old)
                 UnsafeUtility.MemClear(d->Ptr + old, (long)(length - old) * sizeof(T));
-            d->Length = length;
+            d->m_length = length;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public readonly NativeArray<T> AsArray() => new NativeArray<T>(_data->Ptr, _data->Length, Allocator.None);
+        public readonly NativeArray<T> AsArray() => new NativeArray<T>(_data->Ptr, _data->m_length, Allocator.None);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public readonly NativeArray<T> AsDeferredJobArray() => new NativeArray<T>(_data, -1, Allocator.None);
@@ -157,6 +145,8 @@ namespace Unity.Collections
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public readonly T* GetUnsafeReadOnlyPtr() => _data->Ptr;
 
+        public readonly UnsafeList<T>* GetUnsafeList() => _data;
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public readonly ParallelWriter AsParallelWriter() => new ParallelWriter(_data);
 
@@ -166,17 +156,17 @@ namespace Unity.Collections
         public readonly void InsertRange(int index, int count)
         {
             if (count <= 0) return;
-            Header* d = _data;
-            EnsureCapacity(d->Length + count);
-            int tail = d->Length - index;
+            UnsafeList<T>* d = _data;
+            EnsureCapacity(d->m_length + count);
+            int tail = d->m_length - index;
             if (tail > 0) UnsafeUtility.MemMove(d->Ptr + index + count, d->Ptr + index, (long)tail * sizeof(T));
-            d->Length += count;
+            d->m_length += count;
         }
 
         public void Dispose()
         {
             if (_data == null) return;
-            Allocator a = _data->Allocator;
+            Allocator a = _data->Manager;
             if (_data->Ptr != null) UnsafeUtility.Free(_data->Ptr, a);
             UnsafeUtility.Free(_data, a);
             _data = null;
@@ -185,17 +175,17 @@ namespace Unity.Collections
         public JobHandle Dispose(JobHandle inputDeps)
         {
             if (_data == null) return inputDeps;
-            Header* d = _data;
+            UnsafeList<T>* d = _data;
             _data = null;
             return new DisposeListJob { Data = d }.Schedule(inputDeps);
         }
 
         private struct DisposeListJob : IJob
         {
-            public Header* Data;
+            public UnsafeList<T>* Data;
             public void Execute()
             {
-                Allocator a = Data->Allocator;
+                Allocator a = Data->Manager;
                 if (Data->Ptr != null) UnsafeUtility.Free(Data->Ptr, a);
                 UnsafeUtility.Free(Data, a);
             }
@@ -203,13 +193,13 @@ namespace Unity.Collections
 
         public readonly struct ParallelWriter
         {
-            private readonly Header* _data;
-            internal ParallelWriter(Header* data) => _data = data;
+            private readonly UnsafeList<T>* _data;
+            internal ParallelWriter(UnsafeList<T>* data) => _data = data;
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public void AddNoResize(T value)
             {
-                int idx = Interlocked.Increment(ref _data->Length) - 1;
+                int idx = Interlocked.Increment(ref _data->m_length) - 1;
                 _data->Ptr[idx] = value;
             }
         }

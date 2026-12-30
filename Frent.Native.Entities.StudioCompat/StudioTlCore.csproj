@@ -3,7 +3,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <LangVersion>latest</LangVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <Nullable>disable</Nullable>
+    <Nullable>annotations</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <NoWarn>$(NoWarn);CS0162;CS0219;CS0414;CS0649;CS0169;CS0618;CA1050;CA1416;CA1822;CA2014</NoWarn>
@@ -12,12 +12,19 @@
   <ItemGroup>
     <ProjectReference Include="../Frent.Native.Entities/Frent.Native.Entities.csproj" />
   </ItemGroup>
-  <ItemGroup Condition="Exists('$(StudioLibsRoot)/tl/src/Tl.Core')">
-    <Compile Include="$(StudioLibsRoot)/tl/src/Tl.Core/**/*.cs" Exclude="$(StudioLibsRoot)/**/Editor/**;$(StudioLibsRoot)/**/Tests/**" />
-    <Compile Include="$(StudioLibsRoot)/tl/packs/Force/**/*.cs" Exclude="$(StudioLibsRoot)/**/Editor/**;$(StudioLibsRoot)/**/Tests/**" />
-    <Compile Include="$(StudioLibsRoot)/tl/packs/Influence/**/*.cs" Exclude="$(StudioLibsRoot)/**/Editor/**;$(StudioLibsRoot)/**/Tests/**" />
-    <Compile Include="$(StudioLibsRoot)/tl/packs/Inventory/**/*.cs" Exclude="$(StudioLibsRoot)/**/Editor/**;$(StudioLibsRoot)/**/Tests/**" />
+  <PropertyGroup>
+    <TlCoreDir>$(StudioLibsRoot)/tl/src/Tl.Core</TlCoreDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <TlCoreSource Include="$(TlCoreDir)/**/*.cs" Exclude="$(TlCoreDir)/BurstDiscard.cs;$(TlCoreDir)/**/Editor/**;$(TlCoreDir)/**/Tests/**;$(TlCoreDir)/**/obj/**/*.cs;$(TlCoreDir)/**/bin/**/*.cs" />
+    <Compile Include="@(TlCoreSource)" />
+    <Compile Include="$(StudioLibsRoot)/tl/packs/Force/**/*.cs" Exclude="$(StudioLibsRoot)/**/Editor/**;$(StudioLibsRoot)/**/Tests/**;$(StudioLibsRoot)/**/obj/**/*.cs;$(StudioLibsRoot)/**/bin/**/*.cs" />
+    <Compile Include="$(StudioLibsRoot)/tl/packs/Influence/**/*.cs" Exclude="$(StudioLibsRoot)/**/Editor/**;$(StudioLibsRoot)/**/Tests/**;$(StudioLibsRoot)/**/obj/**/*.cs;$(StudioLibsRoot)/**/bin/**/*.cs" />
+    <Compile Include="$(StudioLibsRoot)/tl/packs/Inventory/**/*.cs" Exclude="$(StudioLibsRoot)/**/Editor/**;$(StudioLibsRoot)/**/Tests/**;$(StudioLibsRoot)/**/obj/**/*.cs;$(StudioLibsRoot)/**/bin/**/*.cs" />
     <Compile Include="$(StudioLibsRoot)/tl/packs/Motion/Tl.Pack.Motion/*.cs" />
-    <Compile Include="$(StudioLibsRoot)/tl/packs/Stats/**/*.cs" Exclude="$(StudioLibsRoot)/**/Editor/**;$(StudioLibsRoot)/**/Tests/**" />
+    <Compile Include="$(StudioLibsRoot)/tl/packs/Stats/**/*.cs" Exclude="$(StudioLibsRoot)/**/Editor/**;$(StudioLibsRoot)/**/Tests/**;$(StudioLibsRoot)/**/obj/**/*.cs;$(StudioLibsRoot)/**/bin/**/*.cs" />
   </ItemGroup>
+  <Target Name="VerifyStudioTlCoreSources" BeforeTargets="CoreCompile">
+    <Error Condition="!Exists('$(TlCoreDir)/Tl.Core.csproj') Or !Exists('$(TlCoreDir)/TimelineWorld.cs') Or !Exists('$(TlCoreDir)/LibraryAssembler.cs') Or !Exists('$(TlCoreDir)/KindStore.cs') Or '@(TlCoreSource)' == ''" Text="Studio TL Core sources were not found at $(TlCoreDir). Set StudioLibsRoot to the pinned Studio libs directory." />
+  </Target>
 </Project>

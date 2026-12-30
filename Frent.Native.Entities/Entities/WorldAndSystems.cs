@@ -343,7 +343,7 @@ namespace Unity.Entities
             => Runtime->ManagedWorld.GetExistingSystem<T>();
 
         public SystemHandle CreateUnmanagedSystem<T>() where T : unmanaged, ISystem
-            => Runtime->ManagedWorld.GetOrCreateSystem<T>();
+            => Runtime->ManagedWorld.CreateSystem<T>();
 
         public SystemHandle GetOrCreateUnmanagedSystem<T>() where T : unmanaged, ISystem
             => Runtime->ManagedWorld.GetOrCreateSystem<T>();
@@ -680,7 +680,7 @@ namespace Unity.Entities
         internal const int EcbBeginPresentation = 6;
         private const int EcbSlotCount = 7;
 
-        private static uint s_nextSeqNo;
+        private static ulong s_nextSeqNo;
         public static World? DefaultGameObjectInjectionWorld { get; set; }
 
         internal WorldRuntime* _runtime;
@@ -729,8 +729,13 @@ namespace Unity.Entities
         public EntityManager EntityManager => new EntityManager(_runtime->World, _runtime);
         public ref TimeData Time => ref _runtime->Time;
 
+        public ulong SequenceNumber { get; }
+
         public World(string name, WorldFlags flags = WorldFlags.Game | WorldFlags.Live)
         {
+            var sequence = System.Threading.Interlocked.Increment(ref s_nextSeqNo);
+            if (sequence > uint.MaxValue) throw new InvalidOperationException("World sequence capacity exhausted.");
+            SequenceNumber = sequence;
             Name = name;
             Flags = flags;
             _ = JobThreadIndex.Current;
@@ -744,7 +749,7 @@ namespace Unity.Entities
             _runtime->World = nw;
             _runtime->ManagedWorldHandle = GCHandle.Alloc(this);
             _runtime->EntityScratch = (Entity*)Mem.Alloc(nw._data->Allocator, (long)WorldRuntime.EntityScratchSlots * ArchetypeChunk.MaxEntitiesPerChunk * sizeof(Entity), 64);
-            _runtime->SeqNo = System.Threading.Interlocked.Increment(ref s_nextSeqNo);
+            _runtime->SeqNo = (uint)SequenceNumber;
 
             for (int i = 0; i < EcbSlotCount; i++) _ecbBuckets[i] = new EcbBucket();
 
@@ -808,7 +813,18 @@ namespace Unity.Entities
         {
             if (_systemByType.TryGetValue(typeof(T), out SystemEntry? existing))
                 return existing.Handle;
+            return CreateSystemEntry<T>();
+        }
 
+        public SystemHandle CreateSystem<T>() where T : unmanaged, ISystem
+        {
+            if (_runtime == null) throw new ObjectDisposedException(nameof(World));
+            _runtime->CompleteAllJobs();
+            return CreateSystemEntry<T>();
+        }
+
+        private SystemHandle CreateSystemEntry<T>() where T : struct, ISystem
+        {
             var entry = new UnmanagedSystemEntry<T>
             {
                 SystemType = typeof(T),
@@ -822,7 +838,7 @@ namespace Unity.Entities
                 _enabled = 1
             };
             _systems.Add(entry);
-            _systemByType[typeof(T)] = entry;
+            _systemByType.TryAdd(typeof(T), entry);
             entry.Create();
             return entry.Handle;
         }

@@ -1,0 +1,48 @@
+name: Studio TL standalone compatibility
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  timeline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: IAFahim/tl
+          ref: fe0d4ab39226c10af20fc7c74e05b584195abafd
+          path: studio-libs/tl
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify exact TL fixture revision
+        run: test "$(git -C studio-libs/tl rev-parse HEAD)" = fe0d4ab39226c10af20fc7c74e05b584195abafd
+      - name: Run original Timeline playback and snapshot tests on Frent
+        run: |
+          dotnet test Frent.Native.Entities.StudioTl.Tests/StudioTl.Tests.csproj -c Release -warnaserror \
+            --artifacts-path "$RUNNER_TEMP/frent-studio-tl-artifacts" \
+            -p:StudioLibsRoot="$GITHUB_WORKSPACE/studio-libs" \
+            --logger "trx;LogFileName=studio-tl.trx" \
+            --results-directory "$RUNNER_TEMP/frent-studio-tl-results" \
+            -- RunConfiguration.TreatNoTestsAsError=true
+      - name: Require every pinned playback and snapshot test to execute
+        run: |
+          python3 - <<'PYTEST'
+          import os, pathlib, xml.etree.ElementTree as ET
+          path = pathlib.Path(os.environ["RUNNER_TEMP"]) / "frent-studio-tl-results/studio-tl.trx"
+          root = ET.parse(path).getroot()
+          counters = root.find(".//{*}Counters")
+          assert counters is not None
+          assert all(counters.get(k) == v for k, v in {"total":"26", "executed":"26", "passed":"26", "failed":"0", "notExecuted":"0"}.items()), counters.attrib
+          PYTEST

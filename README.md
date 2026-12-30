@@ -387,3 +387,16 @@ record struct Velocity(Vector2 Delta) : IUpdate<Position>
 ## Contributing
 
 Report bugs, suggest APIs, and give feedback on [itsBuggingMe/Frent](https://github.com/itsBuggingMe/Frent/issues?q=is%3Aissue%20state%3Aopen%20label%3A%22open%20for%20feedback%22). Just open an issue before starting a large feature.
+
+### Standalone Studio Timeline verification
+
+The compatibility adapter compiles the actual TL Core and ECS runtime sources (not the Unity authoring/editor UI). To run the original pinned TL playback and snapshot regressions on .NET 10, provide a Studio `libs` directory containing TL at `fe0d4ab39226c10af20fc7c74e05b584195abafd`:
+
+```sh
+dotnet test Frent.Native.Entities.StudioTl.Tests/StudioTl.Tests.csproj \
+  -c Release --artifacts-path /tmp/frent-studio-tl-artifacts \
+  -p:StudioLibsRoot=/path/to/studio/libs \
+  -- RunConfiguration.TreatNoTestsAsError=true
+```
+
+Separate artifacts are necessary because sibling compatibility projects share a source directory. Missing required sources fail the build instead of yielding empty assemblies. `NativeList<T>.GetUnsafeList()` borrows the actual shared list header; its lifetime ends with the owning list. This lane validates standalone ECS playback, capture/restore, rewind and the original allocation assertions; it does not replace native Unity Editor, baking, graphics or Burst qualification.

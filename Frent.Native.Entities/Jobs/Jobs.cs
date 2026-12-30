@@ -428,7 +428,7 @@ namespace Unity.Jobs
         public static unsafe JobHandle Schedule<T, U>(this T jobData, NativeList<U> list, int innerloopBatchCount, JobHandle dependsOn = default)
             where T : struct, IJobParallelForDefer
             where U : unmanaged
-            => Schedule(jobData, &list._data->Length, innerloopBatchCount, dependsOn);
+            => Schedule(jobData, &list._data->m_length, innerloopBatchCount, dependsOn);
 
         public static unsafe JobHandle Schedule<T>(this T jobData, int* forEachCount, int innerloopBatchCount, JobHandle dependsOn = default)
             where T : struct, IJobParallelForDefer

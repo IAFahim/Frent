@@ -90,10 +90,7 @@ namespace Unity.Entities
         public readonly bool Exists(Entity entity) => NativeWorld.Exists(entity.ToNative());
 
         public readonly void AddComponent<T>(Entity entity) where T : unmanaged
-        {
-            T v = default;
-            NativeWorld.AddComponent(entity.ToNative(), in v);
-        }
+            => NativeWorld.AddComponent<T>(entity.ToNative());
 
         public readonly void AddComponent<T>(Entity entity, T componentData) where T : unmanaged
             => NativeWorld.AddComponent(entity.ToNative(), in componentData);
@@ -112,14 +109,13 @@ namespace Unity.Entities
 
         public readonly void AddComponent<T>(EntityQuery query) where T : unmanaged
         {
-            T v = default;
             if (query.MultiSlot != 0)
             {
                 using NativeArray<Entity> ents = query.ToEntityArray(Allocator.Temp);
-                for (int i = 0; i < ents.Length; i++) NativeWorld.AddComponent(ents[i].ToNative(), in v);
+                for (int i = 0; i < ents.Length; i++) NativeWorld.AddComponent<T>(ents[i].ToNative());
                 return;
             }
-            NativeWorld.AddComponent(query.EffectiveNative, in v);
+            NativeWorld.AddComponent<T>(query.EffectiveNative);
         }
 
         public readonly void AddSharedComponent<T>(Entity entity, T value) where T : unmanaged, ISharedComponentData

@@ -60,9 +60,9 @@ namespace Unity.Entities
 
         public static ComponentType FromTypeIndex(TypeIndex typeIndex)
         {
-            Type? t = TypeManager.GetType(typeIndex);
-            if (t == null) throw new ArgumentException($"Unknown TypeIndex {typeIndex.Value}.", nameof(typeIndex));
-            return new ComponentType(Frent.Native.ComponentType.FromType(t), AccessMode.ReadWrite);
+            var native = Frent.Native.TypeRegistry.Get(typeIndex.Value);
+            if (!native.IsValid) throw new ArgumentException($"Unknown TypeIndex {typeIndex.Value}.", nameof(typeIndex));
+            return new ComponentType(native, AccessMode.ReadWrite, native.IsChunkComponent);
         }
 
         public static ComponentType ReadWrite(TypeIndex typeIndex)
@@ -70,9 +70,9 @@ namespace Unity.Entities
 
         public static ComponentType ReadOnly(TypeIndex typeIndex)
         {
-            Type? t = TypeManager.GetType(typeIndex);
-            if (t == null) throw new ArgumentException($"Unknown TypeIndex {typeIndex.Value}.", nameof(typeIndex));
-            return new ComponentType(Frent.Native.ComponentType.FromType(t), AccessMode.ReadOnly);
+            var native = Frent.Native.TypeRegistry.Get(typeIndex.Value);
+            if (!native.IsValid) throw new ArgumentException($"Unknown TypeIndex {typeIndex.Value}.", nameof(typeIndex));
+            return new ComponentType(native, AccessMode.ReadOnly, native.IsChunkComponent);
         }
 
         public static implicit operator ComponentType(Type type) => ReadWrite(type);
