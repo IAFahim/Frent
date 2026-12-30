@@ -723,7 +723,7 @@ namespace Unity.Entities
             return Native.HasSingleton();
         }
 
-        private static bool EveryClauseRequiresSingletonType<T>(NativeQuery[] queries) where T : unmanaged, IComponentData
+        private static bool EveryClauseRequiresSingletonType<T>(NativeQuery[] queries, bool requireNonzeroData = false) where T : unmanaged, IComponentData
         {
             QueryDesc first = queries[0].Desc;
             int typeIndex = 0;
@@ -732,7 +732,7 @@ namespace Unity.Entities
                 int index = first.GetAll(i);
                 if (Frent.Native.ComponentType.GetManagedType(index) != typeof(T)) continue;
                 var type = Frent.Native.TypeRegistry.Get(index);
-                if (!type.IsValid || type.Kind != ComponentKind.Component || type.IsEnableable) return false;
+                if (!type.IsValid || type.Kind != ComponentKind.Component || type.IsEnableable || (requireNonzeroData && type.Size == 0)) return false;
                 typeIndex = index;
                 break;
             }
@@ -804,13 +804,53 @@ namespace Unity.Entities
             entity = selected;
             return found;
         }
-        public readonly T GetSingleton<T>() where T : unmanaged, IComponentData => Native.GetSingleton<T>();
+        private readonly bool TryGetMultiSingletonValue<T>(NativeQuery[] queries, out T value, out bool singleton) where T : unmanaged, IComponentData
+        {
+            bool first = Native.TryGetSingleton<T>(out T firstValue);
+            singleton = TryGetMultiSingletonEntity(queries, out Entity entity);
+            if (!singleton)
+            {
+                value = default;
+                return false;
+            }
+            if (first)
+            {
+                value = firstValue;
+                return true;
+            }
+            return Native.World.TryGetComponent<T>(entity.ToNative(), out value);
+        }
+
+        public readonly T GetSingleton<T>() where T : unmanaged, IComponentData
+        {
+            if (MultiSlot != 0)
+            {
+                NativeQuery[]? queries = GetUnfilteredMultiSingletonQueries();
+                if (queries != null && EveryClauseRequiresSingletonType<T>(queries, requireNonzeroData: true))
+                {
+                    if (TryGetMultiSingletonValue<T>(queries, out T value, out bool singleton)) return value;
+                    if (!singleton)
+                        throw new InvalidOperationException("Singleton access requires the query to match exactly one entity.");
+                    throw new InvalidOperationException("The singleton entity does not have the requested component.");
+                }
+            }
+            return Native.GetSingleton<T>();
+        }
         public readonly RefRW<T> GetSingletonRW<T>() where T : unmanaged, IComponentData
         {
             ref T r = ref Native.GetSingletonRW<T>();
             return new RefRW<T>((T*)Unsafe.AsPointer(ref r));
         }
-        public readonly bool TryGetSingleton<T>(out T value) where T : unmanaged, IComponentData => Native.TryGetSingleton(out value);
+        public readonly bool TryGetSingleton<T>(out T value) where T : unmanaged, IComponentData
+        {
+            if (MultiSlot != 0)
+            {
+                NativeQuery[]? queries = GetUnfilteredMultiSingletonQueries();
+                if (queries != null && EveryClauseRequiresSingletonType<T>(queries, requireNonzeroData: true))
+                    return TryGetMultiSingletonValue<T>(queries, out value, out _);
+            }
+            return Native.TryGetSingleton(out value);
+        }
         public readonly bool TryGetSingletonRW<T>(out RefRW<T> value) where T : unmanaged, IComponentData
         {
             if (Native.TryGetSingletonEntity(out Frent.Native.Entity ne))
