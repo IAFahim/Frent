@@ -712,7 +712,46 @@ namespace Unity.Entities
             return list;
         }
 
-        public readonly bool HasSingleton<T>() where T : unmanaged, IComponentData => Native.HasSingleton();
+        public readonly bool HasSingleton<T>() where T : unmanaged, IComponentData
+        {
+            if (MultiSlot != 0)
+            {
+                NativeQuery[]? queries = GetUnfilteredMultiSingletonQueries();
+                if (queries != null && EveryClauseRequiresSingletonType<T>(queries))
+                    return TryGetMultiSingletonEntity(queries, out _);
+            }
+            return Native.HasSingleton();
+        }
+
+        private static bool EveryClauseRequiresSingletonType<T>(NativeQuery[] queries) where T : unmanaged, IComponentData
+        {
+            QueryDesc first = queries[0].Desc;
+            int typeIndex = 0;
+            for (int i = 0; i < first.AllCount; i++)
+            {
+                int index = first.GetAll(i);
+                if (Frent.Native.ComponentType.GetManagedType(index) != typeof(T)) continue;
+                var type = Frent.Native.TypeRegistry.Get(index);
+                if (!type.IsValid || type.Kind != ComponentKind.Component || type.IsEnableable) return false;
+                typeIndex = index;
+                break;
+            }
+            if (typeIndex == 0) return false;
+            for (int i = 1; i < queries.Length; i++)
+            {
+                QueryDesc desc = queries[i].Desc;
+                bool found = false;
+                for (int j = 0; j < desc.AllCount; j++)
+                {
+                    if (desc.GetAll(j) != typeIndex) continue;
+                    found = true;
+                    break;
+                }
+                if (!found) return false;
+            }
+            return true;
+        }
+
         public readonly Entity GetSingletonEntity()
         {
             if (MultiSlot != 0)
