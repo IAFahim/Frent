@@ -886,12 +886,23 @@ namespace Unity.Entities
             GetOrCreateSystemManaged<PresentationSystemGroup>().Update();
         }
 
-        internal SystemEntry GetEntry(SystemHandle handle) => _systems[handle.Index - 1];
+        internal SystemEntry GetEntry(SystemHandle handle)
+        {
+            SystemEntry entry = _systems[handle.Index - 1];
+            if (entry.Handle.WorldSeqNo != handle.WorldSeqNo) ThrowForeignSystemHandle(handle);
+            return entry;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ThrowForeignSystemHandle(SystemHandle handle)
+            => throw new ArgumentException("System handle belongs to a different world.", nameof(handle));
 
         internal void UpdateSystemByHandle(SystemHandle handle)
         {
             if (handle.Index <= 0 || handle.Index > _systems.Count) return;
-            _systems[handle.Index - 1].Update();
+            SystemEntry entry = _systems[handle.Index - 1];
+            if (entry.Handle.WorldSeqNo != handle.WorldSeqNo) return;
+            entry.Update();
         }
 
         public void Dispose()
