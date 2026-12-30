@@ -49,6 +49,8 @@ namespace Unity.Mathematics
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int asint(float x) => BitConverter.SingleToInt32Bits(x);
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int3 asint(float3 x) => new int3(asint(x.x), asint(x.y), asint(x.z));
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static float3 asfloat(uint3 x) => new float3(asfloat(x.x), asfloat(x.y), asfloat(x.z));
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static uint3 asuint(float3 x) => new uint3(asuint(x.x), asuint(x.y), asuint(x.z));
@@ -105,6 +107,8 @@ namespace Unity.Mathematics
         public static float3 select(float3 a, float3 b, bool c) => c ? b : a;
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static float3 select(float3 a, float3 b, bool3 c) => new float3(c.x ? b.x : a.x, c.y ? b.y : a.y, c.z ? b.z : a.z);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static uint4 select(uint4 a, uint4 b, bool4 c) => new uint4(c.x ? b.x : a.x, c.y ? b.y : a.y, c.z ? b.z : a.z, c.w ? b.w : a.w);
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool any(bool2 x) => x.x || x.y;
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

@@ -53,6 +53,43 @@ namespace Unity.Mathematics
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool4(bool v) { x = v; y = v; z = v; w = v; }
 
+        public bool this[int index]
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            readonly get => index switch
+            {
+                0 => x, 1 => y, 2 => z, 3 => w,
+                _ => throw new ArgumentException("Index must be between 0 and 3.", nameof(index))
+            };
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            set
+            {
+                switch (index)
+                {
+                    case 0: x = value; break;
+                    case 1: y = value; break;
+                    case 2: z = value; break;
+                    case 3: w = value; break;
+                    default: throw new ArgumentException("Index must be between 0 and 3.", nameof(index));
+                }
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static implicit operator bool4(bool v) => new bool4(v);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool4 operator &(bool4 a, bool4 b) => new bool4(a.x & b.x, a.y & b.y, a.z & b.z, a.w & b.w);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool4 operator &(bool4 a, bool b) => a & new bool4(b);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool4 operator &(bool a, bool4 b) => new bool4(a) & b;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool4 operator |(bool4 a, bool4 b) => new bool4(a.x | b.x, a.y | b.y, a.z | b.z, a.w | b.w);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool4 operator |(bool4 a, bool b) => a | new bool4(b);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool4 operator |(bool a, bool4 b) => new bool4(a) | b;
+
         public readonly bool Equals(bool4 o) => x == o.x && y == o.y && z == o.z && w == o.w;
         public override readonly bool Equals(object? o) => o is bool4 v && Equals(v);
         public override readonly int GetHashCode() => HashCode.Combine(x, y, z, w);
@@ -196,6 +233,57 @@ namespace Unity.Mathematics
         public uint4(uint x, uint y, uint z, uint w) { this.x = x; this.y = y; this.z = z; this.w = w; }
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public uint4(uint v) { x = v; y = v; z = v; w = v; }
+
+        public uint this[int index]
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            readonly get => index switch
+            {
+                0 => x, 1 => y, 2 => z, 3 => w,
+                _ => throw new ArgumentException("Index must be between 0 and 3.", nameof(index))
+            };
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            set
+            {
+                switch (index)
+                {
+                    case 0: x = value; break;
+                    case 1: y = value; break;
+                    case 2: z = value; break;
+                    case 3: w = value; break;
+                    default: throw new ArgumentException("Index must be between 0 and 3.", nameof(index));
+                }
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static implicit operator uint4(uint v) => new uint4(v);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool4 operator ==(uint4 a, uint4 b) => new bool4(a.x == b.x, a.y == b.y, a.z == b.z, a.w == b.w);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool4 operator ==(uint4 a, uint b) => a == new uint4(b);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool4 operator ==(uint a, uint4 b) => new uint4(a) == b;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool4 operator !=(uint4 a, uint4 b) => new bool4(a.x != b.x, a.y != b.y, a.z != b.z, a.w != b.w);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool4 operator !=(uint4 a, uint b) => a != new uint4(b);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool4 operator !=(uint a, uint4 b) => new uint4(a) != b;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static uint4 operator ^(uint4 a, uint4 b) => new uint4(a.x ^ b.x, a.y ^ b.y, a.z ^ b.z, a.w ^ b.w);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static uint4 operator ^(uint4 a, uint b) => a ^ new uint4(b);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static uint4 operator ^(uint a, uint4 b) => new uint4(a) ^ b;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static uint4 operator *(uint4 a, uint4 b) => unchecked(new uint4(a.x * b.x, a.y * b.y, a.z * b.z, a.w * b.w));
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static uint4 operator *(uint4 a, uint b) => a * new uint4(b);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static uint4 operator *(uint a, uint4 b) => new uint4(a) * b;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static uint4 operator >>(uint4 a, int n) => new uint4(a.x >> n, a.y >> n, a.z >> n, a.w >> n);
 
         public readonly bool Equals(uint4 o) => x == o.x && y == o.y && z == o.z && w == o.w;
         public override readonly bool Equals(object? o) => o is uint4 v && Equals(v);
