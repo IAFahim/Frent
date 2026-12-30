@@ -527,6 +527,101 @@ namespace Unity.Entities
             return arr;
         }
 
+        public readonly void CopyFromComponentDataArray<T>(NativeArray<T> componentDataArray) where T : unmanaged, IComponentData
+        {
+            if (!IsCreated) throw new InvalidOperationException("The query is not created.");
+            RequireCopyFilter(Native);
+            Frent.Native.ComponentType ct = ComponentType<T>.Value;
+            if (ct.Kind != ComponentKind.Component || ct.Size != sizeof(T))
+                throw new InvalidOperationException("The component type has no per-entity data column.");
+
+            if (MultiSlot != 0)
+            {
+                NativeQuery[] all = Runtime->ManagedWorld.GetMultiQuery(MultiSlot);
+                if (Native._query != all[0]._query)
+                    throw new NotSupportedException("Filters changed on a multi-query handle are not supported by component array copy.");
+                bool required = true;
+                for (int i = 0; i < all.Length; i++)
+                {
+                    RequireCopyFilter(all[i]);
+                    required &= CopyTypeRequired(all[i].Desc, ct.TypeIndex);
+                }
+                CompleteDependency();
+                using NativeArray<Entity> entities = ToEntityArray(Allocator.Temp);
+                RequireCopyLength(componentDataArray, entities.Length);
+                NativeWorld world = Native.World;
+                if (!required)
+                    for (int i = 0; i < entities.Length; i++)
+                        if (!world.HasComponent<T>(entities[i].ToNative()))
+                            throw new InvalidOperationException("A matching entity lacks the component type.");
+                for (int i = 0; i < entities.Length; i++)
+                {
+                    T value = componentDataArray[i];
+                    world.SetComponent(entities[i].ToNative(), in value);
+                }
+                return;
+            }
+
+            CompleteDependency();
+            NativeQuery eff = EffectiveNative;
+            bool typeRequired = CopyTypeRequired(eff.Desc, ct.TypeIndex);
+            RequireCopyLength(componentDataArray, eff.CalculateEntityCount());
+            if (componentDataArray.Length == 0) return;
+            var mask = stackalloc ulong[ChunkView.EnabledMaskWords];
+            if (!typeRequired)
+            {
+                ChunkIterator check = eff.GetChunkIterator();
+                while (check.MoveNext())
+                {
+                    ChunkView ch = check.Current;
+                    if (ch.Has(ct)) continue;
+                    if (!ch.GetEnabledMask(mask) || EnableOps.CountMask(mask, ch.Count) != 0)
+                        throw new InvalidOperationException("A matching entity lacks the component type.");
+                }
+            }
+
+            T* src = (T*)componentDataArray._buffer;
+            uint version = eff.World.GlobalVersion;
+            int k = 0;
+            ChunkIterator it = eff.GetChunkIterator();
+            while (it.MoveNext())
+            {
+                ChunkView ch = it.Current;
+                var rows = new Frent.Native.ChunkEntityEnumerator(ch.GetEnabledMask(mask), mask, ch.Count);
+                int before = k;
+                T* dst = ch.GetComponents<T>(ct);
+                while (rows.NextRun(out int start, out int end))
+                {
+                    int count = end - start;
+                    long bytes = (long)count * sizeof(T);
+                    Buffer.MemoryCopy(src + k, dst + start, bytes, bytes);
+                    k += count;
+                }
+                if (k != before) ch.MarkChanged(ct, version);
+            }
+        }
+
+        private static void RequireCopyFilter(NativeQuery query)
+        {
+            if (query._query->OrderFilter != 0 && !query.HasChangeFilter)
+                throw new NotSupportedException("Order-only filters are not supported by component array copy.");
+        }
+
+        private static bool CopyTypeRequired(QueryDesc desc, int type)
+        {
+            for (int i = 0; i < desc.AllCount; i++) if (desc.GetAll(i) == type) return true;
+            for (int i = 0; i < desc.PresentCount; i++) if (desc.GetPresent(i) == type) return true;
+            for (int i = 0; i < desc.DisabledCount; i++) if (desc.GetDisabled(i) == type) return true;
+            for (int i = 0; i < desc.AnyCount; i++) if (desc.GetAny(i) == type) return desc.AnyCount == 1;
+            throw new InvalidOperationException("The component type is not part of the query.");
+        }
+
+        private static void RequireCopyLength<T>(NativeArray<T> componentDataArray, int count) where T : unmanaged
+        {
+            if (!componentDataArray.IsCreated || componentDataArray.Length != count)
+                throw new ArgumentException("The array must be created and have one element per matching entity.", nameof(componentDataArray));
+        }
+
         public readonly NativeArray<ArchetypeChunk> ToArchetypeChunkArray(Allocator allocator)
         {
             if (MultiSlot != 0)
