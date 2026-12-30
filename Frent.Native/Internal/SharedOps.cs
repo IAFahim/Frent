@@ -506,10 +506,12 @@ namespace Frent.Native
         {
             EntityRecord* r = WorldOps.GetRecordChecked(w, e);
             WorldOps.BeforeSpecialAdd(w, w->ChunkTable[r->ChunkId].Archetype, type);
-            int idx = Intern(w, type, value);
             ChunkSlot slot = w->ChunkTable[r->ChunkId];
             ArchetypeData* src = slot.Archetype;
             int col = WorldOps.ColumnOf(src, type.TypeIndex);
+            if (col < 0 && src->TypeCount >= WorldOps.MaxComponentsPerArchetype)
+                throw new InvalidOperationException("Too many component types for one archetype.");
+            int idx = Intern(w, type, value);
             if (col >= 0)
             {
                 if (value != null && src->SharedValues[col] != idx)
