@@ -1,4 +1,4 @@
-name: Studio TL standalone compatibility
+name: Studio standalone compatibility
 
 on:
   pull_request:
@@ -13,6 +13,20 @@ jobs:
   timeline:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - graph: studio-accepted
+            pin: fe0d4ab39226c10af20fc7c74e05b584195abafd
+            expected: 26
+          - graph: studio-next
+            pin: 92195bc3728a8f7664a9078c908bf83e711e3744
+            expected: 30
+          - graph: bond-accepted
+            pin: fb42b4e9394d131dad67713746e15cb743c6725f
+            expected: 30
+    name: Timeline (${{ matrix.graph }})
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -20,14 +34,16 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: IAFahim/tl
-          ref: fe0d4ab39226c10af20fc7c74e05b584195abafd
+          ref: ${{ matrix.pin }}
           path: studio-libs/tl
           persist-credentials: false
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
         with:
           dotnet-version: '10.0.x'
       - name: Verify exact TL fixture revision
-        run: test "$(git -C studio-libs/tl rev-parse HEAD)" = fe0d4ab39226c10af20fc7c74e05b584195abafd
+        env:
+          TL_PIN: ${{ matrix.pin }}
+        run: test "$(git -C studio-libs/tl rev-parse HEAD)" = "$TL_PIN"
       - name: Run original Timeline playback and snapshot tests on Frent
         run: |
           dotnet test Frent.Native.Entities.StudioTl.Tests/StudioTl.Tests.csproj -c Release -warnaserror \
@@ -36,13 +52,57 @@ jobs:
             --logger "trx;LogFileName=studio-tl.trx" \
             --results-directory "$RUNNER_TEMP/frent-studio-tl-results" \
             -- RunConfiguration.TreatNoTestsAsError=true
-      - name: Require every pinned playback and snapshot test to execute
+      - name: Require all original tests and exact successor closure cases
+        env:
+          TL_EXPECTED: ${{ matrix.expected }}
         run: |
           python3 - <<'PYTEST'
           import os, pathlib, xml.etree.ElementTree as ET
           path = pathlib.Path(os.environ["RUNNER_TEMP"]) / "frent-studio-tl-results/studio-tl.trx"
           root = ET.parse(path).getroot()
+          cases = root.findall(".//{*}UnitTestResult")
           counters = root.find(".//{*}Counters")
+          total = os.environ['TL_EXPECTED']
           assert counters is not None
-          assert all(counters.get(k) == v for k, v in {"total":"26", "executed":"26", "passed":"26", "failed":"0", "notExecuted":"0"}.items()), counters.attrib
+          assert all(counters.get(k) == v for k, v in {"total":total, "executed":total, "passed":total, "failed":"0", "notExecuted":"0"}.items()), counters.attrib
+          assert len(cases) == int(total) and all(x.get('outcome') == 'Passed' for x in cases)
+          names = {x.get('testName','') for x in cases if 'ResetPurgesEarlierClosureRecordsOfOnlyTheReusedKindFreeRow' in x.get('testName','')}
+          args = ('False,True,False','True,True,False','True,True,True','True,False,False')
+          assert names == ({f'ResetPurgesEarlierClosureRecordsOfOnlyTheReusedKindFreeRow({a})' for a in args} if total == '30' else set()), names
+          PYTEST
+  sv-arena:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: IAFahim/sv
+          ref: 92931c84d77fcb506e6279326bf9fb72852cd9d6
+          path: studio-libs/sv
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify SV pin and extract two unchanged managed ECS fixture methods
+        run: |
+          test "$(git -C studio-libs/sv rev-parse HEAD)" = 92931c84d77fcb506e6279326bf9fb72852cd9d6
+          python3 Frent.Native.Entities.StudioSvArena.Tests/extract_fixture.py studio-libs/sv "$RUNNER_TEMP/ArenaSampleTests.Runtime.cs"
+      - name: Build and run exact SV Arena health and death controls
+        run: |
+          project=Frent.Native.Entities.StudioSvArena.Tests/StudioSvArena.Tests.csproj
+          props=(-p:StudioLibsRoot="$GITHUB_WORKSPACE/studio-libs" -p:ArenaFixture="$RUNNER_TEMP/ArenaSampleTests.Runtime.cs")
+          dotnet build "$project" -c Release -warnaserror --artifacts-path "$RUNNER_TEMP/sv-arena" "${props[@]}"
+          target=$(dotnet msbuild "$project" -p:Configuration=Release -p:UseArtifactsOutput=true -p:ArtifactsPath="$RUNNER_TEMP/sv-arena" "${props[@]}" -getProperty:TargetPath)
+          cd "$(dirname "$target")"
+          test "$(git hash-object 'Packages/com.sv.columns/Tests/Packs~/arena.json')" = eaf1b2ffc70ebe7044f6c98ef96892c9207d9064
+          dotnet vstest "$target" --Logger:"trx;LogFileName=sv-arena.trx" --ResultsDirectory:"$RUNNER_TEMP/sv-arena-results"
+          python3 - <<'PYTEST'
+          import os, pathlib, xml.etree.ElementTree as ET
+          root = ET.parse(pathlib.Path(os.environ['RUNNER_TEMP'])/'sv-arena-results/sv-arena.trx').getroot()
+          cases = root.findall('.//{*}UnitTestResult')
+          assert len(cases) == 2 and all(x.get('outcome') == 'Passed' for x in cases)
+          assert {x.get('testName') for x in cases} == {'BurstAttacksAndReadsMatchTheClassicWorld','TheHealthReadCopiesTheDeadEventLikeTheClassicWorld'}
           PYTEST

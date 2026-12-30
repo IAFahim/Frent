@@ -400,3 +400,5 @@ dotnet test Frent.Native.Entities.StudioTl.Tests/StudioTl.Tests.csproj \
 ```
 
 Separate artifacts are necessary because sibling compatibility projects share a source directory. Missing required sources fail the build instead of yielding empty assemblies. `NativeList<T>.GetUnsafeList()` borrows the actual shared list header; its lifetime ends with the owning list. This lane validates standalone ECS playback, capture/restore, rewind and the original allocation assertions; it does not replace native Unity Editor, baking, graphics or Burst qualification.
+
+The hosted compatibility matrix also validates TL `92195bc3728a8f7664a9078c908bf83e711e3744` (Studio's proposed graph) and `fb42b4e9394d131dad67713746e15cb743c6725f` (Bond's accepted dependency graph), 30 original tests apiece. The 26-test accepted Studio baseline remains independent. SV `92931c84d77fcb506e6279326bf9fb72852cd9d6` adds two original Arena health/death methods, extracted byte-for-byte from its Unity fixture with only the Editor-dependent third method omitted; the actual runtime sources execute on Frent, not Burst. No claims of native Unity graphics, Editor or Burst parity.
