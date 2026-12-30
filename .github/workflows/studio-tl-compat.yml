@@ -73,6 +73,19 @@ jobs:
   sv-arena:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - graph: studio-accepted
+            pin: 92931c84d77fcb506e6279326bf9fb72852cd9d6
+            layout: legacy
+            pack: Packages/com.sv.columns/Tests/Packs~/arena.json
+          - graph: bond-accepted
+            pin: e311892959449399dcb2b53166bc37576bc44616
+            layout: asmdef
+            pack: Packages/com.sv.columns/Packs~/arena.json
+    name: SV Arena (${{ matrix.graph }})
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -80,29 +93,38 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: IAFahim/sv
-          ref: 92931c84d77fcb506e6279326bf9fb72852cd9d6
+          ref: ${{ matrix.pin }}
           path: studio-libs/sv
           persist-credentials: false
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
         with:
           dotnet-version: '10.0.x'
       - name: Verify SV pin and extract two unchanged managed ECS fixture methods
+        env:
+          SV_PIN: ${{ matrix.pin }}
+          SV_LAYOUT: ${{ matrix.layout }}
         run: |
-          test "$(git -C studio-libs/sv rev-parse HEAD)" = 92931c84d77fcb506e6279326bf9fb72852cd9d6
-          python3 Frent.Native.Entities.StudioSvArena.Tests/extract_fixture.py studio-libs/sv "$RUNNER_TEMP/ArenaSampleTests.Runtime.cs"
+          test "$(git -C studio-libs/sv rev-parse HEAD)" = "$SV_PIN"
+          python3 Frent.Native.Entities.StudioSvArena.Tests/extract_fixture.py studio-libs/sv "$RUNNER_TEMP/ArenaSampleTests.Runtime.cs" "$SV_LAYOUT"
       - name: Build and run exact SV Arena health and death controls
+        env:
+          SV_LAYOUT: ${{ matrix.layout }}
+          SV_PACK: ${{ matrix.pack }}
         run: |
           project=Frent.Native.Entities.StudioSvArena.Tests/StudioSvArena.Tests.csproj
-          props=(-p:StudioLibsRoot="$GITHUB_WORKSPACE/studio-libs" -p:ArenaFixture="$RUNNER_TEMP/ArenaSampleTests.Runtime.cs")
+          props=(-p:StudioLibsRoot="$GITHUB_WORKSPACE/studio-libs" -p:SvColumnsLayout="$SV_LAYOUT" -p:ExpectedSvCoreSources=25 -p:ExpectedSvEcsSources=7 -p:ArenaFixture="$RUNNER_TEMP/ArenaSampleTests.Runtime.cs")
           dotnet build "$project" -c Release -warnaserror --artifacts-path "$RUNNER_TEMP/sv-arena" "${props[@]}"
           target=$(dotnet msbuild "$project" -p:Configuration=Release -p:UseArtifactsOutput=true -p:ArtifactsPath="$RUNNER_TEMP/sv-arena" "${props[@]}" -getProperty:TargetPath)
           cd "$(dirname "$target")"
-          test "$(git hash-object 'Packages/com.sv.columns/Tests/Packs~/arena.json')" = eaf1b2ffc70ebe7044f6c98ef96892c9207d9064
+          test "$(git hash-object "$SV_PACK")" = eaf1b2ffc70ebe7044f6c98ef96892c9207d9064
           dotnet vstest "$target" --Logger:"trx;LogFileName=sv-arena.trx" --ResultsDirectory:"$RUNNER_TEMP/sv-arena-results"
           python3 - <<'PYTEST'
           import os, pathlib, xml.etree.ElementTree as ET
           root = ET.parse(pathlib.Path(os.environ['RUNNER_TEMP'])/'sv-arena-results/sv-arena.trx').getroot()
           cases = root.findall('.//{*}UnitTestResult')
+          counters = root.find('.//{*}Counters')
+          assert counters is not None
+          assert all(counters.get(k) == v for k, v in {'total':'2','executed':'2','passed':'2','failed':'0','notExecuted':'0'}.items()), counters.attrib
           assert len(cases) == 2 and all(x.get('outcome') == 'Passed' for x in cases)
           assert {x.get('testName') for x in cases} == {'BurstAttacksAndReadsMatchTheClassicWorld','TheHealthReadCopiesTheDeadEventLikeTheClassicWorld'}
           PYTEST
