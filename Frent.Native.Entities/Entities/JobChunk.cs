@@ -27,10 +27,10 @@ namespace Unity.Entities
         [SkipLocalsInit]
         public void Execute(int start, int end, int threadIndex)
         {
-            bool prev = JobsUtility.s_isExecutingJob;
-            JobsUtility.s_isExecutingJob = true;
+            JobScope scope = JobScope.Enter();
             try
             {
+                ThreadIndexInjector<T>.Inject(ref Job);
                 if (HasAnyFilter == 0)
                 {
                     ExecuteUnfiltered(start, end);
@@ -42,7 +42,7 @@ namespace Unity.Entities
             }
             finally
             {
-                JobsUtility.s_isExecutingJob = prev;
+                scope.Exit();
             }
         }
 
