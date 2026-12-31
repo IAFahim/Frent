@@ -114,6 +114,8 @@ public sealed class EntityUniformUpdateRunner<TPredicate, TComp, TUniform, TArg>
     void IRunner.RunArchetypical(in ComponentStorageRecord array, Archetype b, World world, int start, int length)
     {
         using var argumentLease = ComponentSparseSet<TArg>.Borrow(world);
+        TUniform uniform = GetUniformOrValueTuple<TUniform>(world.UniformProvider);
+
         ref EntityIDOnly entityIds = ref Unsafe.Add(ref b.GetEntityDataReference(), start);
         ref TComp comp = ref Unsafe.Add(ref IRunner.GetComponentStorageDataReference<TComp>(array), start);
 
@@ -123,7 +125,6 @@ public sealed class EntityUniformUpdateRunner<TPredicate, TComp, TUniform, TArg>
         ref TArg arg = ref VariadicHelpers.ArchetypeRefOrNullRef<TArg>(b, start);
 
         Entity entity = world.DefaultWorldEntity;
-        TUniform uniform = GetUniformOrValueTuple<TUniform>(world.UniformProvider);
 
         var bitsets = b.SparseBits;
         // TODO: double check that the jit register promotes this.
@@ -179,6 +180,8 @@ public sealed class EntityUniformUpdateRunner<TPredicate, TComp, TUniform, TArg>
     {
         using var receiverLease = ComponentSparseSet<TComp>.Borrow(world);
         using var argumentLease = ComponentSparseSet<TArg>.Borrow(world);
+        TUniform uniform = GetUniformOrValueTuple<TUniform>(world.UniformProvider);
+
         ref int entityId = ref sparseSet.GetEntityIDsDataReference();
         ref TComp component = ref UnsafeExtensions.UnsafeCast<ComponentSparseSet<TComp>>(sparseSet).GetComponentDataReference();
 
@@ -188,7 +191,6 @@ public sealed class EntityUniformUpdateRunner<TPredicate, TComp, TUniform, TArg>
         ref TArg sparseFirst = ref IRunner.InitSparse<TArg>(ref first, out Span<int> sparseArgArray);
 
         Entity entity = world.DefaultWorldEntity;
-        TUniform uniform = GetUniformOrValueTuple<TUniform>(world.UniformProvider);
 
         for (int i = count; i > 0; i--, component = ref Unsafe.Add(ref component, 1), entityId = ref Unsafe.Add(ref entityId, 1))
         {
