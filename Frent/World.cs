@@ -72,19 +72,22 @@ public partial class World : IDisposable
     private bool _metadataReleased;
 
     /// <summary>
-    /// Preserves sparse update receivers and arguments across same-type creation in a single-threaded runner.
+    /// Refuses the calls that would detach a sparse update receiver or argument from its row, instead of letting later writes to it be lost.
     /// </summary>
     /// <remarks>
-    /// Off by default. The guarantee covers only sparse receivers and arguments supplied to single-threaded update callbacks.
-    /// It does not guarantee reference stability when a standalone query callback creates entities or grows a sparse set.
+    /// Every world keeps the sparse receivers and arguments of single-threaded update callbacks valid while a callback creates entities with the same component type.
+    /// Until the callback's runner returns, the added rows can live in separate buffers. By default,
+    /// <see cref="Marshalling.WorldMarshal.GetSparseSet{T}(World, out Span{T}, out Span{int}, out Span{int})"/> and a <see cref="CommandBuffer.Clear"/> that removes a row join them, and writes the callback then makes to its receiver or arguments are lost.
+    /// Off by default. When on, reading the raw span throws while the rows are split, so use <see cref="Marshalling.WorldMarshal.GetSparseRows{T}(World)"/>, which works in both modes.
+    /// When on, parallel update attributes are also unsupported, and disposing the world or clearing a command buffer during an update or active query throws.
+    /// Neither mode guarantees reference stability when a parallel update or a standalone query callback creates entities or grows a sparse set.
     /// Reacquire other component references, sparse spans, and row indexes after structural changes.
     /// Do not retain references obtained during a callback beyond that callback's return.
-    /// Use <see cref="Marshalling.WorldMarshal.GetSparseRows{T}(World)"/> rather than the contiguous raw span for a split set.
-    /// In this mode parallel update attributes are unsupported. Disposing the world or clearing a command buffer during an update or active query throws.
     /// </remarks>
     public bool UseStableSparseUpdates { get; init; }
 
     internal volatile bool _worldUpdateMethodCalled;
+    internal bool _parallelUpdateActive;
 
     internal void EnterWorldUpdateMethod()
     {

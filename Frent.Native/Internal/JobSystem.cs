@@ -320,8 +320,7 @@ namespace Frent.Native
     /// <summary>A pooled work item for one body type.</summary>
     internal sealed unsafe class JobItem<TBody> : JobItem where TBody : struct, IRangeBody
     {
-        private static JobItem<TBody>[] s_stack = new JobItem<TBody>[64];
-        private static int s_count;
+        private static JobItem<TBody>? s_free;
         private static int s_lock;
         private static int s_created;
 
@@ -329,6 +328,12 @@ namespace Frent.Native
         public int Total;
         public int Batch;
         public int Helpers;
+
+        private JobItem<TBody>? NextFree
+        {
+            get => Total < 0 ? (JobItem<TBody>)Get(~Total) : null;
+            set => Total = value == null ? 0 : ~value.Id;
+        }
 
         private JobItem() { }
 
@@ -340,12 +345,12 @@ namespace Frent.Native
 
         internal static JobItem<TBody> Rent(InitialPoolGrowth growth)
         {
-            JobItem<TBody>? item = null;
             NativeSpinLock.Enter(ref s_lock);
-            if (s_count > 0)
+            JobItem<TBody>? item = s_free;
+            if (item != null)
             {
-                item = s_stack[--s_count];
-                s_stack[s_count] = null!;
+                s_free = item.NextFree;
+                item.Total = 0;
             }
             NativeSpinLock.Exit(ref s_lock);
             if (item == null)
@@ -372,14 +377,8 @@ namespace Frent.Native
         {
             Body = default;
             NativeSpinLock.Enter(ref s_lock);
-            if (s_count == s_stack.Length)
-            {
-                // warm-up only: the pool grows to the peak number of jobs of this type in flight at once
-                var grown = new JobItem<TBody>[s_stack.Length * 2];
-                Array.Copy(s_stack, grown, s_count);
-                s_stack = grown;
-            }
-            s_stack[s_count++] = this;
+            NextFree = s_free;
+            s_free = this;
             NativeSpinLock.Exit(ref s_lock);
         }
     }

@@ -19,10 +19,9 @@ internal sealed class StableSparseUpdateTests
 
         Run(world, targeted);
 
-        bool aliases = optedIn || !grow;
         Assert.That(state.ReceiverAliasesArgument, Is.True);
-        Assert.That(state.ReceiverAliasesQuery, Is.EqualTo(aliases));
-        Assert.That(state.Root.Get<StableSparseWrite>().Value, Is.EqualTo(queryWritesFirst && aliases ? 83 : 71));
+        Assert.That(state.ReceiverAliasesQuery, Is.True);
+        Assert.That(state.Root.Get<StableSparseWrite>().Value, Is.EqualTo(queryWritesFirst ? 83 : 71));
         Assert.That(state.RawSpanWasSplit, Is.EqualTo(optedIn && grow));
         Assert.That(state.ChildrenRan, Is.EqualTo(deferred ? state.Children : 0));
         Assert.That(state.LastChild.Get<StableSparseWrite>().Value, Is.EqualTo(state.Children));

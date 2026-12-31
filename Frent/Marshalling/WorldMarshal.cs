@@ -55,7 +55,7 @@ public static class WorldMarshal
         return ref storage.UnsafeIndex<T>(location.Index);
     }
 
-    /// <summary>Gets the live sparse rows, including appended rows during a stable update.</summary>
+    /// <summary>Gets the live sparse rows, including rows appended during an update.</summary>
     /// <remarks>
     /// Reacquire row indexes and component references after structural changes. Do not retain either beyond the callback that obtained them.
     /// This view does not make references stable when a standalone query callback grows a sparse set.
@@ -116,15 +116,17 @@ public static class WorldMarshal
     /// <param name="ids">A record of which entity a component belongs to in the <paramref name="components"/> span.</param>
     /// <param name="sparse">A mapping from an entity's id to the component index in the <paramref name="components"/> span.</param>
     /// <returns>The number of entities with a component of type <typeparamref name="T"/> in the <paramref name="world"/>.</returns>
-    /// <remarks>Discard the returned spans after a structural change or when the callback that obtained them returns.</remarks>
-    /// <exception cref="InvalidOperationException">A stable update has split this set. Use <see cref="GetSparseRows{T}(World)"/> for writable access.</exception>
+    /// <remarks>
+    /// Discard the returned spans after a structural change or when the callback that obtained them returns.
+    /// If an update callback has just grown this set, this call moves its rows, so later writes to that callback's receiver or arguments of type <typeparamref name="T"/> are lost. <see cref="GetSparseRows{T}(World)"/> avoids that.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException"><see cref="World.UseStableSparseUpdates"/> is on and an update has split this set. Use <see cref="GetSparseRows{T}(World)"/> for writable access.</exception>
     public static int GetSparseSet<T>(World world, out Span<T> components, out Span<int> ids, out Span<int> sparse)
         where T : ISparseComponent
     {
         int index = Component<T>.SparseSetComponentIndex;
         ComponentSparseSet<T> set = UnsafeExtensions.UnsafeCast<ComponentSparseSet<T>>(world.WorldSparseSetTable[index]);
-        if (set.IsSplit)
-            throw new InvalidOperationException("Sparse rows are split during an update.");
+        set.MakeContiguous(world, "Sparse rows are split during an update.");
         set.EnsureInitialStorage();
         components = set.Dense;
         ids = set.IDSpan();
