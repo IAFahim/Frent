@@ -14,18 +14,34 @@ internal sealed class ComponentSparseSet<T>() : ComponentSparseSetBase(Array.Emp
     internal ref T[] Dense => ref Unsafe.As<Array, T[]>(ref _dense);
 
     private List<T[]>? _overflow;
+    private T[]? _tail;
+    private int _tailStart;
     private int _borrowDepth;
 
     internal bool IsSplit => _overflow is not null;
 
     internal static StableLease Borrow(World world)
     {
-        if (!world.UseStableSparseUpdates || !Component<T>.IsSparseComponent)
+        if (!Component<T>.IsSparseComponent || world._parallelUpdateActive)
             return default;
-        var set = (ComponentSparseSet<T>)world.WorldSparseSetTable[Component<T>.SparseSetComponentIndex];
-        if (set.IsSplit)
-            throw new InvalidOperationException("Reentrant dispatch cannot borrow a split sparse set.");
+        var set = UnsafeExtensions.UnsafeCast<ComponentSparseSet<T>>(world.WorldSparseSetTable[Component<T>.SparseSetComponentIndex]);
+        set.MakeContiguous(world, "Reentrant dispatch cannot borrow a split sparse set.");
         return set.Borrow();
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void MakeContiguous(World world, string refusal)
+    {
+        if (_overflow is not null)
+            JoinOrRefuse(world, refusal);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void JoinOrRefuse(World world, string refusal)
+    {
+        if (world.UseStableSparseUpdates)
+            throw new InvalidOperationException(refusal);
+        Join(_overflow!);
     }
 
     private StableLease Borrow()
@@ -41,8 +57,13 @@ internal sealed class ComponentSparseSet<T>() : ComponentSparseSetBase(Array.Emp
 
     internal void ExitStableBorrow()
     {
-        if (--_borrowDepth != 0 || _overflow is not { } overflow)
-            return;
+        if (--_borrowDepth == 0 && _overflow is { } overflow)
+            Join(overflow);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void Join(List<T[]> overflow)
+    {
         T[] merged = new T[overflow[^1].Length * 2];
         Dense.CopyTo(merged, 0);
         int offset = Dense.Length;
@@ -53,6 +74,7 @@ internal sealed class ComponentSparseSet<T>() : ComponentSparseSetBase(Array.Emp
         }
         Dense = merged;
         _overflow = null;
+        _tail = null;
     }
 
     internal ref T DenseRow(int index)
@@ -64,6 +86,10 @@ internal sealed class ComponentSparseSet<T>() : ComponentSparseSetBase(Array.Emp
 
     private ref T OverflowRow(int index)
     {
+        var tail = _tail;
+        int offset = index - _tailStart;
+        if (tail is not null && (uint)offset < (uint)tail.Length)
+            return ref tail[offset];
         var segment = OverflowSegment(index, out int local);
         return ref segment[local];
     }
@@ -116,13 +142,25 @@ internal sealed class ComponentSparseSet<T>() : ComponentSparseSetBase(Array.Emp
     {
         if (index < Dense.Length)
             return ref Dense[index];
+        var tail = _tail;
+        int offset = index - _tailStart;
+        if (tail is not null && (uint)offset < (uint)tail.Length)
+            return ref tail[offset];
         if (_borrowDepth == 0)
             return ref MemoryHelpers.GetValueOrResize(ref Dense, index);
+        return ref AddOverflowRow(index);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private ref T AddOverflowRow(int index)
+    {
         var overflow = _overflow ??= [];
         int capacity = overflow.Count == 0 ? Dense.Length : overflow[^1].Length * 2;
         while (index >= capacity)
         {
-            overflow.Add(new T[capacity]);
+            _tail = new T[capacity];
+            _tailStart = capacity;
+            overflow.Add(_tail);
             capacity *= 2;
         }
         return ref OverflowRow(index);
@@ -213,6 +251,8 @@ internal sealed class ComponentSparseSet<T>() : ComponentSparseSetBase(Array.Emp
 
     public override void Remove(int id, bool call)
     {
+        if (_overflow is { } overflow)
+            Join(overflow);
         var sparse = _sparse;
         var dense = Dense;
         var ids = _ids;

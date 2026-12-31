@@ -311,7 +311,12 @@ namespace Unity.Jobs
                 }
                 finally { ArrayAllocator.EndArrayTemp(&temp); }
             }
-            finally { scope.Exit(); }
+            catch
+            {
+                scope.Exit();
+                throw;
+            }
+            scope.Exit();
         }
     }
 
@@ -341,7 +346,12 @@ namespace Unity.Jobs
                 }
                 finally { ArrayAllocator.EndArrayTemp(&temp); }
             }
-            finally { scope.Exit(); }
+            catch
+            {
+                scope.Exit();
+                throw;
+            }
+            scope.Exit();
         }
 
         public static JobHandle Schedule<T>(this T jobData, int arrayLength, int innerloopBatchCount, JobHandle dependsOn = default) where T : struct, IJobParallelFor

@@ -58,7 +58,15 @@ internal partial class UpdateFilter : IComponentUpdateFilter
 
         if (_parallel is { } inst)
         {
-            inst.Update();
+            _world._parallelUpdateActive = true;
+            try
+            {
+                inst.Update();
+            }
+            finally
+            {
+                _world._parallelUpdateActive = false;
+            }
         }
         else
         {
