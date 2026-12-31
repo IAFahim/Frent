@@ -22,6 +22,7 @@ namespace Unity.Jobs
             public int Slot;
             public int Home;
             public bool Owner;
+            public bool Caller;
             public bool InJob;
             public bool Executing;
         }
@@ -89,10 +90,18 @@ namespace Unity.Jobs
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void TakeBeforeWorkerJob(ref ThreadState state)
+        {
+            if (state.Home == 0) Classify(ref state);
+            if (!state.Caller) Take(ref state);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
         private static void Classify(ref ThreadState state)
         {
             Thread thread = Thread.CurrentThread;
             bool background = thread.IsThreadPoolThread || (thread.IsBackground && thread.Name != null && thread.Name.StartsWith("Frent.Native ", StringComparison.Ordinal));
+            state.Caller = !background;
             if (!background)
             {
                 lock (s_gate)
@@ -206,14 +215,17 @@ namespace Unity.Jobs
         }
     }
 
-    internal readonly struct JobScope
+    internal readonly ref struct JobScope
     {
+        private readonly ref JobThreadSlots.ThreadState _state;
         private readonly bool _inJob;
         private readonly bool _executing;
         private readonly bool _held;
 
-        private JobScope(in JobThreadSlots.ThreadState state)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private JobScope(ref JobThreadSlots.ThreadState state)
         {
+            _state = ref state;
             _inJob = state.InJob;
             _executing = state.Executing;
             _held = state.Slot != 0;
@@ -223,7 +235,8 @@ namespace Unity.Jobs
         public static JobScope Enter()
         {
             ref JobThreadSlots.ThreadState state = ref JobThreadSlots.State;
-            var scope = new JobScope(in state);
+            var scope = new JobScope(ref state);
+            if (!state.Caller && state.Slot == 0) JobThreadSlots.TakeBeforeWorkerJob(ref state);
             state.InJob = true;
             state.Executing = true;
             return scope;
@@ -233,7 +246,7 @@ namespace Unity.Jobs
         public static JobScope EnterRun()
         {
             ref JobThreadSlots.ThreadState state = ref JobThreadSlots.State;
-            var scope = new JobScope(in state);
+            var scope = new JobScope(ref state);
             state.InJob = true;
             return scope;
         }
@@ -241,7 +254,7 @@ namespace Unity.Jobs
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Exit()
         {
-            ref JobThreadSlots.ThreadState state = ref JobThreadSlots.State;
+            ref JobThreadSlots.ThreadState state = ref _state;
             if (!_held && state.Slot != 0) JobThreadSlots.Give(ref state);
             state.InJob = _inJob;
             state.Executing = _executing;

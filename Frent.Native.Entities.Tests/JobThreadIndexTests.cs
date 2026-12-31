@@ -271,6 +271,46 @@ namespace UnityCompatTests
             public void Execute(int index) => Probe.Visit(_index, 20000);
         }
 
+        private struct TlsRunJob : IJob
+        {
+            public SlotProbe Probe;
+            public int Rounds;
+
+            public void Execute()
+            {
+                for (int i = 0; i < Rounds; i++) Probe.Visit(JobsUtility.ThreadIndex, 100);
+            }
+        }
+
+        private struct LockHolderJob : IJob
+        {
+            [NativeDisableUnsafePtrRestriction] public int* Gate;
+
+            public void Execute()
+            {
+                while (Interlocked.CompareExchange(ref Gate[0], 1, 0) != 0) Thread.Yield();
+                Volatile.Write(ref Gate[1], 1);
+                long deadline = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 4;
+                while (Volatile.Read(ref Gate[2]) < JobsUtility.ThreadIndexCount - 1 && Stopwatch.GetTimestamp() < deadline) Thread.Yield();
+                Gate[3] = JobsUtility.ThreadIndex;
+                Volatile.Write(ref Gate[0], 0);
+            }
+        }
+
+        private struct LockWaiterJob : IJobFor
+        {
+            [NativeSetThreadIndex] private int _index;
+            [NativeDisableUnsafePtrRestriction] public int* Gate;
+
+            public void Execute(int index)
+            {
+                Interlocked.Increment(ref Gate[2]);
+                while (Interlocked.CompareExchange(ref Gate[0], 1, 0) != 0) Thread.Yield();
+                Volatile.Write(ref Gate[0], 0);
+                Interlocked.Add(ref Gate[4], _index >= 0 ? 1 : 0);
+            }
+        }
+
         private struct GatedNestedJob : IJob
         {
             [NativeSetThreadIndex] private int _index;
@@ -597,7 +637,27 @@ namespace UnityCompatTests
         }
 
         [Test]
-        public void SecondCallingThread_GetsItsOwnIndex()
+        public void WorkerJob_ReadsItsIndexWhileHoldingALockOthersWaitFor()
+        {
+            int* gate = (int*)System.Runtime.InteropServices.NativeMemory.AllocZeroed(5, sizeof(int));
+            JobHandle holder = new LockHolderJob { Gate = gate }.Schedule();
+            long deadline = Stopwatch.GetTimestamp() + 10 * Stopwatch.Frequency;
+            while (Volatile.Read(ref gate[1]) == 0 && Stopwatch.GetTimestamp() < deadline) Thread.Sleep(0);
+            Assert.That(gate[1], Is.EqualTo(1), "the first job did not start");
+            JobHandle a = new LockWaiterJob { Gate = gate }.ScheduleParallel(64, 1);
+            JobHandle b = new LockWaiterJob { Gate = gate }.ScheduleParallel(64, 1);
+            JobHandle all = JobHandle.CombineDependencies(holder, a, b);
+            while (!all.IsCompleted && Stopwatch.GetTimestamp() < deadline) Thread.Sleep(1);
+            Assert.That(all.IsCompleted, Is.True, "a job holding the lock waited for an index that lock waiters held");
+            all.Complete();
+            Assert.That(gate[4], Is.EqualTo(128));
+            Assert.That(gate[3], Is.InRange(1, JobsUtility.ThreadIndexCount - 1));
+            System.Runtime.InteropServices.NativeMemory.Free(gate);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void SecondCallingThread_GetsItsOwnIndex(bool marked)
         {
             SlotProbe probe = SlotProbe.Create();
             try
@@ -607,17 +667,23 @@ namespace UnityCompatTests
                 {
                     try
                     {
-                        for (int i = 0; i < 400; i++) new SingleSlotJob { Probe = probe, Rounds = 8 }.Run();
+                        for (int i = 0; i < 400; i++) RunOne();
                     }
                     catch (Exception ex) { error = ex; }
                 });
                 other.Start();
-                for (int i = 0; i < 400; i++) new SingleSlotJob { Probe = probe, Rounds = 8 }.Run();
+                for (int i = 0; i < 400; i++) RunOne();
                 other.Join();
                 Assert.That(error, Is.Null);
                 probe.AssertExclusive(2 * 400 * 8);
             }
             finally { probe.Free(); }
+
+            void RunOne()
+            {
+                if (marked) new SingleSlotJob { Probe = probe, Rounds = 8 }.Run();
+                else new TlsRunJob { Probe = probe, Rounds = 8 }.Run();
+            }
         }
 
         [Test]

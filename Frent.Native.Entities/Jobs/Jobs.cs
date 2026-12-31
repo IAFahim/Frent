@@ -292,11 +292,6 @@ namespace Unity.Jobs
         public static void RunByRef<T>(this ref T jobData, int arrayLength) where T : struct, IJobFor
         {
             DeferredArrayPatcher<T>.Patch(ref jobData);
-            if (!ThreadIndexInjector<T>.HasFields)
-            {
-                for (int i = 0; i < arrayLength; i++) jobData.Execute(i);
-                return;
-            }
             JobScope scope = JobScope.EnterRun();
             try
             {
@@ -321,11 +316,6 @@ namespace Unity.Jobs
         public static void RunByRef<T>(this ref T jobData) where T : struct, IJob
         {
             DeferredArrayPatcher<T>.Patch(ref jobData);
-            if (!ThreadIndexInjector<T>.HasFields)
-            {
-                jobData.Execute();
-                return;
-            }
             JobScope scope = JobScope.EnterRun();
             try
             {
@@ -353,11 +343,6 @@ namespace Unity.Jobs
         public static void RunByRef<T>(this ref T jobData, int arrayLength) where T : struct, IJobParallelFor
         {
             DeferredArrayPatcher<T>.Patch(ref jobData);
-            if (!ThreadIndexInjector<T>.HasFields)
-            {
-                for (int i = 0; i < arrayLength; i++) jobData.Execute(i);
-                return;
-            }
             JobScope scope = JobScope.EnterRun();
             try
             {
