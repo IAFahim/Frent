@@ -36,7 +36,7 @@ namespace UnityCompatTests
             [NativeSetThreadIndex] public int ThreadIndex;
             public void Execute(int index)
             {
-                if (!JobsUtility.IsExecutingJob || ThreadIndex != JobsUtility.ClampThreadIndex(JobsUtility.ThreadIndex))
+                if (!JobsUtility.IsExecutingJob || ThreadIndex != JobsUtility.ThreadIndex || (uint)ThreadIndex >= (uint)JobsUtility.ThreadIndexCount)
                     throw new InvalidOperationException("Job context was not set");
                 Output[index] = Input[index] * 2;
             }
