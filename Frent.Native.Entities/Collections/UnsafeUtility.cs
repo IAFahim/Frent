@@ -10,6 +10,78 @@ namespace Unity.Collections.LowLevel.Unsafe
     {
         private static long s_liveBytes;
         private static long s_liveBlocks;
+        [ThreadStatic] private static ArrayTempScope* s_arrayTemp;
+
+        internal struct ArrayTempLink
+        {
+            internal ArrayTempLink* Previous, Next;
+            internal int Thread;
+        }
+
+        internal struct ArrayTempScope
+        {
+            internal ArrayTempScope* Parent;
+            internal ArrayTempLink Root;
+        }
+
+        internal static void BeginArrayTemp(ArrayTempScope* scope)
+        {
+            scope->Parent = s_arrayTemp;
+            scope->Root.Previous = scope->Root.Next = &scope->Root;
+            s_arrayTemp = scope;
+        }
+
+        internal static void EndArrayTemp(ArrayTempScope* scope)
+        {
+            s_arrayTemp = scope->Parent;
+            while (scope->Root.Next != &scope->Root)
+                Free((byte*)(scope->Root.Next + 1) + 16, Allocator.Temp);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void* MallocArray(long size, int alignment, Allocator allocator)
+        {
+            var scope = allocator == Allocator.Temp ? s_arrayTemp : null;
+            return scope == null ? Malloc(size, alignment, allocator) : MallocScopedArray(size, alignment, scope);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void* MallocScopedArray(long size, int alignment, ArrayTempScope* scope)
+        {
+            if (size <= 0) size = 1;
+            int align = alignment <= 16 ? 16 : (int)BitOperations.RoundUpToPowerOf2((uint)alignment);
+            int offset = (16 + sizeof(ArrayTempLink) + align - 1) & -align;
+            byte* user = (byte*)NativeMemory.AlignedAlloc((nuint)(size + offset), (nuint)align) + offset;
+            ((long*)user)[-2] = size;
+            ((long*)user)[-1] = -offset;
+            var link = (ArrayTempLink*)(user - 16) - 1;
+            link->Thread = Environment.CurrentManagedThreadId;
+            var root = &scope->Root;
+            link->Previous = root;
+            link->Next = root->Next;
+            root->Next->Previous = link;
+            root->Next = link;
+            Interlocked.Add(ref s_liveBytes, size);
+            Interlocked.Increment(ref s_liveBlocks);
+            return user;
+        }
+
+        private static long DetachArrayTemp(void* memory, long offset)
+        {
+            var link = (ArrayTempLink*)((byte*)memory - 16) - 1;
+            if (link->Thread != Environment.CurrentManagedThreadId)
+                throw new InvalidOperationException("Job-local Temp array must be disposed on its allocating thread.");
+            link->Previous->Next = link->Next;
+            link->Next->Previous = link->Previous;
+            ((long*)memory)[-1] = -offset;
+            return -offset;
+        }
+
+        internal static void DetachArrayTemp(void* memory)
+        {
+            long offset = ((long*)memory)[-1];
+            if (offset < 0) DetachArrayTemp(memory, offset);
+        }
 
         public static long LiveBytes => Interlocked.Read(ref s_liveBytes);
         public static long LiveBlocks => Interlocked.Read(ref s_liveBlocks);
@@ -37,8 +109,9 @@ namespace Unity.Collections.LowLevel.Unsafe
         {
             if (memory == null) return;
             long size = ((long*)memory)[-2];
-            long alignment = ((long*)memory)[-1];
-            NativeMemory.AlignedFree((byte*)memory - alignment);
+            long offset = ((long*)memory)[-1];
+            if (offset < 0) offset = DetachArrayTemp(memory, offset);
+            NativeMemory.AlignedFree((byte*)memory - offset);
             Interlocked.Add(ref s_liveBytes, -size);
             Interlocked.Decrement(ref s_liveBlocks);
         }

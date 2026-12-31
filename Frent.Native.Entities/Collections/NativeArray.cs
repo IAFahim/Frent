@@ -19,7 +19,7 @@ namespace Unity.Collections
             _length = length;
             _allocator = allocator;
             long bytes = (long)length * Unsafe.SizeOf<T>();
-            _buffer = bytes == 0 ? null : UnsafeUtility.Malloc(bytes, 16, allocator);
+            _buffer = bytes == 0 ? null : UnsafeUtility.MallocArray(bytes, 16, allocator);
             if (_buffer != null && options == NativeArrayOptions.ClearMemory)
                 UnsafeUtility.MemClear(_buffer, bytes);
         }
@@ -136,6 +136,7 @@ namespace Unity.Collections
             }
             void* buf = _buffer;
             Allocator alloc = _allocator;
+            if (alloc == Allocator.Temp) UnsafeUtility.DetachArrayTemp(buf);
             _buffer = null;
             _length = 0;
             _allocator = Allocator.Invalid;

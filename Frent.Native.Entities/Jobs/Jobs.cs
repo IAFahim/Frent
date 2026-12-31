@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Frent.Native;
 using Unity.Collections;
+using ArrayAllocator = Unity.Collections.LowLevel.Unsafe.UnsafeUtility;
 
 namespace Unity.Jobs.LowLevel.Unsafe
 {
@@ -206,19 +207,25 @@ namespace Unity.Jobs
     {
         public T Job;
 
-        public void Execute(int start, int end, int threadIndex)
+        public unsafe void Execute(int start, int end, int threadIndex)
         {
             bool prev = LowLevel.Unsafe.JobsUtility.s_isExecutingJob;
             int prevIdx = LowLevel.Unsafe.JobsUtility.s_threadIndex;
             LowLevel.Unsafe.JobsUtility.s_isExecutingJob = true;
             LowLevel.Unsafe.JobsUtility.s_threadIndex = threadIndex;
+            ArrayAllocator.ArrayTempScope scope = default;
+            ArrayAllocator.BeginArrayTemp(&scope);
             try
             {
                 ThreadIndexInjector<T>.Inject(ref Job, threadIndex);
                 DeferredArrayPatcher<T>.Patch(ref Job);
                 Job.Execute();
             }
-            finally { LowLevel.Unsafe.JobsUtility.s_isExecutingJob = prev; LowLevel.Unsafe.JobsUtility.s_threadIndex = prevIdx; }
+            finally
+            {
+                try { ArrayAllocator.EndArrayTemp(&scope); }
+                finally { LowLevel.Unsafe.JobsUtility.s_isExecutingJob = prev; LowLevel.Unsafe.JobsUtility.s_threadIndex = prevIdx; }
+            }
         }
     }
 
@@ -355,17 +362,19 @@ namespace Unity.Jobs
             => ScheduleParallel(jobData, arrayLength, innerloopBatchCount, dependsOn);
 
         public static void Run<T>(this T jobData, int arrayLength) where T : struct, IJobFor
-        {
-            ThreadIndexInjector<T>.Inject(ref jobData, 0);
-            DeferredArrayPatcher<T>.Patch(ref jobData);
-            for (int i = 0; i < arrayLength; i++) jobData.Execute(i);
-        }
+            => RunByRef(ref jobData, arrayLength);
 
-        public static void RunByRef<T>(this ref T jobData, int arrayLength) where T : struct, IJobFor
+        public static unsafe void RunByRef<T>(this ref T jobData, int arrayLength) where T : struct, IJobFor
         {
-            ThreadIndexInjector<T>.Inject(ref jobData, 0);
-            DeferredArrayPatcher<T>.Patch(ref jobData);
-            for (int i = 0; i < arrayLength; i++) jobData.Execute(i);
+            ArrayAllocator.ArrayTempScope scope = default;
+            ArrayAllocator.BeginArrayTemp(&scope);
+            try
+            {
+                ThreadIndexInjector<T>.Inject(ref jobData, 0);
+                DeferredArrayPatcher<T>.Patch(ref jobData);
+                for (int i = 0; i < arrayLength; i++) jobData.Execute(i);
+            }
+            finally { ArrayAllocator.EndArrayTemp(&scope); }
         }
     }
 
@@ -378,17 +387,19 @@ namespace Unity.Jobs
             => Schedule(jobData, dependsOn);
 
         public static void Run<T>(this T jobData) where T : struct, IJob
-        {
-            ThreadIndexInjector<T>.Inject(ref jobData, 0);
-            DeferredArrayPatcher<T>.Patch(ref jobData);
-            jobData.Execute();
-        }
+            => RunByRef(ref jobData);
 
-        public static void RunByRef<T>(this ref T jobData) where T : struct, IJob
+        public static unsafe void RunByRef<T>(this ref T jobData) where T : struct, IJob
         {
-            ThreadIndexInjector<T>.Inject(ref jobData, 0);
-            DeferredArrayPatcher<T>.Patch(ref jobData);
-            jobData.Execute();
+            ArrayAllocator.ArrayTempScope scope = default;
+            ArrayAllocator.BeginArrayTemp(&scope);
+            try
+            {
+                ThreadIndexInjector<T>.Inject(ref jobData, 0);
+                DeferredArrayPatcher<T>.Patch(ref jobData);
+                jobData.Execute();
+            }
+            finally { ArrayAllocator.EndArrayTemp(&scope); }
         }
 
         public static JobHandle Schedule<T>(this T jobData, int arrayLength, int innerloopBatchCount, JobHandle dependsOn = default) where T : struct, IJobParallelFor
