@@ -309,6 +309,13 @@ namespace Frent.Native
         public abstract void Release();
     }
 
+    internal enum InitialPoolGrowth
+    {
+        Default,
+        ExactThird,
+        ExactSecondAndThird
+    }
+
     /// <summary>A pooled work item for one body type.</summary>
     internal sealed unsafe class JobItem<TBody> : JobItem where TBody : struct, IRangeBody
     {
@@ -328,7 +335,9 @@ namespace Frent.Native
         /// An item from the pool. Allocates only when the pool is empty (warm-up); it then creates as many items as exist
         /// already (up to 64), so the pool doubles and settles at the peak number of unfinished jobs of this type.
         /// </summary>
-        public static JobItem<TBody> Rent()
+        public static JobItem<TBody> Rent() => Rent(InitialPoolGrowth.Default);
+
+        internal static JobItem<TBody> Rent(InitialPoolGrowth growth)
         {
             JobItem<TBody>? item = null;
             NativeSpinLock.Enter(ref s_lock);
@@ -341,7 +350,9 @@ namespace Frent.Native
             if (item == null)
             {
                 item = new JobItem<TBody>();
-                int extra = Math.Min(64, Interlocked.Increment(ref s_created)) - 1;
+                int created = Interlocked.Increment(ref s_created);
+                int extra = (created == 2 && growth == InitialPoolGrowth.ExactSecondAndThird) ||
+                    (created == 3 && growth != InitialPoolGrowth.Default) ? 0 : Math.Min(64, created) - 1;
                 for (int i = 0; i < extra; i++)
                 {
                     Interlocked.Increment(ref s_created);
