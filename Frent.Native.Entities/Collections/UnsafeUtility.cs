@@ -11,11 +11,12 @@ namespace Unity.Collections.LowLevel.Unsafe
         private static long s_liveBytes;
         private static long s_liveBlocks;
         [ThreadStatic] private static ArrayTempScope* s_arrayTemp;
+        private const int ArrayTempThreadShift = 31;
+        private const long ArrayTempOffsetMask = int.MaxValue;
 
         internal struct ArrayTempLink
         {
             internal ArrayTempLink* Previous, Next;
-            internal int Thread;
         }
 
         internal struct ArrayTempScope
@@ -53,9 +54,9 @@ namespace Unity.Collections.LowLevel.Unsafe
             int offset = (16 + sizeof(ArrayTempLink) + align - 1) & -align;
             byte* user = (byte*)NativeMemory.AlignedAlloc((nuint)(size + offset), (nuint)align) + offset;
             ((long*)user)[-2] = size;
-            ((long*)user)[-1] = -offset;
+            long owner = (long)Environment.CurrentManagedThreadId & uint.MaxValue;
+            ((long*)user)[-1] = long.MinValue | (owner << ArrayTempThreadShift) | (uint)offset;
             var link = (ArrayTempLink*)(user - 16) - 1;
-            link->Thread = Environment.CurrentManagedThreadId;
             var root = &scope->Root;
             link->Previous = root;
             link->Next = root->Next;
@@ -66,15 +67,16 @@ namespace Unity.Collections.LowLevel.Unsafe
             return user;
         }
 
-        private static long DetachArrayTemp(void* memory, long offset)
+        private static long DetachArrayTemp(void* memory, long tag)
         {
-            var link = (ArrayTempLink*)((byte*)memory - 16) - 1;
-            if (link->Thread != Environment.CurrentManagedThreadId)
+            if (unchecked((int)(tag >> ArrayTempThreadShift)) != Environment.CurrentManagedThreadId)
                 throw new InvalidOperationException("Job-local Temp array must be disposed on its allocating thread.");
+            var link = (ArrayTempLink*)((byte*)memory - 16) - 1;
             link->Previous->Next = link->Next;
             link->Next->Previous = link->Previous;
-            ((long*)memory)[-1] = -offset;
-            return -offset;
+            long offset = tag & ArrayTempOffsetMask;
+            ((long*)memory)[-1] = offset;
+            return offset;
         }
 
         internal static void DetachArrayTemp(void* memory)
