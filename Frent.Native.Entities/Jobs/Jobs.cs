@@ -441,7 +441,7 @@ namespace Unity.Jobs
                 if (limit <= 0) return dependsOn;
                 DeferredArrayPatcher<T>.Patch(ref jobData);
                 var opts = new ScheduleOptions { MaxThreads = maxT, MinItemsPerThread = minPer };
-                return new JobHandle(NativeJobs.Schedule(new ParallelForDeferSliceAdapter<T> { Job = jobData }, limit, default, opts));
+                return new JobHandle(NativeJobs.Schedule(new ParallelForDeferSliceAdapter<T> { Job = jobData }, limit, dependsOn.Inner, opts));
             }
             return new JobHandle(NativeJobs.Schedule(new ParallelForDeferAdapter<T> { Job = jobData, CountPtr = forEachCount, InnerBatchCount = minPer, MaxThreads = maxT }, 1, dependsOn.Inner, new ScheduleOptions { MaxThreads = 1 }));
         }
