@@ -144,6 +144,7 @@ namespace Frent.Native
         private const int ContinuationsPerPage = 1024;
 
         private static int s_lock;
+        internal static readonly object CompletionGate = new object();
         private static JobRecord* s_freeRecords;
         private static JobContinuation* s_freeContinuations;
         private static long s_recordCount;
@@ -685,7 +686,6 @@ namespace Frent.Native
     internal static unsafe class JobGate
     {
         private static int s_waiters;
-        private static readonly object s_gate = new object();
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Notify()
@@ -696,7 +696,8 @@ namespace Frent.Native
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void NotifySlow()
         {
-            lock (s_gate) Monitor.PulseAll(s_gate);
+            object gate = JobPool.CompletionGate;
+            lock (gate) Monitor.PulseAll(gate);
         }
 
         public static void Wait(JobRecord* r, int generation)
@@ -714,10 +715,11 @@ namespace Frent.Native
             Interlocked.Increment(ref s_waiters);
             try
             {
-                lock (s_gate)
+                object gate = JobPool.CompletionGate;
+                lock (gate)
                 {
                     while (!JobRecord.IsDone(r, generation))
-                        Monitor.Wait(s_gate, 1);
+                        Monitor.Wait(gate, 1);
                 }
             }
             finally

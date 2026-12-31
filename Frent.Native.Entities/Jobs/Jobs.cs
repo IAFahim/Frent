@@ -437,10 +437,12 @@ namespace Unity.Jobs
             {
                 int limit = *forEachCount;
                 if (limit <= 0) return dependsOn;
+                JobThreadIndex.PrepareForInlineRun();
                 DeferredArrayPatcher<T>.Patch(ref jobData);
                 var opts = new ScheduleOptions { MaxThreads = maxT, MinItemsPerThread = minPer };
                 return new JobHandle(NativeJobs.ScheduleWithInitialGrowth(new ParallelForDeferAdapter<T> { Job = jobData, MaxThreads = ParallelForDeferAdapter<T>.PatchedRangeMode }, limit, default, opts, ParallelForDeferAdapter<T>.Growth(nested: false)));
             }
+            JobThreadIndex.PrepareForInlineRun();
             return new JobHandle(NativeJobs.ScheduleWithInitialGrowth(new ParallelForDeferAdapter<T> { Job = jobData, CountPtr = forEachCount, InnerBatchCount = minPer, MaxThreads = maxT }, 1, dependsOn.Inner, new ScheduleOptions { MaxThreads = 1 }, ParallelForDeferAdapter<T>.Growth(nested: false)));
         }
     }
