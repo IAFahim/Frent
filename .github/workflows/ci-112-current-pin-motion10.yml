@@ -1,0 +1,202 @@
+name: Frent 112 current-pin managed Motion ten-case diagnostic
+
+on:
+  push:
+    branches: [ci/112-current-pin-motion10-18977c50-r3]
+
+permissions:
+  contents: read
+
+jobs:
+  motion-ten:
+    if: ${{ github.repository == 'IAFahim/Frent' && github.event_name == 'push' && github.ref == 'refs/heads/ci/112-current-pin-motion10-18977c50-r3' && github.event.created && !github.event.forced && github.event.before == '0000000000000000000000000000000000000000' && github.run_attempt == 1 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      DOTNET_CLI_UI_LANGUAGE: en-US
+      DOTNET_NOLOGO: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1'
+      DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: 'true'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      UseSharedCompilation: 'false'
+      BuildInParallel: 'false'
+      RestoreBuildInParallel: 'false'
+      JUDGE_SHA: 16536f26d4ef8ec67335f0a016af0213eb2f13040bf7d5b21760ed91cdf49562
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          path: frent
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - id: bootstrap
+        name: Verify helper-only first push and isolate the exact candidate
+        shell: bash
+        working-directory: frent
+        run: |
+          set -euo pipefail
+          test "$RUNNER_OS" = Linux
+          test "$RUNNER_ARCH" = X64
+          test "$(uname -m)" = x86_64
+          test "$GITHUB_REF" = refs/heads/ci/112-current-pin-motion10-18977c50-r3
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -1 HEAD)" = "$GITHUB_SHA 18977c502efa896783a7813065835496a93af394"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          diff -u <(printf 'A\t.github/workflows/ci-112-current-pin-motion10.yml\nA\teng/scratch/frent112-motion10/judge.py\n') <(git diff-tree --no-commit-id --name-status -r HEAD | LC_ALL=C sort)
+          printf '%s  %s\n' "$JUDGE_SHA" eng/scratch/frent112-motion10/judge.py | sha256sum --strict -c --status
+          export OUT="$RUNNER_TEMP/frent112-current-motion10"
+          DOTNET_INSTALL_DIR="$RUNNER_TEMP/frent112-motion-sdk"
+          DOTNET_CLI_HOME="$OUT/home"
+          DOTNET_ROOT_X64="$DOTNET_INSTALL_DIR"
+          DOTNET_HOST_PATH="$DOTNET_INSTALL_DIR/dotnet"
+          NUGET_PACKAGES="$OUT/nuget"
+          NUGET_HTTP_CACHE_PATH="$OUT/http-cache"
+          test ! -e "$OUT"
+          test ! -L "$OUT"
+          test ! -e "$DOTNET_INSTALL_DIR"
+          test ! -L "$DOTNET_INSTALL_DIR"
+          for name in OUT DOTNET_INSTALL_DIR DOTNET_CLI_HOME DOTNET_ROOT_X64 DOTNET_HOST_PATH NUGET_PACKAGES NUGET_HTTP_CACHE_PATH; do
+            printf '%s=%s\n' "$name" "${!name}" >> "$GITHUB_ENV"
+          done
+          test "$(realpath "$RUNNER_TEMP")" = "$RUNNER_TEMP"
+          mkdir -m 700 "$OUT"
+          cp --no-clobber eng/scratch/frent112-motion10/judge.py "$OUT/judge.py"
+          printf '%s  %s\n' "$JUDGE_SHA" "$OUT/judge.py" | sha256sum --strict -c --status
+          git switch --detach 18977c502efa896783a7813065835496a93af394
+          test "$(git rev-parse 'HEAD^{tree}')" = a9cd8129e72ad98b5216ba8ba29ce8a57b53e232
+          test -z "$(git status --porcelain --untracked-files=all)"
+          mkdir -m 700 "$DOTNET_INSTALL_DIR" "$DOTNET_CLI_HOME" "$NUGET_PACKAGES" "$NUGET_HTTP_CACHE_PATH" "$OUT/motion-results"
+          cat > "$OUT/NuGet.Config" <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration>
+            <packageSources><clear/><add key="nuget.org" value="https://api.nuget.org/v3/index.json" protocolVersion="3"/></packageSources>
+            <fallbackPackageFolders><clear/></fallbackPackageFolders>
+          </configuration>
+          XML
+          cat > "$OUT/admit.sh" <<'SH'
+          set -euo pipefail
+          for root in "$OUT" "$GITHUB_WORKSPACE"; do
+            available=$(df -Pk -- "$root" | awk 'NR==2 {print $4}')
+            [[ "$available" =~ ^[0-9]+$ ]]
+            test "$available" -ge 8388608
+          done
+          available=$(awk '$1=="MemAvailable:" {print $2}' /proc/meminfo)
+          [[ "$available" =~ ^[0-9]+$ ]]
+          test "$available" -ge 4718592
+          SH
+          bash "$OUT/admit.sh"
+          echo 'MOTION10_HELPER_OK exact-parent-only; product detached'
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: IAFahim/tl
+          ref: fb42b4e9394d131dad67713746e15cb743c6725f
+          path: inputs/tl
+          persist-credentials: false
+          submodules: false
+          lfs: false
+          fetch-depth: 1
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: IAFahim/tl.motion
+          ref: 6edbc1fb60aba06f270fcc272fac5a6cd4c21091
+          path: inputs/tl.motion
+          persist-credentials: false
+          submodules: false
+          lfs: false
+          fetch-depth: 1
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.405'
+          cache: false
+      - name: Verify exact public TL and Motion sources, SDK and deployed extractor
+        shell: bash
+        working-directory: frent
+        run: |
+          set -euo pipefail
+          bash "$OUT/admit.sh"
+          test "$DOTNET_ROOT" = "$DOTNET_INSTALL_DIR"
+          test "$(realpath "$(command -v dotnet)")" = "$DOTNET_INSTALL_DIR/dotnet"
+          dotnet="$DOTNET_INSTALL_DIR/dotnet"
+          test "$("$dotnet" --version)" = 10.0.405
+          test "$("$dotnet" --list-sdks | awk '{print $1}')" = 10.0.405
+          test "$("$dotnet" --list-runtimes | awk '$1=="Microsoft.NETCore.App" {print $2}')" = 10.0.16
+          { "$dotnet" --version; "$dotnet" --list-sdks; "$dotnet" --list-runtimes; } > "$OUT/sdk.log"
+          test "$(git -C "$GITHUB_WORKSPACE/inputs/tl" rev-parse HEAD)" = fb42b4e9394d131dad67713746e15cb743c6725f
+          test "$(git -C "$GITHUB_WORKSPACE/inputs/tl.motion" rev-parse HEAD)" = 6edbc1fb60aba06f270fcc272fac5a6cd4c21091
+          test "$(git hash-object "$GITHUB_WORKSPACE/inputs/tl/unity/com.tl.unity/Tl.Unity/Tl.Gen.Unity.dll")" = a2bcf722f36b62f1629d193a8a3d7ae0265de484
+          test "$(git hash-object "$GITHUB_WORKSPACE/inputs/tl/src/Tl.Core/LibraryAssembler.cs")" = e346fe8b54349f25821233bf9b92b15e87343932
+          test "$(git hash-object Frent.Native.Entities.StudioMotion.Tests/extract_fixture.py)" = d5764527ec1b3c8dc673fa972d0c1b98afc4edaf
+          test "$(git hash-object Frent.Native.Entities.StudioMotion.Tests/verify_run.py)" = 339c739448bc1c3025557fb908593e86a924fae9
+          python3 -I -B Frent.Native.Entities.StudioMotion.Tests/extract_fixture.py "$GITHUB_WORKSPACE/inputs/tl.motion" "$OUT/MotionStandaloneManagedProbe.cs"
+          printf '%s  %s\n' "$JUDGE_SHA" "$OUT/judge.py" | sha256sum --strict -c --status
+          python3 -I -B "$OUT/judge.py" pre "$PWD" "$GITHUB_WORKSPACE/inputs" "$OUT" "$DOTNET_INSTALL_DIR"
+      - name: One ordinary Release build of the existing Motion project
+        shell: bash
+        working-directory: frent
+        run: |
+          set -euo pipefail
+          bash "$OUT/admit.sh"
+          project=Frent.Native.Entities.StudioMotion.Tests/MotionTests.csproj
+          props=(-p:StudioLibsRoot="$GITHUB_WORKSPACE/inputs" -p:MotionCompanion="$OUT/MotionStandaloneManagedProbe.cs" -p:RestoreConfigFile="$OUT/NuGet.Config" -p:RestoreSources=https://api.nuget.org/v3/index.json -p:RestorePackagesPath="$NUGET_PACKAGES")
+          test ! -e "$OUT/artifacts"
+          set +e
+          timeout --signal=TERM --kill-after=20s 9m "$DOTNET_INSTALL_DIR/dotnet" build "$project" -c Release -warnaserror --verbosity normal --artifacts-path "$OUT/artifacts" "${props[@]}" > "$OUT/build.log" 2>&1
+          rc=$?
+          set -e
+          printf '%d\n' "$rc" > "$OUT/build.exit"
+          echo "MOTION10_BUILD_EXIT $rc sha256=$(sha256sum "$OUT/build.log" | cut -d' ' -f1)"
+          test "$rc" -eq 0
+          bash "$OUT/admit.sh"
+          python3 -I -B Frent.Native.Entities.StudioMotion.Tests/verify_run.py build "$OUT/build.log"
+          printf '%s  %s\n' "$JUDGE_SHA" "$OUT/judge.py" | sha256sum --strict -c --status
+          python3 -I -B "$OUT/judge.py" built "$PWD" "$GITHUB_WORKSPACE/inputs" "$OUT" "$DOTNET_INSTALL_DIR"
+      - name: Run only the original ten-case selected managed Motion tests
+        shell: bash
+        working-directory: frent
+        run: |
+          set -euo pipefail
+          bash "$OUT/admit.sh"
+          test "$("$DOTNET_INSTALL_DIR/dotnet" --version)" = 10.0.405
+          test "$("$DOTNET_INSTALL_DIR/dotnet" --list-runtimes | awk '$1=="Microsoft.NETCore.App" {print $2}')" = 10.0.16
+          project=Frent.Native.Entities.StudioMotion.Tests/MotionTests.csproj
+          props=(-p:StudioLibsRoot="$GITHUB_WORKSPACE/inputs" -p:MotionCompanion="$OUT/MotionStandaloneManagedProbe.cs" -p:RestoreConfigFile="$OUT/NuGet.Config" -p:RestoreSources=https://api.nuget.org/v3/index.json -p:RestorePackagesPath="$NUGET_PACKAGES")
+          test -z "$(find "$OUT/motion-results" -mindepth 1 -print -quit)"
+          test ! -e "$OUT/hosttrace.log"
+          set +e
+          DOTNET_HOST_TRACE=1 DOTNET_HOST_TRACE_VERBOSITY=4 DOTNET_HOST_TRACEFILE="$OUT/hosttrace.log" \
+          timeout --signal=TERM --kill-after=20s 4m "$DOTNET_INSTALL_DIR/dotnet" test "$project" -c Release --no-build --no-restore \
+            --artifacts-path "$OUT/artifacts" "${props[@]}" \
+            --filter 'FullyQualifiedName=Tl.Pack.Motion.Tests.MotionPackTests.ThreeLoopingObjectsGiveTheDotNetHashAndAllocateNothingWarm|FullyQualifiedName~Tl.Pack.Motion.Tests.MotionStandaloneManagedProbeTests.' \
+            --logger 'trx;LogFileName=motion-runtime.trx' --logger 'console;verbosity=normal' \
+            --results-directory "$OUT/motion-results" \
+            -- RunConfiguration.TreatNoTestsAsError=true > "$OUT/test.log" 2>&1
+          rc=$?
+          set -e
+          printf '%d\n' "$rc" > "$OUT/test.exit"
+          echo "MOTION10_TEST_EXIT $rc sha256=$(sha256sum "$OUT/test.log" | cut -d' ' -f1)"
+          test "$rc" -eq 0
+          bash "$OUT/admit.sh"
+          python3 -I -B Frent.Native.Entities.StudioMotion.Tests/verify_run.py trx "$OUT/motion-results/motion-runtime.trx"
+          printf '%s  %s\n' "$JUDGE_SHA" "$OUT/judge.py" | sha256sum --strict -c --status
+          python3 -I -B "$OUT/judge.py" post "$PWD" "$GITHUB_WORKSPACE/inputs" "$OUT" "$DOTNET_INSTALL_DIR"
+      - name: Retain only the exact diagnostic receipts
+        if: ${{ always() && steps.bootstrap.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: frent112-motion10-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/frent112-current-motion10/sdk.log
+            ${{ runner.temp }}/frent112-current-motion10/inputs.json
+            ${{ runner.temp }}/frent112-current-motion10/built.json
+            ${{ runner.temp }}/frent112-current-motion10/build.log
+            ${{ runner.temp }}/frent112-current-motion10/build.exit
+            ${{ runner.temp }}/frent112-current-motion10/test.log
+            ${{ runner.temp }}/frent112-current-motion10/test.exit
+            ${{ runner.temp }}/frent112-current-motion10/hosttrace.log
+            ${{ runner.temp }}/frent112-current-motion10/motion-results/motion-runtime.trx
+            ${{ runner.temp }}/frent112-current-motion10/verdict.json
+          if-no-files-found: error
+          retention-days: 7
