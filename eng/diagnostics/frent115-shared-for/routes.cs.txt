@@ -1,0 +1,268 @@
+using System;
+using System.Diagnostics;
+using System.Threading;
+using NUnit.Framework;
+using Unity.Collections;
+using Unity.Collections.LowLevel.Unsafe;
+using Unity.Jobs;
+using Unity.Jobs.LowLevel.Unsafe;
+
+namespace UnityCompatTests
+{
+    [NonParallelizable]
+    public sealed class SharedScheduledForRouteTests
+    {
+        const int Count = 65;
+        const int Width = 10;
+        const string Fault = "scheduled IJobFor route probe";
+
+        readonly struct ParallelTag { }
+        readonly struct MixedTag { }
+        readonly struct PendingTag { }
+
+        struct Probe<TTag> : IJobFor where TTag : struct
+        {
+            public NativeArray<long> Receipt;
+            public NativeArray<int> Input;
+            public int Value;
+            public int ThrowAt;
+            [NativeSetThreadIndex] public int Slot;
+
+            public unsafe void Execute(int index)
+            {
+                if ((uint)index >= Count) throw new InvalidOperationException("unexpected range index");
+                int at = index * Width;
+                Interlocked.Increment(ref Receipt.AsSpan()[at]);
+                Receipt[at + 1] = Input.Length;
+                Receipt[at + 2] = Input.Length == Count ? Input[index] : -1;
+                Receipt[at + 3] = Slot;
+                Receipt[at + 4] = JobsUtility.ThreadIndex;
+                Receipt[at + 5] = JobsUtility.IsExecutingJob ? 1 : 0;
+                var scratch = new NativeArray<int>(3, Allocator.Temp);
+                try
+                {
+                    scratch[0] = Value + index;
+                    var header = (long*)scratch.GetUnsafePtr();
+                    Receipt[at + 6] = header[-1];
+                    Receipt[at + 7] = Environment.CurrentManagedThreadId;
+                    Receipt[at + 8] = scratch[0];
+                    Receipt[at + 9] = header[-2];
+                    if (index == ThrowAt) throw new InvalidOperationException(Fault);
+                }
+                finally { scratch.Dispose(); }
+            }
+        }
+
+        struct GateJob : IJob
+        {
+            public NativeArray<int> Gate;
+
+            public void Execute()
+            {
+                long deadline = Stopwatch.GetTimestamp() + 10 * Stopwatch.Frequency;
+                SpinWait spin = default;
+                while (Volatile.Read(ref Gate.AsSpan()[0]) == 0)
+                {
+                    if (Stopwatch.GetTimestamp() >= deadline)
+                        throw new TimeoutException("independent dependency gate did not open");
+                    spin.SpinOnce();
+                }
+            }
+        }
+
+        static void Initialize(NativeArray<long> receipt)
+        {
+            receipt.AsSpan().Fill(-1);
+            for (int i = 0; i < Count; i++) receipt[i * Width] = 0;
+        }
+
+        static void Initialize(NativeList<int> input)
+        {
+            for (int i = 0; i < Count; i++) input.Add(17 + 3 * i);
+        }
+
+        static JobHandle Submit<TTag>(NativeArray<long> receipt, NativeList<int> input,
+            bool serial, bool byRef, int batch, int value, int throwAt, JobHandle dependency = default)
+            where TTag : struct
+        {
+            var job = new Probe<TTag>
+            {
+                Receipt = receipt, Input = input.AsDeferredJobArray(),
+                Value = value, ThrowAt = throwAt, Slot = -1
+            };
+            return serial
+                ? byRef
+                    ? IJobForExtensions.ScheduleByRef(ref job, Count, dependency)
+                    : IJobForExtensions.Schedule(job, Count, dependency)
+                : byRef
+                    ? IJobForExtensions.ScheduleParallelByRef(ref job, Count, batch, dependency)
+                    : IJobForExtensions.ScheduleParallel(job, Count, batch, dependency);
+        }
+
+        static void CheckRows(NativeArray<long> receipt, bool serial, int value, int throwAt,
+            bool singleRange)
+        {
+            int visited = throwAt >= 0 ? throwAt + 1 : Count;
+            for (int i = 0; i < Count; i++)
+            {
+                int at = i * Width;
+                Assert.That(receipt[at], Is.EqualTo(i < visited ? 1 : 0), $"visit {i}");
+                if (i >= visited)
+                {
+                    for (int j = 1; j < Width; j++) Assert.That(receipt[at + j], Is.EqualTo(-1));
+                    continue;
+                }
+                Assert.That(receipt[at + 1], Is.EqualTo(Count), $"deferred length {i}");
+                Assert.That(receipt[at + 2], Is.EqualTo(17 + 3 * i), $"deferred input {i}");
+                Assert.That(receipt[at + 3], Is.InRange(0, JobsUtility.ThreadIndexCount - 1));
+                Assert.That(receipt[at + 4], Is.EqualTo(receipt[at + 3]), $"injected slot {i}");
+                Assert.That(receipt[at + 5], Is.EqualTo(1));
+                long tag = receipt[at + 6], thread = receipt[at + 7];
+                Assert.That(thread, Is.GreaterThan(0));
+                if (singleRange) Assert.That(thread, Is.EqualTo(receipt[7]));
+                if (serial)
+                {
+                    Assert.That(tag, Is.Negative);
+                    Assert.That(tag & int.MaxValue, Is.EqualTo(32));
+                    Assert.That(unchecked((int)(tag >> 31)), Is.EqualTo(thread));
+                }
+                else Assert.That(tag, Is.EqualTo(16), $"parallel local Temp must stay ordinary at {i}");
+                Assert.That(receipt[at + 8], Is.EqualTo(value + i));
+                Assert.That(receipt[at + 9], Is.EqualTo(3 * sizeof(int)));
+            }
+        }
+
+        static void Check<TTag>(bool serial, bool byRef, int batch, int value, int throwAt, bool singleRange)
+            where TTag : struct
+        {
+            var receipt = new NativeArray<long>(Count * Width, Allocator.Persistent);
+            var input = new NativeList<int>(Count, Allocator.Persistent);
+            JobHandle handle = default;
+            try
+            {
+                Initialize(receipt);
+                Initialize(input);
+                long blocks = UnsafeUtility.LiveBlocks, bytes = UnsafeUtility.LiveBytes;
+                Assert.That(JobsUtility.IsExecutingJob, Is.False);
+                handle = Submit<TTag>(receipt, input, serial, byRef, batch, value, throwAt);
+                AggregateException? error = null;
+                try { handle.Complete(); }
+                catch (AggregateException ex) { error = ex; }
+                Assert.That(handle.IsCompleted, Is.True, "unconfirmed job terminal");
+                handle.Complete();
+                Assert.That(handle.IsCompleted, Is.True);
+                if (throwAt < 0) Assert.That(error, Is.Null);
+                else
+                {
+                    if (error == null) throw new InvalidOperationException("expected exact scheduled fault");
+                    Assert.That(error.InnerExceptions.Count, Is.EqualTo(1));
+                    Assert.That(error.InnerExceptions[0].GetType(), Is.EqualTo(typeof(InvalidOperationException)));
+                    Assert.That(error.InnerExceptions[0].Message, Is.EqualTo(Fault));
+                }
+                Assert.That(JobsUtility.IsExecutingJob, Is.False);
+                Assert.That(UnsafeUtility.LiveBlocks, Is.EqualTo(blocks));
+                Assert.That(UnsafeUtility.LiveBytes, Is.EqualTo(bytes));
+                CheckRows(receipt, serial, value, throwAt, singleRange);
+            }
+            finally
+            {
+                if (handle.IsCompleted)
+                {
+                    input.Dispose();
+                    receipt.Dispose();
+                }
+            }
+        }
+
+        [TestCase(0, 1)]
+        [TestCase(1, 1)]
+        [TestCase(4, 128)]
+        [TestCase(4, 1)]
+        public void ParallelOnlyKeepsOrdinaryTempEvenForOneRange(int workers, int batch)
+        {
+            int before = JobsUtility.JobWorkerCount;
+            try
+            {
+                JobsUtility.JobWorkerCount = workers;
+                bool singleRange = workers <= 1 || batch >= Count;
+                Check<ParallelTag>(false, false, batch, 100, -1, singleRange);
+                Check<ParallelTag>(false, true, batch, 200, -1, singleRange);
+            }
+            finally { JobsUtility.JobWorkerCount = before; }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AlternatingRoutesKeepTheirOwnScopeAcrossScheduledFaults(bool serialFirst)
+        {
+            int before = JobsUtility.JobWorkerCount;
+            try
+            {
+                JobsUtility.JobWorkerCount = 1;
+                Check<MixedTag>(serialFirst, false, 1, 300, -1, true);
+                Check<MixedTag>(!serialFirst, true, 1, 400, 1, true);
+                Check<MixedTag>(serialFirst, true, 1, 500, 1, true);
+                Check<MixedTag>(!serialFirst, false, 1, 600, -1, true);
+            }
+            finally { JobsUtility.JobWorkerCount = before; }
+        }
+
+        [Test]
+        public void TwoPendingRoutesOfOneJobTypeKeepIndependentModes()
+        {
+            var serialReceipt = new NativeArray<long>(Count * Width, Allocator.Persistent);
+            var parallelReceipt = new NativeArray<long>(Count * Width, Allocator.Persistent);
+            var input = new NativeList<int>(Count, Allocator.Persistent);
+            var gate = new NativeArray<int>(1, Allocator.Persistent);
+            JobHandle parent = default, serial = default, parallel = default;
+            int before = JobsUtility.JobWorkerCount;
+            try
+            {
+                JobsUtility.JobWorkerCount = 1;
+                Initialize(serialReceipt);
+                Initialize(parallelReceipt);
+                Initialize(input);
+                long blocks = UnsafeUtility.LiveBlocks, bytes = UnsafeUtility.LiveBytes;
+                Assert.That(JobsUtility.IsExecutingJob, Is.False);
+                try
+                {
+                    parent = new GateJob { Gate = gate }.Schedule();
+                    serial = Submit<PendingTag>(serialReceipt, input, true, true, 1, 700, -1, parent);
+                    parallel = Submit<PendingTag>(parallelReceipt, input, false, false, 1, 800, -1, parent);
+                    Assert.That(parent.IsCompleted, Is.False, "dependency must still be held");
+                    Assert.That(serial.IsCompleted, Is.False);
+                    Assert.That(parallel.IsCompleted, Is.False);
+                    Assert.That(serialReceipt[0], Is.Zero);
+                    Assert.That(parallelReceipt[0], Is.Zero);
+                }
+                finally
+                {
+                    Volatile.Write(ref gate.AsSpan()[0], 1);
+                    try { parent.Complete(); }
+                    finally
+                    {
+                        try { serial.Complete(); }
+                        finally { parallel.Complete(); }
+                    }
+                }
+                Assert.That(parent.IsCompleted && serial.IsCompleted && parallel.IsCompleted, Is.True);
+                Assert.That(JobsUtility.IsExecutingJob, Is.False);
+                Assert.That(UnsafeUtility.LiveBlocks, Is.EqualTo(blocks));
+                Assert.That(UnsafeUtility.LiveBytes, Is.EqualTo(bytes));
+                CheckRows(serialReceipt, true, 700, -1, true);
+                CheckRows(parallelReceipt, false, 800, -1, true);
+            }
+            finally
+            {
+                JobsUtility.JobWorkerCount = before;
+                if (parent.IsCompleted && serial.IsCompleted && parallel.IsCompleted)
+                {
+                    gate.Dispose();
+                    input.Dispose();
+                    parallelReceipt.Dispose();
+                    serialReceipt.Dispose();
+                }
+            }
+        }
+    }
+}

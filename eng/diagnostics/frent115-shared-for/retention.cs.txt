@@ -1,0 +1,166 @@
+using System;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Threading;
+using NUnit.Framework;
+using Unity.Collections;
+using Unity.Jobs;
+using Unity.Jobs.LowLevel.Unsafe;
+
+namespace UnityCompatTests
+{
+    [NonParallelizable]
+    public sealed class SerialForMixedPoolDiagnosticTests
+    {
+        readonly struct WarmTag { }
+        readonly struct SerialFirstTag { }
+        readonly struct ParallelFirstTag { }
+
+        static class Once<T> where T : struct
+        {
+            internal static int Used;
+        }
+
+        struct Probe<T> : IJobFor where T : struct
+        {
+            public NativeArray<int> Receipt;
+            public int Value;
+
+            public void Execute(int index)
+            {
+                Receipt[0]++;
+                Receipt[1] = Value;
+                Receipt[2] = index;
+                Receipt[3] = JobsUtility.IsExecutingJob ? 1 : 0;
+            }
+        }
+
+        readonly record struct Registry(Array Items, int Count);
+        readonly record struct Pool(Type Type, Array Stack, Frent.Native.JobItem Item);
+
+        static void Require(bool condition, string message)
+        {
+            if (!condition) throw new InvalidOperationException(message);
+        }
+
+        static object StaticField(Type type, string name)
+            => type.GetField(name, BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+
+        static Registry ReadRegistry()
+            => new((Array)StaticField(typeof(Frent.Native.JobItem), "s_items"),
+                   (int)StaticField(typeof(Frent.Native.JobItem), "s_itemCount"));
+
+        static Pool ReadCompletedPool<T>(bool serial, Registry registry) where T : struct
+        {
+            var adapter = serial
+                ? typeof(IJobFor).Assembly.GetType("Unity.Jobs.SerialJobForAdapter`1") ?? typeof(JobForAdapter<>)
+                : typeof(JobForAdapter<>);
+            var body = typeof(Frent.Native.ParallelForBody<>).MakeGenericType(adapter.MakeGenericType(typeof(Probe<T>)));
+            var type = typeof(Frent.Native.JobItem<>).MakeGenericType(body);
+            var stack = (Array)StaticField(type, "s_stack");
+            Require(stack.Length == 64 && (int)StaticField(type, "s_created") == 1
+                && (int)StaticField(type, "s_count") == 1, "expected one completed item in a fresh typed pool");
+            var item = stack.GetValue(0) as Frent.Native.JobItem;
+            Require(item != null && item.Id >= 0 && item.Id < registry.Count
+                && ReferenceEquals(item, registry.Items.GetValue(item.Id)), "pool item missing from live registry");
+            for (int i = 1; i < stack.Length; i++)
+                Require(stack.GetValue(i) == null, "unexpected additional item");
+            return new Pool(type, stack, item!);
+        }
+
+        static bool SamePool(Pool a, Pool b)
+            => a.Type == b.Type && ReferenceEquals(a.Stack, b.Stack) && ReferenceEquals(a.Item, b.Item);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static JobHandle SubmitSerial<T>(Probe<T> job) where T : struct
+            => IJobForExtensions.Schedule(job, 1);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static JobHandle SubmitParallel<T>(Probe<T> job) where T : struct
+            => IJobForExtensions.ScheduleParallel(job, 1, 1);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static long SubmitAndObserve<T>(NativeArray<int> receipt, bool serial, int value) where T : struct
+        {
+            receipt[0] = 0;
+            receipt[1] = receipt[2] = receipt[3] = -1;
+            var job = new Probe<T> { Receipt = receipt, Value = value };
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            JobHandle handle = serial ? SubmitSerial(job) : SubmitParallel(job);
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            handle.Complete();
+            Require(handle.IsCompleted && receipt[0] == 1 && receipt[1] == value
+                && receipt[2] == 0 && receipt[3] == 1, "incorrect scheduled receipt");
+            Require(allocated >= 0, "invalid caller allocation counter");
+            return allocated;
+        }
+
+        static long[] Sample<T>(NativeArray<int> receipt, bool first, int count, ref int value, bool alternate = false)
+            where T : struct
+        {
+            var samples = new long[count];
+            for (int i = 0; i < samples.Length; i++)
+                samples[i] = SubmitAndObserve<T>(receipt, alternate && (i & 1) != 0 ? !first : first, ++value);
+            return samples;
+        }
+
+        static bool AllZero(long[] samples)
+        {
+            foreach (long sample in samples)
+                if (sample != 0) return false;
+            return true;
+        }
+
+        static bool Cohort<T>(NativeArray<int> receipt, bool serialFirst, ref int value) where T : struct
+        {
+            Require(Interlocked.Exchange(ref Once<T>.Used, 1) == 0, "fresh process/cohort required");
+            Registry before = ReadRegistry();
+            long firstCold = SubmitAndObserve<T>(receipt, serialFirst, ++value);
+            _ = Sample<T>(receipt, serialFirst, 16, ref value);
+            long[] firstWarm = Sample<T>(receipt, serialFirst, 4, ref value);
+            Registry firstRegistry = ReadRegistry();
+            Require(ReferenceEquals(before.Items, firstRegistry.Items) && firstRegistry.Count == before.Count + 1,
+                "first route must add exactly one item without global registry growth");
+            Pool first = ReadCompletedPool<T>(serialFirst, firstRegistry);
+            Require(first.Item.Id == before.Count, "first route did not allocate the expected private registry item");
+
+            long crossCold = SubmitAndObserve<T>(receipt, !serialFirst, ++value);
+            Registry crossRegistry = ReadRegistry();
+            Pool second = ReadCompletedPool<T>(!serialFirst, crossRegistry);
+            Pool firstAgain = ReadCompletedPool<T>(serialFirst, crossRegistry);
+            bool split = first.Type != second.Type;
+            int added = split ? 1 : 0;
+            Require(ReferenceEquals(firstRegistry.Items, crossRegistry.Items)
+                && crossRegistry.Count == firstRegistry.Count + added && SamePool(first, firstAgain),
+                "cross route changed unrelated registry or first retained pool");
+            Require(split
+                ? !ReferenceEquals(first.Stack, second.Stack) && !ReferenceEquals(first.Item, second.Item)
+                  && second.Item.Id == firstRegistry.Count
+                : SamePool(first, second), "unexpected mixed-route pool identity");
+
+            long crossRepeat = SubmitAndObserve<T>(receipt, !serialFirst, ++value);
+            _ = Sample<T>(receipt, serialFirst, 16, ref value, true);
+            long[] bothWarm = Sample<T>(receipt, serialFirst, 8, ref value, true);
+            Registry last = ReadRegistry();
+            Require(ReferenceEquals(crossRegistry.Items, last.Items) && crossRegistry.Count == last.Count
+                && SamePool(first, ReadCompletedPool<T>(serialFirst, last))
+                && SamePool(second, ReadCompletedPool<T>(!serialFirst, last)), "warmed routes changed retained pools");
+
+            TestContext.WriteLine($"FRENT115_POOL {serialFirst} {split} {before.Count} {firstRegistry.Count} {crossRegistry.Count} {last.Count} {first.Item.Id} {second.Item.Id} {first.Stack.Length} {second.Stack.Length} {firstCold} {crossCold} {crossRepeat} {string.Join(",", firstWarm)} {string.Join(",", bothWarm)}");
+            return AllZero(firstWarm) && AllZero(bothWarm);
+        }
+
+        [Test]
+        public void FirstMixedRouteAndWarmedRoutesReportActualPoolRetention()
+        {
+            using var receipt = new NativeArray<int>(4, Allocator.Persistent);
+            int value = 0;
+            _ = Sample<WarmTag>(receipt, true, 32, ref value, true);
+            Registry warm = ReadRegistry();
+            Require(warm.Items.Length - warm.Count >= 4, "insufficient existing registry headroom; use a fresh focused test host");
+            bool serialFirst = Cohort<SerialFirstTag>(receipt, true, ref value);
+            bool parallelFirst = Cohort<ParallelFirstTag>(receipt, false, ref value);
+            Require(serialFirst && parallelFirst, "warm scheduling allocated: diagnostic cost not qualified");
+        }
+    }
+}
