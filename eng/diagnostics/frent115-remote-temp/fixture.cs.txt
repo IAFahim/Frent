@@ -1,0 +1,231 @@
+using System;
+using System.Diagnostics;
+using System.Threading;
+using NUnit.Framework;
+using Unity.Collections;
+using Unity.Collections.LowLevel.Unsafe;
+using Unity.Jobs;
+
+namespace UnityCompatTests
+{
+    [NonParallelizable]
+    public sealed class TempContinuationOwnershipTests
+    {
+        const int TimeoutSeconds = 15;
+        const int ARelease = 0;
+        const int AReady = 1;
+        const int BReady = 2;
+        const int CEntered = 3;
+        const int CRelease = 4;
+        const int Width = 39;
+
+        static void Signal(NativeArray<int> gates, int at)
+        {
+            var cells = gates.AsSpan();
+            Volatile.Write(ref cells[at], 1);
+        }
+
+        static void Wait(NativeArray<int> gates, int at, string stage)
+        {
+            var cells = gates.AsSpan();
+            var started = Stopwatch.GetTimestamp();
+            var spin = new SpinWait();
+            while (Volatile.Read(ref cells[at]) == 0)
+            {
+                if (Stopwatch.GetElapsedTime(started).TotalSeconds >= TimeoutSeconds)
+                    throw new TimeoutException("FRENT_TEMP_WORKER_ADMISSION " + stage);
+                spin.SpinOnce();
+            }
+        }
+
+        static void Snapshot(NativeArray<long> receipt, int at, long blocks, long bytes)
+        {
+            receipt[at] = UnsafeUtility.LiveBlocks - blocks;
+            receipt[at + 1] = UnsafeUtility.LiveBytes - bytes;
+        }
+
+        struct SerialPredecessor : IJobFor
+        {
+            public NativeArray<int> Gates;
+            public NativeArray<long> Receipt;
+            public long Blocks, Bytes;
+
+            public void Execute(int index)
+            {
+                Receipt[1] = Environment.CurrentManagedThreadId;
+                Snapshot(Receipt, 2, Blocks, Bytes);
+                var own = new NativeArray<int>(3, Allocator.Temp);
+                own[2] = 41;
+                Snapshot(Receipt, 4, Blocks, Bytes);
+                Signal(Gates, AReady);
+                Wait(Gates, ARelease, "serial predecessor release");
+                Receipt[6] = own[2];
+            }
+        }
+
+        struct InlineChild : IJob
+        {
+            public NativeArray<long> Receipt;
+            public long Blocks, Bytes;
+
+            public void Execute()
+            {
+                Receipt[12] = Environment.CurrentManagedThreadId;
+                Snapshot(Receipt, 13, Blocks, Bytes);
+                var own = new NativeArray<int>(5, Allocator.Temp);
+                own[4] = 57;
+                Snapshot(Receipt, 15, Blocks, Bytes);
+                Receipt[17] = own[4];
+            }
+        }
+
+        struct QueuedSuccessor : IJob
+        {
+            public NativeArray<int> Gates;
+            public NativeArray<long> Receipt;
+            public long Blocks, Bytes;
+
+            public void Execute()
+            {
+                Receipt[7] = Environment.CurrentManagedThreadId;
+                Snapshot(Receipt, 8, Blocks, Bytes);
+                var beforeBlocks = UnsafeUtility.LiveBlocks;
+                var beforeBytes = UnsafeUtility.LiveBytes;
+                var own = new NativeArray<int>(16, Allocator.Temp);
+                own[15] = 73;
+                Snapshot(Receipt, 10, Blocks, Bytes);
+                new InlineChild { Receipt = Receipt, Blocks = Blocks, Bytes = Bytes }.Run();
+                Snapshot(Receipt, 18, Blocks, Bytes);
+                if (UnsafeUtility.LiveBlocks >= beforeBlocks + 1 && UnsafeUtility.LiveBytes >= beforeBytes + 64)
+                    Receipt[20] = own[15];
+                Signal(Gates, BReady);
+            }
+        }
+
+        struct InlineSuccessor : IJob
+        {
+            public NativeArray<int> Gates;
+            public NativeArray<long> Receipt;
+            public long Blocks, Bytes;
+
+            public void Execute()
+            {
+                Receipt[21] = Environment.CurrentManagedThreadId;
+                Signal(Gates, CEntered);
+                Wait(Gates, CRelease, "inline successor release");
+                Snapshot(Receipt, 22, Blocks, Bytes);
+                var own = new NativeArray<int>(9, Allocator.Temp);
+                own[8] = 89;
+                Snapshot(Receipt, 24, Blocks, Bytes);
+                Receipt[26] = own[8];
+            }
+        }
+
+        struct DirectParent : IJob
+        {
+            public NativeArray<int> Gates;
+            public NativeArray<long> Receipt;
+            public long Blocks, Bytes;
+
+            public void Execute()
+            {
+                Receipt[0] = Environment.CurrentManagedThreadId;
+                var own = new NativeArray<int>(64, Allocator.Temp);
+                own[63] = 207;
+                JobHandle a = default, b = default, c = default;
+                bool bObserved = false;
+                try
+                {
+                    a = IJobForExtensions.Schedule(new SerialPredecessor
+                        { Gates = Gates, Receipt = Receipt, Blocks = Blocks, Bytes = Bytes }, 1);
+                    Wait(Gates, AReady, "remote serial predecessor");
+                    Receipt[37] = a.IsCompleted ? 0 : 1;
+                    b = new QueuedSuccessor
+                        { Gates = Gates, Receipt = Receipt, Blocks = Blocks, Bytes = Bytes }.Schedule(a);
+                    c = new InlineSuccessor
+                        { Gates = Gates, Receipt = Receipt, Blocks = Blocks, Bytes = Bytes }.Schedule(a);
+                    Receipt[38] = !b.IsCompleted && !c.IsCompleted ? 1 : 0;
+                    Signal(Gates, ARelease);
+                    Wait(Gates, CEntered, "inline dependent");
+                    Wait(Gates, BReady, "separate worker dependent");
+                    b.Complete();
+                    bObserved = true;
+                    Snapshot(Receipt, 27, Blocks, Bytes);
+                    Receipt[29] = a.IsCompleted ? 1 : 0;
+                    Receipt[30] = b.IsCompleted ? 1 : 0;
+                    Receipt[31] = c.IsCompleted ? 0 : 1;
+                }
+                finally
+                {
+                    Signal(Gates, ARelease);
+                    Signal(Gates, CRelease);
+                    try { if (!bObserved) b.Complete(); }
+                    finally
+                    {
+                        try { c.Complete(); }
+                        finally { a.Complete(); }
+                    }
+                }
+                Receipt[32] = a.IsCompleted && b.IsCompleted && c.IsCompleted ? 1 : 0;
+                Snapshot(Receipt, 33, Blocks, Bytes);
+                if (UnsafeUtility.LiveBlocks >= Blocks + 1 && UnsafeUtility.LiveBytes >= Bytes + 256)
+                    Receipt[35] = own[63];
+                Receipt[36] = Environment.CurrentManagedThreadId;
+            }
+        }
+
+        [Test]
+        public void RemoteDependentAndInlineSiblingRetireOnlyTheirOwnTempWhileDirectParentLives()
+        {
+            Assert.That(Environment.ProcessorCount, Is.GreaterThanOrEqualTo(2),
+                "FRENT_TEMP_WORKER_ADMISSION needs an ordinary multi-worker Linux host");
+            using var gates = new NativeArray<int>(5, Allocator.Persistent);
+            using var receipt = new NativeArray<long>(Width, Allocator.Persistent);
+            for (var i = 0; i < Width; i++) receipt[i] = long.MinValue;
+            var caller = Environment.CurrentManagedThreadId;
+            var blocks = UnsafeUtility.LiveBlocks;
+            var bytes = UnsafeUtility.LiveBytes;
+            new DirectParent { Gates = gates, Receipt = receipt, Blocks = blocks, Bytes = bytes }.Run();
+            var finalBlocks = UnsafeUtility.LiveBlocks - blocks;
+            var finalBytes = UnsafeUtility.LiveBytes - bytes;
+            TestContext.WriteLine("FRENT_TEMP_REMOTE_ROWS " + string.Join(",", receipt.ToArray()));
+            TestContext.WriteLine($"FRENT_TEMP_REMOTE_FINAL {finalBlocks} {finalBytes}");
+            Assert.Multiple(() =>
+            {
+                Assert.That(receipt[0], Is.EqualTo(caller), "direct parent entry");
+                Assert.That(receipt[1], Is.Positive, "serial predecessor thread");
+                Assert.That(receipt[7], Is.Positive, "queued successor thread");
+                Assert.That(receipt[21], Is.EqualTo(receipt[1]), "FRENT_TEMP_WORKER_ADMISSION inline sibling");
+                Assert.That(receipt[1], Is.Not.EqualTo(caller), "FRENT_TEMP_WORKER_ADMISSION predecessor not remote");
+                Assert.That(receipt[7], Is.Not.EqualTo(caller), "FRENT_TEMP_WORKER_ADMISSION successor not remote");
+                Assert.That(receipt[7], Is.Not.EqualTo(receipt[1]), "FRENT_TEMP_WORKER_ADMISSION successor not separate");
+                Assert.That(receipt[12], Is.EqualTo(receipt[7]), "direct inline child thread");
+                Assert.That(receipt[36], Is.EqualTo(caller), "direct parent resumed on its own thread");
+                Assert.That(receipt[37], Is.EqualTo(1), "predecessor held at dependency registration");
+                Assert.That(receipt[38], Is.EqualTo(1), "both actual dependent jobs were pending");
+                Assert.That(receipt[29], Is.EqualTo(1), "predecessor completed before queued successor");
+                Assert.That(receipt[30], Is.EqualTo(1), "queued successor completed");
+                Assert.That(receipt[31], Is.EqualTo(1), "inline sibling still held");
+                Assert.That(receipt[32], Is.EqualTo(1), "all actual handles terminal");
+            });
+            Assert.Multiple(() =>
+            {
+                Assert.That(receipt[6], Is.EqualTo(41));
+                Assert.That(receipt[17], Is.EqualTo(57));
+                Assert.That(receipt[20], Is.EqualTo(73));
+                Assert.That(receipt[26], Is.EqualTo(89));
+                Assert.That(receipt[35], Is.EqualTo(207));
+                int[] at = { 2, 4, 8, 10, 13, 15, 18, 22, 24, 27, 33 };
+                long[] wantBlocks = { 1, 2, 1, 2, 2, 3, 2, 1, 2, 1, 1 };
+                long[] wantBytes = { 256, 268, 256, 320, 320, 340, 320, 256, 292, 256, 256 };
+                for (var i = 0; i < at.Length; i++)
+                {
+                    Assert.That(receipt[at[i]], Is.EqualTo(wantBlocks[i]), $"scope blocks row {at[i]}");
+                    Assert.That(receipt[at[i] + 1], Is.EqualTo(wantBytes[i]), $"scope bytes row {at[i]}");
+                }
+                Assert.That(finalBlocks, Is.Zero);
+                Assert.That(finalBytes, Is.Zero);
+            });
+        }
+    }
+}

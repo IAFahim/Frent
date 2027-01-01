@@ -1,0 +1,124 @@
+name: Frent remote dependent Temp ownership diagnostic
+
+on:
+  push:
+    branches: [ci/115-remote-temp-43d66cc5-r2]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    if: github.repository == 'IAFahim/Frent' && github.event_name == 'push' && github.ref == 'refs/heads/ci/115-remote-temp-43d66cc5-r2' && github.run_attempt == 1 && github.event.created == true && github.event.forced == false && github.event.deleted == false && github.event.before == '0000000000000000000000000000000000000000'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout diagnostic only
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          path: diagnostic
+          persist-credentials: false
+      - name: Checkout exact unchanged prerequisite
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 18977c502efa896783a7813065835496a93af394
+          path: prerequisite
+          persist-credentials: false
+      - name: 'Checkout exact published #115'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 43d66cc561cdbdd2ce7feba1d19a2e0a9caef40c
+          path: candidate
+          persist-credentials: false
+      - name: Confirm branch event before installing
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' 'b3142f2be75a8be31e72cf794cade05184d346ff950895504aa8eab9eac9175e' 'diagnostic/eng/diagnostics/frent115-remote-temp/run.py' | sha256sum --strict --check -
+          python3 -I -B - <<'PY'
+          import importlib.util, pathlib
+          p = pathlib.Path("diagnostic").resolve()
+          s = importlib.util.spec_from_file_location("diagnostic", p / "eng/diagnostics/frent115-remote-temp/run.py")
+          m = importlib.util.module_from_spec(s)
+          s.loader.exec_module(m)
+          print(m.event_guard(p))
+          PY
+      - name: Install exact existing CI SDK
+        id: install
+        env:
+          SDK_SHA512: b7b3d8461cf98b07d2552ce9199702fa3ad010ac2671a5f8cd5136f7534e50f6855ba7bbb02b11494563f1d04156276a31cda1103b900e5eecd0d9473dc7b9c5
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/frent115-remote-sdk"
+          mkdir "$dir" "$RUNNER_TEMP/frent115-remote-receipts"
+          printf 'receipt_owned=true\n' >> "$GITHUB_OUTPUT"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 --max-time 300 \
+            -o "$dir/sdk.tgz" https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.403/dotnet-sdk-10.0.403-linux-x64.tar.gz
+          printf '%s  %s\n' "$SDK_SHA512" "$dir/sdk.tgz" | sha512sum --strict --check -
+          tar -xzf "$dir/sdk.tgz" -C "$dir" --no-same-owner
+      - name: Run two isolated exact continuation test hosts
+        id: proof
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I -B diagnostic/eng/diagnostics/frent115-remote-temp/run.py
+          terminal="$RUNNER_TEMP/frent115-remote-receipts/TERMINAL.json"
+          test -f "$terminal"
+          test ! -L "$terminal"
+          printf 'terminal_sha=%s\n' "$(sha256sum "$terminal" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Seal only completed owned receipts
+        id: seal
+        shell: bash
+        env:
+          EXPECT_TERMINAL_SHA: ${{ steps.proof.outputs.terminal_sha }}
+        run: |
+          set -euo pipefail
+          python3 -I -B diagnostic/eng/diagnostics/frent115-remote-temp/run.py seal
+          printf 'sealed=true\n' >> "$GITHUB_OUTPUT"
+      - name: Retain only sealed complete owned raw diagnostic results
+        if: success() && steps.install.outputs.receipt_owned == 'true' && steps.seal.outputs.sealed == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: frent115-remote-temp-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/frent115-remote-receipts/topology.json
+            ${{ runner.temp }}/frent115-remote-receipts/sdk-info.log
+            ${{ runner.temp }}/frent115-remote-receipts/sdk-info.exit.json
+            ${{ runner.temp }}/frent115-remote-receipts/START.json
+            ${{ runner.temp }}/frent115-remote-receipts/TERMINAL.json
+            ${{ runner.temp }}/frent115-remote-receipts/SEAL.json
+            ${{ runner.temp }}/frent115-remote-receipts/prerequisite/restore.log
+            ${{ runner.temp }}/frent115-remote-receipts/prerequisite/restore.exit.json
+            ${{ runner.temp }}/frent115-remote-receipts/prerequisite/build.log
+            ${{ runner.temp }}/frent115-remote-receipts/prerequisite/build.exit.json
+            ${{ runner.temp }}/frent115-remote-receipts/prerequisite/test.log
+            ${{ runner.temp }}/frent115-remote-receipts/prerequisite/test.exit.json
+            ${{ runner.temp }}/frent115-remote-receipts/prerequisite/test.session.json
+            ${{ runner.temp }}/frent115-remote-receipts/prerequisite/focused.trx
+            ${{ runner.temp }}/frent115-remote-receipts/prerequisite/image-before.json
+            ${{ runner.temp }}/frent115-remote-receipts/prerequisite/image-after.json
+            ${{ runner.temp }}/frent115-remote-receipts/prerequisite/verdict.json
+            ${{ runner.temp }}/frent115-remote-receipts/prerequisite/Frent.Native.project.assets.json
+            ${{ runner.temp }}/frent115-remote-receipts/prerequisite/Frent.Native.Entities.project.assets.json
+            ${{ runner.temp }}/frent115-remote-receipts/prerequisite/Frent.Native.Entities.Generator.project.assets.json
+            ${{ runner.temp }}/frent115-remote-receipts/prerequisite/Frent.Native.Entities.Tests.project.assets.json
+            ${{ runner.temp }}/frent115-remote-receipts/candidate/restore.log
+            ${{ runner.temp }}/frent115-remote-receipts/candidate/restore.exit.json
+            ${{ runner.temp }}/frent115-remote-receipts/candidate/build.log
+            ${{ runner.temp }}/frent115-remote-receipts/candidate/build.exit.json
+            ${{ runner.temp }}/frent115-remote-receipts/candidate/test.log
+            ${{ runner.temp }}/frent115-remote-receipts/candidate/test.exit.json
+            ${{ runner.temp }}/frent115-remote-receipts/candidate/test.session.json
+            ${{ runner.temp }}/frent115-remote-receipts/candidate/focused.trx
+            ${{ runner.temp }}/frent115-remote-receipts/candidate/image-before.json
+            ${{ runner.temp }}/frent115-remote-receipts/candidate/image-after.json
+            ${{ runner.temp }}/frent115-remote-receipts/candidate/verdict.json
+            ${{ runner.temp }}/frent115-remote-receipts/candidate/Frent.Native.project.assets.json
+            ${{ runner.temp }}/frent115-remote-receipts/candidate/Frent.Native.Entities.project.assets.json
+            ${{ runner.temp }}/frent115-remote-receipts/candidate/Frent.Native.Entities.Generator.project.assets.json
+            ${{ runner.temp }}/frent115-remote-receipts/candidate/Frent.Native.Entities.Tests.project.assets.json
+          if-no-files-found: error
+          retention-days: 7
