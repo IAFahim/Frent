@@ -1,0 +1,59 @@
+name: Frent 90 local-borrow standalone pair
+
+on:
+  push:
+    branches: [ci/90-local-borrow-linux-5704b577]
+
+permissions:
+  contents: read
+
+jobs:
+  paired:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Admit exact first-push diagnostic helper
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'STAGE helper-admission\n'
+          trap 'rc=$?; printf "HELPER_ADMISSION status=%d\n" "$rc"; exit "$rc"' EXIT
+          test "$GITHUB_REPOSITORY" = IAFahim/Frent
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/ci/90-local-borrow-linux-5704b577
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA 5704b577b5185db0fc4cf8febba6ded61e95ef42"
+          test "$(git rev-parse HEAD^1^{tree})" = d28e45bb0bce989fca3568a0912c73700a51a373
+          test -z "$(git status --porcelain --untracked-files=all)"
+          python3 -I -B - <<'PY'
+          import json, os, subprocess
+          with open(os.environ['GITHUB_EVENT_PATH']) as f: event=json.load(f)
+          assert event['created'] is True and event['deleted'] is False and event['forced'] is False
+          assert event['before']=='0'*40 and event['after']==os.environ['GITHUB_SHA']
+          assert event['ref']==os.environ['GITHUB_REF']
+          rows=subprocess.check_output(['git','diff-tree','--no-commit-id','--name-status','-r','HEAD'],text=True).splitlines()
+          expected=['.github/workflows/90-local-borrow-linux-5704b577.yml','eng/scratch/frent90-local-borrow/borrow.patch','eng/scratch/frent90-local-borrow/run.sh','eng/scratch/frent90-local-borrow/safety.patch']
+          assert sorted(rows)==sorted('A\t'+p for p in expected), rows
+          assert subprocess.check_output(['git','rev-parse','HEAD^1^{tree}'],text=True).strip()=='d28e45bb0bce989fca3568a0912c73700a51a373'
+          PY
+          test "$(git hash-object eng/scratch/frent90-local-borrow/borrow.patch)" = e106954ec18561a92d94eac2e371196500cf026e
+          test "$(git hash-object eng/scratch/frent90-local-borrow/safety.patch)" = 42b700e9152aa074fa857e639b71c897c43e6dfb
+          test "$(git hash-object eng/scratch/frent90-local-borrow/run.sh)" = 44c66fceb809922d9123917a89b8df6be319e021
+      - name: Run fresh matched full native standalone suites
+        env:
+          FRENT90_BORROW_APPROVED: '1'
+        shell: bash
+        run: bash eng/scratch/frent90-local-borrow/run.sh "$GITHUB_WORKSPACE" eng/scratch/frent90-local-borrow/borrow.patch eng/scratch/frent90-local-borrow/safety.patch
+      - name: Preserve raw diagnostic receipts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: frent90-local-borrow-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/frent90-local-borrow-5704-results/
+          if-no-files-found: error
+          retention-days: 7

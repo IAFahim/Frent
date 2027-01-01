@@ -1,0 +1,61 @@
+diff --git a/Frent.Native.Tests/JobSafetyTests.cs b/Frent.Native.Tests/JobSafetyTests.cs
+index de429b8..e08d352 100644
+--- a/Frent.Native.Tests/JobSafetyTests.cs
++++ b/Frent.Native.Tests/JobSafetyTests.cs
+@@ -328,6 +328,56 @@
+         }
+     }
+ 
++    [TestCase(false)]
++    [TestCase(true)]
++    public void SchedulingMarksOnlyThePrivateJobSnapshot(bool tracked)
++    {
++        RequireSafety();
++        var es = Make(2);
++        using var f = new Flag();
++        var job = new LookupWriter { Lookup = World.GetComponentLookup<Position>(), Target = es[0] };
++        var denied = new LookupWriter { Lookup = job.Lookup, Target = es[1] };
++        var options = new ScheduleOptions { MaxThreads = 1 };
++        Assert.That(job.Lookup.HasComponent(es[0]), Is.True);
++        Assert.That(denied.Lookup.HasComponent(es[1]), Is.True);
++        JobHandle dependency = default;
++        JobHandle scheduled = default;
++        JobHandle unexpected = default;
++        try
++        {
++            dependency = NativeJobs.Schedule(new GateFor(f.P), 1, default, options);
++            Assert.That(dependency.IsCompleted, Is.False);
++            scheduled = tracked
++                ? World.ScheduleParallelFor(job, 1, ComponentAccess.Write<Position>(), dependency, options)
++                : NativeJobs.Schedule(job, 1, dependency, options);
++            Assert.That(scheduled.IsCompleted, Is.False);
++            Assert.Throws<InvalidOperationException>(() => job.Lookup.HasComponent(es[0]));
++            var refused = Assert.Throws<InvalidOperationException>(() =>
++            {
++                unexpected = NativeJobs.Schedule(denied, 1, default, options);
++            });
++            Assert.That(refused!.Message, Does.Contain("writes Position").And.Contain("dependsOn"));
++            Assert.Throws<InvalidOperationException>(() => denied.Lookup.HasComponent(es[1]));
++            job.Target = es[1];
++            Assert.That(dependency.IsCompleted, Is.False);
++            Assert.That(scheduled.IsCompleted, Is.False);
++        }
++        finally
++        {
++            f.Set();
++            try { unexpected.Complete(); }
++            finally
++            {
++                try { scheduled.Complete(); }
++                finally { dependency.Complete(); }
++            }
++        }
++        Assert.That(World.GetComponent<Position>(es[0]).X, Is.EqualTo(7f));
++        Assert.That(World.GetComponent<Position>(es[1]).X, Is.EqualTo(1f));
++        Assert.That(job.Lookup.HasComponent(es[0]), Is.True);
++        Assert.That(denied.Lookup.HasComponent(es[1]), Is.True);
++    }
++
+     [Test]
+     public void UntrackedJobBlocksSharedComponentChanges()
+     {
