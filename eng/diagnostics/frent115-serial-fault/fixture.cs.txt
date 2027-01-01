@@ -1,0 +1,314 @@
+using System;
+using NUnit.Framework;
+using Unity.Collections;
+using Unity.Collections.LowLevel.Unsafe;
+using Unity.Jobs;
+using Unity.Jobs.LowLevel.Unsafe;
+
+namespace UnityCompatTests
+{
+    [NonParallelizable]
+    public sealed class SerialScheduledForFaultScopeTests
+    {
+        const string FaultTag = "serial scheduled for scope fault";
+        const int ReceiptSize = 40;
+
+        static AggregateException? Take(JobHandle handle)
+        {
+            try { handle.Complete(); return null; }
+            catch (AggregateException error) { return error; }
+        }
+
+        static bool ExactFault(AggregateException? error)
+            => error != null && error.InnerExceptions.Count == 1
+                && error.InnerExceptions[0].GetType() == typeof(InvalidOperationException)
+                && error.InnerExceptions[0].Message == FaultTag;
+
+        static bool IsPair(long blocks, long bytes, long wantBlocks, long wantBytes)
+            => blocks == wantBlocks && bytes == wantBytes;
+
+        static bool OutsideRetained(long blocks, long bytes, int possible)
+        {
+            for (int mask = 0; mask <= possible; mask++)
+            {
+                if ((mask & ~possible) != 0) continue;
+                int count = 0, size = 0;
+                for (int bit = 0; bit < 4; bit++)
+                    if ((mask & (1 << bit)) != 0)
+                    {
+                        count++;
+                        size += 8 << bit;
+                    }
+                if (IsPair(blocks, bytes, count, size)) return true;
+            }
+            return false;
+        }
+
+        static NativeArray<long> NewReceipt()
+        {
+            var receipt = new NativeArray<long>(ReceiptSize, Allocator.Persistent);
+            for (int i = 0; i < receipt.Length; i++) receipt[i] = -1;
+            receipt[0] = 0;
+            return receipt;
+        }
+
+        struct FaultFor : IJobFor
+        {
+            public NativeArray<long> Receipt;
+            public bool Dispose;
+            NativeArray<int> _first;
+            long _blocks, _bytes;
+
+            public void Execute(int index)
+            {
+                Receipt[0]++;
+                if (index == 0)
+                {
+                    _blocks = UnsafeUtility.LiveBlocks;
+                    _bytes = UnsafeUtility.LiveBytes;
+                    Receipt[1] = Environment.CurrentManagedThreadId;
+                    Receipt[2] = JobsUtility.IsExecutingJob ? 1 : 0;
+                    _first = new NativeArray<int>(2, Allocator.Temp);
+                    _first[0] = 31;
+                    Receipt[3] = UnsafeUtility.LiveBlocks - _blocks;
+                    Receipt[4] = UnsafeUtility.LiveBytes - _bytes;
+                    return;
+                }
+                if (index != 1) return;
+
+                Receipt[5] = Environment.CurrentManagedThreadId;
+                Receipt[6] = JobsUtility.IsExecutingJob ? 1 : 0;
+                var blocks = UnsafeUtility.LiveBlocks - _blocks;
+                var bytes = UnsafeUtility.LiveBytes - _bytes;
+                Receipt[7] = blocks;
+                Receipt[8] = bytes;
+                bool firstKnown = IsPair(blocks, bytes, 1, 8);
+                if (!firstKnown || !_first.IsCreated) throw new InvalidOperationException("serial scope lost before throwing index");
+                Receipt[9] = _first[0];
+
+                var second = new NativeArray<int>(4, Allocator.Temp);
+                second[0] = 53;
+                Receipt[10] = second[0];
+                blocks = UnsafeUtility.LiveBlocks - _blocks;
+                bytes = UnsafeUtility.LiveBytes - _bytes;
+                Receipt[11] = blocks;
+                Receipt[12] = bytes;
+                if (Dispose && firstKnown && IsPair(blocks, bytes, 2, 24))
+                {
+                    second.Dispose();
+                    if (IsPair(UnsafeUtility.LiveBlocks - _blocks, UnsafeUtility.LiveBytes - _bytes, 1, 8))
+                        _first.Dispose();
+                }
+                Receipt[13] = UnsafeUtility.LiveBlocks - _blocks;
+                Receipt[14] = UnsafeUtility.LiveBytes - _bytes;
+                _first = default;
+                throw new InvalidOperationException(FaultTag);
+            }
+        }
+
+        static void CheckFaultRows(long[] row, bool dispose)
+        {
+            Assert.That(row[0], Is.EqualTo(2), "the throwing index must end the serial range");
+            Assert.That(row[1], Is.GreaterThan(0));
+            Assert.That(row[2], Is.EqualTo(1));
+            Assert.That(row[3], Is.EqualTo(1));
+            Assert.That(row[4], Is.EqualTo(8));
+            Assert.That(row[5], Is.EqualTo(row[1]));
+            Assert.That(row[6], Is.EqualTo(1));
+            Assert.That(row[7], Is.EqualTo(1));
+            Assert.That(row[8], Is.EqualTo(8));
+            Assert.That(row[9], Is.EqualTo(31));
+            Assert.That(row[10], Is.EqualTo(53));
+            Assert.That(row[11], Is.EqualTo(2));
+            Assert.That(row[12], Is.EqualTo(24));
+            Assert.That(row[13], Is.EqualTo(dispose ? 0 : 2));
+            Assert.That(row[14], Is.EqualTo(dispose ? 0 : 24));
+        }
+
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        [TestCase(true, true)]
+        public void ScheduledSerialThrowReleasesTempAndKeepsCaller(bool byRef, bool dispose)
+        {
+            var receipt = NewReceipt();
+            var outside = new NativeArray<int>(32, Allocator.Temp);
+            outside[0] = 17;
+            long blocks = UnsafeUtility.LiveBlocks, bytes = UnsafeUtility.LiveBytes;
+            bool terminal = false, outsideKnown = false;
+            try
+            {
+                bool caller = JobsUtility.IsExecutingJob;
+                var job = new FaultFor { Receipt = receipt, Dispose = dispose };
+                var handle = byRef
+                    ? IJobForExtensions.ScheduleByRef(ref job, 3)
+                    : IJobForExtensions.Schedule(job, 3);
+                var fault = Take(handle);
+                terminal = handle.IsCompleted;
+                Assert.That(terminal, Is.True, "unconfirmed terminal; retain borrowed storage");
+                bool once = Take(handle) == null;
+                terminal = handle.IsCompleted;
+                Assert.That(terminal, Is.True, "unconfirmed terminal after repeated Complete");
+                long finalBlocks = UnsafeUtility.LiveBlocks - blocks;
+                long finalBytes = UnsafeUtility.LiveBytes - bytes;
+                outsideKnown = OutsideRetained(finalBlocks, finalBytes, 3);
+                int outsideValue = outsideKnown ? outside[0] : -1;
+                long[] row = receipt.ToArray();
+                TestContext.WriteLine($"FRENT_SERIAL_THROW {byRef} {dispose} {ExactFault(fault)} {once} {caller} {JobsUtility.IsExecutingJob} {finalBlocks} {finalBytes} {outsideKnown} {outsideValue} {string.Join(",", row)}");
+                Assert.Multiple(() =>
+                {
+                    CheckFaultRows(row, dispose);
+                    Assert.That(ExactFault(fault), Is.True, "exact scheduled exception");
+                    Assert.That(once, Is.True, "scheduled exception is observed once");
+                    Assert.That(caller, Is.False);
+                    Assert.That(JobsUtility.IsExecutingJob, Is.False);
+                    Assert.That(outsideKnown, Is.True, "caller Temp ownership");
+                    Assert.That(outsideValue, Is.EqualTo(17));
+                    Assert.That(finalBlocks, Is.Zero, "throwing serial scope remaining blocks");
+                    Assert.That(finalBytes, Is.Zero, "throwing serial scope remaining requested bytes");
+                });
+            }
+            finally
+            {
+                if (terminal)
+                {
+                    receipt.Dispose();
+                    if (outsideKnown) outside.Dispose();
+                }
+            }
+        }
+
+        struct DirectParent : IJob
+        {
+            public NativeArray<long> Receipt;
+            public bool ByRef;
+
+            public void Execute()
+            {
+                long blocks = UnsafeUtility.LiveBlocks, bytes = UnsafeUtility.LiveBytes;
+                Receipt[15] = Environment.CurrentManagedThreadId;
+                Receipt[16] = JobsUtility.IsExecutingJob ? 1 : 0;
+                var parent = new NativeArray<int>(8, Allocator.Temp);
+                parent[0] = 67;
+                Receipt[17] = UnsafeUtility.LiveBlocks - blocks;
+                Receipt[18] = UnsafeUtility.LiveBytes - bytes;
+
+                var child = new FaultFor { Receipt = Receipt };
+                Receipt[19] = 1;
+                var handle = ByRef
+                    ? IJobForExtensions.ScheduleByRef(ref child, 3)
+                    : IJobForExtensions.Schedule(child, 3);
+                Receipt[19] = 2;
+                NativeArray<int> later = default;
+                try { handle.Complete(); }
+                catch (AggregateException error) when (InFilter(error, handle, parent, ref later, blocks, bytes))
+                {
+                    Receipt[32] = 1;
+                }
+                if (!handle.IsCompleted) return;
+                bool once = Take(handle) == null;
+                if (!handle.IsCompleted) return;
+                Receipt[19] = 3;
+                Receipt[21] = once ? 1 : 0;
+                long liveBlocks = UnsafeUtility.LiveBlocks - blocks;
+                long liveBytes = UnsafeUtility.LiveBytes - bytes;
+                if (later.IsCreated && (IsPair(liveBlocks, liveBytes, 2, 96) || IsPair(liveBlocks, liveBytes, 4, 120)))
+                {
+                    Receipt[33] = parent[0];
+                    Receipt[34] = later[0];
+                }
+                Receipt[36] = liveBlocks;
+                Receipt[37] = liveBytes;
+            }
+
+            bool InFilter(AggregateException error, JobHandle handle, NativeArray<int> parent,
+                ref NativeArray<int> later, long blocks, long bytes)
+            {
+                Receipt[31] = 1;
+                Receipt[20] = ExactFault(error) ? 1 : 0;
+                Receipt[22] = Environment.CurrentManagedThreadId;
+                Receipt[23] = JobsUtility.IsExecutingJob ? 1 : 0;
+                Receipt[35] = handle.IsCompleted ? 1 : 0;
+                long liveBlocks = UnsafeUtility.LiveBlocks - blocks;
+                long liveBytes = UnsafeUtility.LiveBytes - bytes;
+                Receipt[24] = liveBlocks;
+                Receipt[25] = liveBytes;
+                if (Receipt[35] != 1 || Receipt[20] != 1 ||
+                    (!IsPair(liveBlocks, liveBytes, 1, 32) && !IsPair(liveBlocks, liveBytes, 3, 56))) return true;
+                Receipt[26] = parent[0];
+                later = new NativeArray<int>(16, Allocator.Temp);
+                later[0] = 71;
+                Receipt[27] = later[0];
+                Receipt[28] = UnsafeUtility.LiveBlocks - blocks;
+                Receipt[29] = UnsafeUtility.LiveBytes - bytes;
+                return true;
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ADirectParentKeepsScopeAfterFaultingSerialChild(bool byRef)
+        {
+            var receipt = NewReceipt();
+            receipt[19] = 0;
+            var outside = new NativeArray<int>(32, Allocator.Temp);
+            outside[0] = 17;
+            long blocks = UnsafeUtility.LiveBlocks, bytes = UnsafeUtility.LiveBytes;
+            bool terminal = false, outsideKnown = false;
+            try
+            {
+                bool caller = JobsUtility.IsExecutingJob;
+                var parent = new DirectParent { Receipt = receipt, ByRef = byRef };
+                JobExtensions.RunByRef(ref parent);
+                terminal = receipt[19] == 3;
+                Assert.That(terminal, Is.True, "unconfirmed child terminal; retain borrowed storage");
+                long finalBlocks = UnsafeUtility.LiveBlocks - blocks;
+                long finalBytes = UnsafeUtility.LiveBytes - bytes;
+                outsideKnown = OutsideRetained(finalBlocks, finalBytes, 15);
+                int outsideValue = outsideKnown ? outside[0] : -1;
+                long[] row = receipt.ToArray();
+                TestContext.WriteLine($"FRENT_SERIAL_PARENT {byRef} {caller} {JobsUtility.IsExecutingJob} {finalBlocks} {finalBytes} {outsideKnown} {outsideValue} {string.Join(",", row)}");
+                Assert.Multiple(() =>
+                {
+                    CheckFaultRows(row, false);
+                    Assert.That(caller, Is.False);
+                    Assert.That(JobsUtility.IsExecutingJob, Is.False);
+                    Assert.That(row[15], Is.GreaterThan(0));
+                    Assert.That(row[16], Is.EqualTo(0));
+                    Assert.That(row[17], Is.EqualTo(1));
+                    Assert.That(row[18], Is.EqualTo(32));
+                    Assert.That(row[19], Is.EqualTo(3));
+                    Assert.That(row[20], Is.EqualTo(1), "exact scheduled child exception");
+                    Assert.That(row[21], Is.EqualTo(1), "scheduled child exception is observed once");
+                    Assert.That(row[22], Is.EqualTo(row[15]));
+                    Assert.That(row[23], Is.EqualTo(row[16]));
+                    Assert.That(row[24], Is.EqualTo(1), "only parent survives child completion");
+                    Assert.That(row[25], Is.EqualTo(32), "only parent bytes survive child completion");
+                    Assert.That(row[26], Is.EqualTo(67));
+                    Assert.That(row[27], Is.EqualTo(71));
+                    Assert.That(row[28], Is.EqualTo(2), "parent scope still owns later allocation");
+                    Assert.That(row[29], Is.EqualTo(96), "later parent requested bytes");
+                    Assert.That(row[31], Is.EqualTo(1), "direct parent exception filter");
+                    Assert.That(row[32], Is.EqualTo(1), "direct parent catches filtered error");
+                    Assert.That(row[33], Is.EqualTo(67));
+                    Assert.That(row[34], Is.EqualTo(71));
+                    Assert.That(row[35], Is.EqualTo(1), "child terminal in exception filter");
+                    Assert.That(row[36], Is.EqualTo(2), "only parent allocations after catch");
+                    Assert.That(row[37], Is.EqualTo(96), "only parent requested bytes after catch");
+                    Assert.That(outsideKnown, Is.True);
+                    Assert.That(outsideValue, Is.EqualTo(17));
+                    Assert.That(finalBlocks, Is.Zero, "direct parent scope remaining blocks");
+                    Assert.That(finalBytes, Is.Zero, "direct parent scope remaining requested bytes");
+                });
+            }
+            finally
+            {
+                if (terminal)
+                {
+                    receipt.Dispose();
+                    if (outsideKnown) outside.Dispose();
+                }
+            }
+        }
+    }
+}
