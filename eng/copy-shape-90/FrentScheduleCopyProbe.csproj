@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>FrentScheduleCopyProbe</AssemblyName>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <LangVersion>latest</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Frent.Native">
+      <HintPath>$(ProbeProductDir)/Frent.Native.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="Frent.Native.Entities">
+      <HintPath>$(ProbeProductDir)/Frent.Native.Entities.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+  <Target Name="RequirePinnedProductDir" BeforeTargets="ResolveReferences">
+    <Error Condition="'$(ProbeProductDir)' == '' Or !Exists('$(ProbeProductDir)/Frent.Native.dll') Or !Exists('$(ProbeProductDir)/Frent.Native.Entities.dll')" Text="Probe requires exact prebuilt stock product directory." />
+  </Target>
+</Project>

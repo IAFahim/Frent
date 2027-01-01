@@ -1,0 +1,138 @@
+name: Frent 90 closed copy-shape JIT diagnostic
+
+on:
+  push:
+    branches: ['ci/90-copy-shape-5704b577']
+
+permissions:
+  contents: read
+
+env:
+  GIT_NO_LAZY_FETCH: 1
+  GIT_OPTIONAL_LOCKS: 0
+  GIT_TERMINAL_PROMPT: 0
+
+jobs:
+  closed-copy-shape:
+    if: >-
+      ${{
+        github.repository == 'IAFahim/Frent' &&
+        github.event_name == 'push' &&
+        github.ref == 'refs/heads/ci/90-copy-shape-5704b577' &&
+        github.event.created == true &&
+        github.event.deleted == false &&
+        github.event.before == '0000000000000000000000000000000000000000' &&
+        github.run_attempt == '1'
+      }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Read exact first-push helper
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: false
+
+      - name: Verify helper-only ancestry and stage exact isolated sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I -B - <<'PY'
+          import json, os
+          e=json.load(open(os.environ["GITHUB_EVENT_PATH"],encoding="utf-8"))
+          assert os.environ["GITHUB_REPOSITORY"]=="IAFahim/Frent"
+          assert os.environ["GITHUB_EVENT_NAME"]=="push"
+          assert os.environ["GITHUB_RUN_ATTEMPT"]=="1"
+          assert e["ref"]==os.environ["GITHUB_REF"]=="refs/heads/ci/90-copy-shape-5704b577"
+          assert e["created"] is True and e["deleted"] is False and e["before"]=="0"*40
+          assert e["after"]==os.environ["GITHUB_SHA"]
+          PY
+          base=5704b577b5185db0fc4cf8febba6ded61e95ef42
+          helper=eng/copy-shape-90
+          stage="$RUNNER_TEMP/frent90-copy-shape-5704b577"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA $base"
+          test "$(git rev-parse "$base^{tree}")" = d28e45bb0bce989fca3568a0912c73700a51a373
+          test "$(git diff --name-status "$base" HEAD --)" = "$(printf 'A\t%s\n' \
+            .github/workflows/90-copy-shape-5704b577.yml \
+            "$helper/FrentScheduleCopyProbe.csproj" "$helper/Probe.cs" "$helper/controller.py" "$helper/product.patch")"
+          git diff --check "$base" HEAD -- . ':(exclude)eng/copy-shape-90/product.patch'
+          test -z "$(git status --porcelain=v1 --untracked-files=all)"
+          verify() {
+            test "$(git hash-object "$helper/$1")" = "$2"
+            test "$(sha256sum "$helper/$1" | cut -d' ' -f1)" = "$3"
+          }
+          verify FrentScheduleCopyProbe.csproj 8aa54c6916dd743f4726729bc767e066bf0152a5 d372ecb56d4f62a67c9c7c62da6f5ac3cc0f2e498fd598c8ff91bb23e9e7a7ac
+          verify Probe.cs 53a5453f045419968ec1002e13b4ae76933408d3 12e04685ce702e3dbf8fc41f39ef42f396ef8f1b88707b8f063f8ef627a6886b
+          verify controller.py 6d62bda63bc2fcd9d66da49df4949d65a694535f ec3a7fc5f99c93955e37e090c944117e4c5f35db42168f23e66a72d33265f9aa
+          verify product.patch e106954ec18561a92d94eac2e371196500cf026e 2bee86c31458d835986f123648a136d978a5d0b99434627cc73ac4732b8c9934
+          test "$(uname -m)" = x86_64
+          test "$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)" -ge 5450000
+          test "$(df -Pk "$RUNNER_TEMP" | awk 'NR==2{print $4}')" -ge 8388608
+          test "$(df -Pk /tmp | awk 'NR==2{print $4}')" -ge 1048576
+          test ! -e "$stage" && test ! -L "$stage"
+          mkdir -m700 "$stage" "$stage/helper" "$stage/probe" "$stage/sdk"
+          for file in FrentScheduleCopyProbe.csproj Probe.cs controller.py product.patch; do
+            install -m600 "$helper/$file" "$stage/helper/$file"
+          done
+          install -m600 "$stage/helper/Probe.cs" "$stage/probe/Probe.cs"
+          install -m600 "$stage/helper/FrentScheduleCopyProbe.csproj" "$stage/probe/FrentScheduleCopyProbe.csproj"
+          for name in Directory.Build.props Directory.Build.targets Directory.Packages.props; do
+            printf '<Project />\n' > "$stage/probe/$name"
+          done
+          printf 'root = true\n' > "$stage/probe/.editorconfig"
+          git worktree add --detach "$stage/stock" "$base"
+          git worktree add --detach "$stage/candidate" "$base"
+          for arm in stock candidate; do
+            test "$(git -C "$stage/$arm" rev-parse HEAD)" = "$base"
+            test -z "$(git -C "$stage/$arm" status --porcelain=v1 --untracked-files=all)"
+            test "$(git -C "$stage/$arm" write-tree)" = d28e45bb0bce989fca3568a0912c73700a51a373
+          done
+          git -C "$stage/candidate" apply --index --check "$stage/helper/product.patch"
+          git -C "$stage/candidate" apply --index "$stage/helper/product.patch"
+          test "$(git -C "$stage/candidate" write-tree)" = eb13fcd81c6a63dac72bbfb49b3d02453bbb6ae0
+          test "$(git -C "$stage/candidate" diff --cached --name-status)" = "$(printf 'M\t%s\nM\t%s' Frent.Native.Entities/Jobs/Jobs.cs Frent.Native/Jobs.cs)"
+          git -C "$stage/candidate" diff --cached --check
+          test "$(git -C "$stage/candidate" hash-object Frent.Native/Jobs.cs)" = ddbb187c811e5e1103f81fa969d86d3918aa6b23
+          test "$(git -C "$stage/candidate" hash-object Frent.Native.Entities/Jobs/Jobs.cs)" = 0751aaebeec96b8bfc7205fed9aeef96636be47a
+          test -z "$(git status --porcelain=v1 --untracked-files=all)"
+
+      - name: Install the exact SDK used by the existing package test lane
+        shell: bash
+        env:
+          SDK_SHA512: b7b3d8461cf98b07d2552ce9199702fa3ad010ac2671a5f8cd5136f7534e50f6855ba7bbb02b11494563f1d04156276a31cda1103b900e5eecd0d9473dc7b9c5
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/frent90-copy-shape-5704b577/sdk"
+          test -d "$dir" && test ! -L "$dir"
+          test -z "$(find "$dir" -mindepth 1 -print -quit)"
+          test "$(df -Pk "$RUNNER_TEMP" | awk 'NR==2{print $4}')" -ge 8388608
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 --max-time 300 \
+            -o "$dir/sdk.tgz" https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.403/dotnet-sdk-10.0.403-linux-x64.tar.gz
+          printf '%s  %s\n' "$SDK_SHA512" "$dir/sdk.tgz" | sha512sum --strict --check -
+          tar -xzf "$dir/sdk.tgz" -C "$dir" --no-same-owner
+          test "$(df -Pk "$RUNNER_TEMP" | awk 'NR==2{print $4}')" -ge 8388608
+
+      - name: Fresh ordinary product builds and two closed JIT diagnostic processes
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/frent90-copy-shape-5704b577"
+          test "$(sha256sum "$stage/helper/controller.py" | cut -d' ' -f1)" = ec3a7fc5f99c93955e37e090c944117e4c5f35db42168f23e66a72d33265f9aa
+          python3 -I -B "$stage/helper/controller.py" "$stage"
+
+      - name: Retain sanitized emitted-code evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: frent90-copy-shape-5704b577
+          path: |
+            ${{ runner.temp }}/frent90-copy-shape-5704b577/public/receipt.json
+            ${{ runner.temp }}/frent90-copy-shape-5704b577/public/stock-probe.txt
+            ${{ runner.temp }}/frent90-copy-shape-5704b577/public/stock-jit.txt
+            ${{ runner.temp }}/frent90-copy-shape-5704b577/public/candidate-probe.txt
+            ${{ runner.temp }}/frent90-copy-shape-5704b577/public/candidate-jit.txt
+          if-no-files-found: ignore
+          retention-days: 7

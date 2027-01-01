@@ -1,0 +1,73 @@
+diff --git a/Frent.Native.Entities/Jobs/Jobs.cs b/Frent.Native.Entities/Jobs/Jobs.cs
+index 1f6fef2..0751aae 100644
+--- a/Frent.Native.Entities/Jobs/Jobs.cs
++++ b/Frent.Native.Entities/Jobs/Jobs.cs
+@@ -250,7 +250,8 @@
+                 return;
+             }
+             var opts = new ScheduleOptions { MaxThreads = MaxThreads, MinItemsPerThread = InnerBatchCount };
+-            NativeJobs.ScheduleWithInitialGrowth(new ParallelForDeferAdapter<T> { Job = Job, MaxThreads = PatchedRangeMode }, limit, default, opts, Growth(nested: true)).Complete();
++            var nestedJob = new ParallelForDeferAdapter<T> { Job = Job, MaxThreads = PatchedRangeMode };
++            NativeJobs.ScheduleWithInitialGrowth(ref nestedJob, limit, default, opts, Growth(nested: true)).Complete();
+         }
+ 
+         private void ExecuteRange(int start, int end, int threadIndex)
+@@ -378,10 +379,12 @@
+                 JobThreadIndex.PrepareForInlineRun();
+                 DeferredArrayPatcher<T>.Patch(ref jobData);
+                 var opts = new ScheduleOptions { MaxThreads = maxT, MinItemsPerThread = minPer };
+-                return new JobHandle(NativeJobs.ScheduleWithInitialGrowth(new ParallelForDeferAdapter<T> { Job = jobData, MaxThreads = ParallelForDeferAdapter<T>.PatchedRangeMode }, limit, dependsOn.Inner, opts, ParallelForDeferAdapter<T>.Growth(nested: false)));
++                var captured = new ParallelForDeferAdapter<T> { Job = jobData, MaxThreads = ParallelForDeferAdapter<T>.PatchedRangeMode };
++                return new JobHandle(NativeJobs.ScheduleWithInitialGrowth(ref captured, limit, dependsOn.Inner, opts, ParallelForDeferAdapter<T>.Growth(nested: false)));
+             }
+             JobThreadIndex.PrepareForInlineRun();
+-            return new JobHandle(NativeJobs.ScheduleWithInitialGrowth(new ParallelForDeferAdapter<T> { Job = jobData, CountPtr = forEachCount, InnerBatchCount = minPer, MaxThreads = maxT }, 1, dependsOn.Inner, new ScheduleOptions { MaxThreads = 1 }, ParallelForDeferAdapter<T>.Growth(nested: false)));
++            var deferred = new ParallelForDeferAdapter<T> { Job = jobData, CountPtr = forEachCount, InnerBatchCount = minPer, MaxThreads = maxT };
++            return new JobHandle(NativeJobs.ScheduleWithInitialGrowth(ref deferred, 1, dependsOn.Inner, new ScheduleOptions { MaxThreads = 1 }, ParallelForDeferAdapter<T>.Growth(nested: false)));
+         }
+     }
+ }
+diff --git a/Frent.Native/Jobs.cs b/Frent.Native/Jobs.cs
+index 6fbe8e3..ddbb187 100644
+--- a/Frent.Native/Jobs.cs
++++ b/Frent.Native/Jobs.cs
+@@ -382,32 +382,32 @@
+ 
+         /// <summary><see cref="Schedule{TJob}(TJob, int, JobHandle)"/> with explicit split options.</summary>
+         public static unsafe JobHandle Schedule<TJob>(TJob job, int count, JobHandle dependsOn, in ScheduleOptions options) where TJob : struct, IParallelForJob
+-            => ScheduleWithInitialGrowth(job, count, dependsOn, options, InitialPoolGrowth.Default);
++            => ScheduleWithInitialGrowth(ref job, count, dependsOn, options, InitialPoolGrowth.Default);
+ 
+-        internal static unsafe JobHandle ScheduleWithInitialGrowth<TJob>(TJob job, int count, JobHandle dependsOn, in ScheduleOptions options, InitialPoolGrowth growth)
++        internal static unsafe JobHandle ScheduleWithInitialGrowth<TJob>(ref TJob job, int count, JobHandle dependsOn, in ScheduleOptions options, InitialPoolGrowth growth)
+             where TJob : struct, IParallelForJob
+         {
+ #if FRENT_SAFETY
+             SafetyScan scan = default;
+             SafetyRegistry.BeforeSchedule(ref job, true, null, default, dependsOn, SafetyName<TJob>.Id, &scan);
+-            JobHandle h = JobRunner.ScheduleDetached(PrepareParallelFor(job, count, options, growth), dependsOn);
++            JobHandle h = JobRunner.ScheduleDetached(PrepareParallelFor(in job, count, options, growth), dependsOn);
+             SafetyRegistry.AfterSchedule(h, null, default, null, dependsOn, SafetyName<TJob>.Id, &scan);
+             return h;
+ #else
+-            return JobRunner.ScheduleDetached(PrepareParallelFor(job, count, options, growth), dependsOn);
++            return JobRunner.ScheduleDetached(PrepareParallelFor(in job, count, options, growth), dependsOn);
+ #endif
+         }
+ 
+         internal static JobItem? PrepareParallelFor<TJob>(TJob job, int count, in ScheduleOptions options) where TJob : struct, IParallelForJob
+-            => PrepareParallelFor(job, count, options, InitialPoolGrowth.Default);
++            => PrepareParallelFor(in job, count, options, InitialPoolGrowth.Default);
+ 
+-        private static JobItem? PrepareParallelFor<TJob>(TJob job, int count, in ScheduleOptions options, InitialPoolGrowth growth)
++        private static JobItem? PrepareParallelFor<TJob>(in TJob job, int count, in ScheduleOptions options, InitialPoolGrowth growth)
+             where TJob : struct, IParallelForJob
+         {
+             if (count <= 0) return null;
+             var item = JobItem<ParallelForBody<TJob>>.Rent(growth);
+             int workers = options.Plan(count, count, out int batch);
+-            item.Body = new ParallelForBody<TJob> { Job = job };
++            item.Body.Job = job;
+             item.Total = count;
+             item.Batch = batch;
+             item.Helpers = workers - 1;
