@@ -1,0 +1,123 @@
+name: Frent serial scheduled Temp scope diagnostic
+
+on:
+  push:
+    branches: [ci/112-serial-for-scope-fa9]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    if: github.repository == 'IAFahim/Frent' && github.run_attempt == 1 && github.event.created == true && github.event.forced == false && github.event.deleted == false && github.event.before == '0000000000000000000000000000000000000000'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout diagnostic only
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          path: diagnostic
+          persist-credentials: false
+      - name: Checkout exact unmodified master
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: fa9d7531a8782db3870a500e189c46e402b89c88
+          path: stock
+          persist-credentials: false
+      - name: Checkout exact unchanged prerequisite
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 18977c502efa896783a7813065835496a93af394
+          path: prerequisite
+          persist-credentials: false
+      - name: Checkout disposable candidate prerequisite
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 18977c502efa896783a7813065835496a93af394
+          path: candidate
+          persist-credentials: false
+      - name: Confirm branch event before installing
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B - <<'PY'
+          import importlib.util, pathlib
+          p = pathlib.Path("diagnostic").resolve()
+          s = importlib.util.spec_from_file_location("diagnostic", p / "eng/diagnostics/frent112-serial-for/run.py")
+          m = importlib.util.module_from_spec(s)
+          s.loader.exec_module(m)
+          print(m.event_guard(p))
+          PY
+      - name: Install exact existing CI SDK
+        env:
+          SDK_SHA512: b7b3d8461cf98b07d2552ce9199702fa3ad010ac2671a5f8cd5136f7534e50f6855ba7bbb02b11494563f1d04156276a31cda1103b900e5eecd0d9473dc7b9c5
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/frent112-serial-sdk"
+          mkdir "$dir" "$RUNNER_TEMP/frent112-serial-receipts"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 --max-time 300 \
+            -o "$dir/sdk.tgz" https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.403/dotnet-sdk-10.0.403-linux-x64.tar.gz
+          printf '%s  %s\n' "$SDK_SHA512" "$dir/sdk.tgz" | sha512sum --strict --check -
+          tar -xzf "$dir/sdk.tgz" -C "$dir" --no-same-owner
+      - name: Run three isolated focused test hosts
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B diagnostic/eng/diagnostics/frent112-serial-for/run.py
+      - name: Retain raw diagnostic results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: frent112-serial-for-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/frent112-serial-receipts/sdk-info.log
+            ${{ runner.temp }}/frent112-serial-receipts/sdk-info.exit.json
+            ${{ runner.temp }}/frent112-serial-receipts/START.json
+            ${{ runner.temp }}/frent112-serial-receipts/TERMINAL.json
+            ${{ runner.temp }}/frent112-serial-receipts/stock/restore.log
+            ${{ runner.temp }}/frent112-serial-receipts/stock/restore.exit.json
+            ${{ runner.temp }}/frent112-serial-receipts/stock/build.log
+            ${{ runner.temp }}/frent112-serial-receipts/stock/build.exit.json
+            ${{ runner.temp }}/frent112-serial-receipts/stock/test.log
+            ${{ runner.temp }}/frent112-serial-receipts/stock/test.exit.json
+            ${{ runner.temp }}/frent112-serial-receipts/stock/focused.trx
+            ${{ runner.temp }}/frent112-serial-receipts/stock/image-before.json
+            ${{ runner.temp }}/frent112-serial-receipts/stock/image-after.json
+            ${{ runner.temp }}/frent112-serial-receipts/stock/verdict.json
+            ${{ runner.temp }}/frent112-serial-receipts/stock/Frent.Native.project.assets.json
+            ${{ runner.temp }}/frent112-serial-receipts/stock/Frent.Native.Entities.project.assets.json
+            ${{ runner.temp }}/frent112-serial-receipts/stock/Frent.Native.Entities.Generator.project.assets.json
+            ${{ runner.temp }}/frent112-serial-receipts/stock/Frent.Native.Entities.Tests.project.assets.json
+            ${{ runner.temp }}/frent112-serial-receipts/prerequisite/restore.log
+            ${{ runner.temp }}/frent112-serial-receipts/prerequisite/restore.exit.json
+            ${{ runner.temp }}/frent112-serial-receipts/prerequisite/build.log
+            ${{ runner.temp }}/frent112-serial-receipts/prerequisite/build.exit.json
+            ${{ runner.temp }}/frent112-serial-receipts/prerequisite/test.log
+            ${{ runner.temp }}/frent112-serial-receipts/prerequisite/test.exit.json
+            ${{ runner.temp }}/frent112-serial-receipts/prerequisite/focused.trx
+            ${{ runner.temp }}/frent112-serial-receipts/prerequisite/image-before.json
+            ${{ runner.temp }}/frent112-serial-receipts/prerequisite/image-after.json
+            ${{ runner.temp }}/frent112-serial-receipts/prerequisite/verdict.json
+            ${{ runner.temp }}/frent112-serial-receipts/prerequisite/Frent.Native.project.assets.json
+            ${{ runner.temp }}/frent112-serial-receipts/prerequisite/Frent.Native.Entities.project.assets.json
+            ${{ runner.temp }}/frent112-serial-receipts/prerequisite/Frent.Native.Entities.Generator.project.assets.json
+            ${{ runner.temp }}/frent112-serial-receipts/prerequisite/Frent.Native.Entities.Tests.project.assets.json
+            ${{ runner.temp }}/frent112-serial-receipts/candidate/restore.log
+            ${{ runner.temp }}/frent112-serial-receipts/candidate/restore.exit.json
+            ${{ runner.temp }}/frent112-serial-receipts/candidate/build.log
+            ${{ runner.temp }}/frent112-serial-receipts/candidate/build.exit.json
+            ${{ runner.temp }}/frent112-serial-receipts/candidate/test.log
+            ${{ runner.temp }}/frent112-serial-receipts/candidate/test.exit.json
+            ${{ runner.temp }}/frent112-serial-receipts/candidate/focused.trx
+            ${{ runner.temp }}/frent112-serial-receipts/candidate/image-before.json
+            ${{ runner.temp }}/frent112-serial-receipts/candidate/image-after.json
+            ${{ runner.temp }}/frent112-serial-receipts/candidate/verdict.json
+            ${{ runner.temp }}/frent112-serial-receipts/candidate/Frent.Native.project.assets.json
+            ${{ runner.temp }}/frent112-serial-receipts/candidate/Frent.Native.Entities.project.assets.json
+            ${{ runner.temp }}/frent112-serial-receipts/candidate/Frent.Native.Entities.Generator.project.assets.json
+            ${{ runner.temp }}/frent112-serial-receipts/candidate/Frent.Native.Entities.Tests.project.assets.json
+          if-no-files-found: error
+          retention-days: 7
