@@ -293,6 +293,7 @@ namespace Frent.Native
             if (maxType != 0 && maxType >= w->ComponentOrderCapacity) GrowComponentOrderVersions(w, maxType + 1);
             int lookupLen = Math.Max(TypeRegistry.Count, maxType) + 1;
             int denseLen = Math.Min(lookupLen, MaxDenseEdges);
+            if (count == 0) lookupLen = 0;
             int maskWords = (maxType >> 6) + 1;
             int dataCols = 0, enableCols = 0, bufferCols = 0;
             int* infos = stackalloc int[count == 0 ? 1 : count];
