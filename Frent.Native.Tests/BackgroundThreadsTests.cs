@@ -1,5 +1,6 @@
 #if NATIVE_NETSTANDARD
 using Frent.Native;
+using System.Runtime.CompilerServices;
 
 namespace Frent.Native.Tests;
 
@@ -51,7 +52,10 @@ public class BackgroundThreadsTests
         long before = GC.GetAllocatedBytesForCurrentThread();
         for (int i = 0; i < 64; i++) BackgroundThreads.Post(c);
         long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
-        Assert.That(bytes, Is.EqualTo(0));
+        AssertZeroBytes(bytes);
     }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void AssertZeroBytes(long bytes) => Assert.That(bytes, Is.EqualTo(0));
 }
 #endif
