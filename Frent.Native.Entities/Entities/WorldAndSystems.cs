@@ -226,6 +226,12 @@ namespace Unity.Entities
         }
     }
 
+    internal unsafe struct RequiredQuery
+    {
+        internal QueryData* First;
+        internal int MultiSlot;
+    }
+
     public unsafe struct SystemState
     {
         internal WorldRuntime* _runtime;
@@ -233,7 +239,7 @@ namespace Unity.Entities
         internal uint _lastSystemVersion;
         internal byte _enabled;
         internal byte _wasRunning;
-        internal QueryData** _requiredQueries;
+        internal RequiredQuery* _requiredQueries;
         internal int _requiredCount;
         internal int _requiredCapacity;
 
@@ -268,16 +274,16 @@ namespace Unity.Entities
             {
                 int next = _requiredCapacity == 0 ? 4 : _requiredCapacity * 2;
                 NativeAllocator alloc = _runtime->World._data->Allocator;
-                var buf = (QueryData**)Mem.Alloc(alloc, (long)next * sizeof(void*));
+                var buf = (RequiredQuery*)Mem.Alloc(alloc, (long)next * sizeof(RequiredQuery));
                 if (_requiredQueries != null)
                 {
-                    Mem.Copy(buf, _requiredQueries, (long)_requiredCount * sizeof(void*));
-                    Mem.Free(alloc, _requiredQueries, (long)_requiredCapacity * sizeof(void*));
+                    Mem.Copy(buf, _requiredQueries, (long)_requiredCount * sizeof(RequiredQuery));
+                    Mem.Free(alloc, _requiredQueries, (long)_requiredCapacity * sizeof(RequiredQuery));
                 }
                 _requiredQueries = buf;
                 _requiredCapacity = next;
             }
-            _requiredQueries[_requiredCount++] = query.Native._query;
+            _requiredQueries[_requiredCount++] = new RequiredQuery { First = query.Native._query, MultiSlot = query.MultiSlot };
         }
 
         public void RequireForUpdate<T>() where T : unmanaged
@@ -286,7 +292,7 @@ namespace Unity.Entities
         internal void DisposeRequired()
         {
             if (_requiredQueries != null && _runtime != null && _runtime->World.IsCreated)
-                Mem.Free(_runtime->World._data->Allocator, _requiredQueries, (long)_requiredCapacity * sizeof(void*));
+                Mem.Free(_runtime->World._data->Allocator, _requiredQueries, (long)_requiredCapacity * sizeof(RequiredQuery));
             _requiredQueries = null;
             _requiredCount = 0;
             _requiredCapacity = 0;
@@ -298,8 +304,14 @@ namespace Unity.Entities
             if (_requiredQueries == null) return true;
             for (int i = 0; i < _requiredCount; i++)
             {
-                var q = new NativeQuery(_runtime->World._data, _requiredQueries[i]);
-                if (q.IsEmpty) return false;
+                ref RequiredQuery required = ref _requiredQueries[i];
+                var q = new NativeQuery(_runtime->World._data, required.First);
+                if (!q.IsEmpty) continue;
+                if (required.MultiSlot == 0) return false;
+                NativeQuery[] alternatives = _runtime->ManagedWorld.GetMultiQuery(required.MultiSlot);
+                int j = 1;
+                while (j < alternatives.Length && alternatives[j].IsEmpty) j++;
+                if (j == alternatives.Length) return false;
             }
             return true;
         }
