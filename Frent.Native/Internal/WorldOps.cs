@@ -642,6 +642,7 @@ namespace Frent.Native
         {
             int n = src->TypeCount;
             ComponentType* types = stackalloc ComponentType[n + 1];
+            int* shared = stackalloc int[n + 1];
             var tag = new ComponentType(w->CleanupEntityType, 0, 1);
             int k = 0;
             bool inserted = false;
@@ -651,13 +652,15 @@ namespace Frent.Native
                 if ((src->Infos[i] & ComponentType.FlagCleanup) == 0) continue;
                 if (!inserted && tag.TypeIndex < ti)
                 {
+                    shared[k] = 0;
                     types[k++] = tag;
                     inserted = true;
                 }
+                shared[k] = src->SharedValues[i];
                 types[k++] = GetComponentType(src, i);
             }
-            if (!inserted) types[k++] = tag;
-            ArchetypeData* dst = GetOrCreateArchetypeSorted(w, types, k);
+            if (!inserted) { shared[k] = 0; types[k++] = tag; }
+            ArchetypeData* dst = GetOrCreateArchetypeSorted(w, types, k, shared);
             ArchetypeEdge* e = BuildEdge(w, src, dst);
             src->CleanupEdge = e;
             return e;
