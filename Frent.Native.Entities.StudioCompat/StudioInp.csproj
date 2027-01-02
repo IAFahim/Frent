@@ -13,7 +13,19 @@
     <ProjectReference Include="../Frent.Native.Entities/Frent.Native.Entities.csproj" />
     <ProjectReference Include="../Frent.Native.Entities.Generator/Frent.Native.Entities.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
-  <ItemGroup Condition="Exists('$(StudioLibsRoot)/inp/Packages/com.iafahim.inp/Runtime/Core')">
-    <Compile Include="$(StudioLibsRoot)/inp/Packages/com.iafahim.inp/Runtime/Core/**/*.cs" Exclude="$(StudioLibsRoot)/**/Editor/**;$(StudioLibsRoot)/**/Tests/**" />
+  <PropertyGroup>
+    <StudioInpCoreDir>$(StudioLibsRoot)/inp/Packages/com.iafahim.inp/Inp</StudioInpCoreDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <StudioInpCoreSource Include="$(StudioInpCoreDir)/**/*.cs" Exclude="$(StudioInpCoreDir)/**/Editor/**;$(StudioInpCoreDir)/**/Tests/**;$(StudioInpCoreDir)/**/obj/**;$(StudioInpCoreDir)/**/bin/**" />
+    <Compile Include="@(StudioInpCoreSource)" />
   </ItemGroup>
+  <Target Name="VerifyStudioInpCoreSources" BeforeTargets="CoreCompile">
+    <Error Condition="!Exists('$(StudioInpCoreDir)/Inp.asmdef') Or !Exists('$(StudioInpCoreDir)/World.cs') Or !Exists('$(StudioInpCoreDir)/Advance.cs') Or !Exists('$(StudioInpCoreDir)/Contracts.cs') Or '@(StudioInpCoreSource)' == ''"
+        Text="Studio INP shared core sources were not found at $(StudioInpCoreDir). Set StudioLibsRoot to the pinned Studio libs directory." />
+    <ItemGroup>
+      <MissingStudioInpCompile Include="@(StudioInpCoreSource)" Exclude="@(Compile)" />
+    </ItemGroup>
+    <Error Condition="'@(MissingStudioInpCompile)' != ''" Text="Studio INP shared core sources missing from Compile: @(MissingStudioInpCompile)." />
+  </Target>
 </Project>
