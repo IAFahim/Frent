@@ -339,8 +339,10 @@ namespace Unity.Entities
         public readonly DynamicComponentTypeHandle GetDynamicComponentTypeHandle(ComponentType type)
             => new DynamicComponentTypeHandle(type.Native, NativeWorld.GlobalVersion, type.IsReadOnly);
 
-        public readonly int GetComponentOrderVersion<T>() where T : unmanaged => (int)NativeWorld.GlobalVersion;
-        public readonly int GetComponentOrderVersion(ComponentType type) => (int)NativeWorld.GlobalVersion;
+        public readonly int GetComponentOrderVersion<T>() where T : unmanaged
+            => WorldOps.ComponentOrderVersion(NativeWorld._data, ComponentType<T>.Value.TypeIndex);
+        public readonly int GetComponentOrderVersion(ComponentType type)
+            => WorldOps.ComponentOrderVersion(NativeWorld._data, type.TypeIndex);
 
         public readonly bool HasChunkComponent<T>(Entity entity) where T : unmanaged, IComponentData
         {

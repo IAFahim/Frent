@@ -87,6 +87,7 @@ namespace Frent.Native
             }
             Mem.Free(a, w->Archetypes, (long)w->ArchetypeCapacity * sizeof(void*));
             w->ArchetypeByHash.Dispose(a);
+            Mem.Free(a, w->ComponentOrderVersions, (long)w->ComponentOrderCapacity * sizeof(int));
 
             Mem.Free(a, w->FreeStack, (long)w->FreeStackCapacity * sizeof(int), TableAlign((long)w->FreeStackCapacity * sizeof(int)));
             Mem.Free(a, w->Entities, (long)w->EntityCapacity * sizeof(EntityRecord), TableAlign((long)w->EntityCapacity * sizeof(EntityRecord)));
@@ -289,8 +290,10 @@ namespace Frent.Native
         private static ArchetypeData* CreateArchetype(WorldData* w, ComponentType* sorted, int count, int hash, int* sharedValues)
         {
             int maxType = count == 0 ? 0 : sorted[count - 1].TypeIndex;
+            if (maxType != 0 && maxType >= w->ComponentOrderCapacity) GrowComponentOrderVersions(w, maxType + 1);
             int lookupLen = Math.Max(TypeRegistry.Count, maxType) + 1;
             int denseLen = Math.Min(lookupLen, MaxDenseEdges);
+            if (count == 0) lookupLen = 0;
             int maskWords = (maxType >> 6) + 1;
             int dataCols = 0, enableCols = 0, bufferCols = 0;
             int* infos = stackalloc int[count == 0 ? 1 : count];
@@ -700,6 +703,29 @@ namespace Frent.Native
 
         // ------------------------------------------------------------------ chunks
 
+        private static void GrowComponentOrderVersions(WorldData* w, int needed)
+        {
+            int old = w->ComponentOrderCapacity;
+            int capacity = Math.Max(needed, Math.Max(16, old * 2));
+            var versions = (int*)Mem.Realloc(w->Allocator, w->ComponentOrderVersions,
+                (long)old * sizeof(int), (long)capacity * sizeof(int), (long)old * sizeof(int));
+            Mem.Clear(versions + old, (long)(capacity - old) * sizeof(int));
+            w->ComponentOrderVersions = versions;
+            w->ComponentOrderCapacity = capacity;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int ComponentOrderVersion(WorldData* w, int type)
+            => (uint)type < (uint)w->ComponentOrderCapacity ? w->ComponentOrderVersions[type] : 0;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void BumpComponentOrder(WorldData* w, ArchetypeData* a)
+        {
+            int* versions = w->ComponentOrderVersions;
+            for (int i = 0; i < a->TypeCount; i++)
+                unchecked { versions[a->Types[i]]++; }
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void MarkAllChanged(ChunkHeader* c, int typeCount, uint version)
         {
@@ -802,6 +828,7 @@ namespace Frent.Native
             row = c->Count++;
             a->EntityCount++;
             c->OrderVersion = w->GlobalVersion;
+            BumpComponentOrder(w, a);
             return c;
         }
 
@@ -834,6 +861,7 @@ namespace Frent.Native
             }
             last->Count = lastRow;
             a->EntityCount--;
+            BumpComponentOrder(w, a);
             if (lastRow == 0)
                 ReleaseLastChunk(w, a);
         }
@@ -1066,6 +1094,7 @@ namespace Frent.Native
                 if (a->EnableableCount != 0) EnableOps.InitRange(a, c, start, take);
                 done += take;
             }
+            BumpComponentOrder(w, a);
         }
 
         /// <summary>Destroys an entity; a root with a <see cref="LinkedEntityGroup"/> takes its group with it.</summary>
@@ -1144,6 +1173,7 @@ namespace Frent.Native
             while (a->ChunkCount > 0)
                 ReleaseLastChunk(w, a);
             a->EntityCount = 0;
+            if (total != 0) BumpComponentOrder(w, a);
         }
 
         /// <summary>Moves an entity's row along a cached edge, copying the shared columns with the edge's copy plan.</summary>
@@ -1282,6 +1312,8 @@ namespace Frent.Native
             if (src->EntityCount == 0) return;
             if (edge->SameLayout != 0) RelabelAll(w, src, edge->Dst);
             else CopyAll(w, src, edge, value);
+            BumpComponentOrder(w, src);
+            BumpComponentOrder(w, edge->Dst);
             w->StructureVersion++;
         }
 
@@ -1510,6 +1542,11 @@ namespace Frent.Native
             if (src->EnableableCount != 0)
                 for (int i = 0; i <= wi && i < chunkCount; i++) EnableOps.Recount(src, src->Chunks[i]);
             while (src->ChunkCount > 0 && src->Chunks[src->ChunkCount - 1]->Count == 0) ReleaseLastChunk(w, src);
+            if (moved != 0)
+            {
+                BumpComponentOrder(w, src);
+                if (edge != null) BumpComponentOrder(w, edge->Dst);
+            }
             w->StructureVersion++;
         }
 

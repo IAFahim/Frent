@@ -232,6 +232,8 @@ namespace Frent.Native
 
         public uint GlobalVersion;
         public long StructureVersion;    // bumped when any archetype's chunk list changes or an archetype is created
+        public int* ComponentOrderVersions;
+        public int ComponentOrderCapacity;
 
         // shared component values: type index -> SharedTypeStore* (see SharedOps)
         public IntMap SharedStores;
