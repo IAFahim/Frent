@@ -306,7 +306,13 @@ namespace Unity.Entities
 
         public readonly EntityQuery GetEntityQuery(params ComponentType[] types) => EntityManager.CreateEntityQuery(types);
         public readonly EntityQuery GetEntityQuery(EntityQueryDesc desc) => EntityManager.CreateEntityQuery(desc);
-        public readonly EntityQuery GetEntityQuery(params EntityQueryDesc[] descs) => EntityManager.CreateEntityQuery(descs);
+        public readonly EntityQuery GetEntityQuery(params EntityQueryDesc[] descs)
+        {
+            if (descs == null || descs.Length < 2) return EntityManager.CreateEntityQuery(descs!);
+            Span<NativeQuery> clauses = descs.Length <= 16 ? stackalloc NativeQuery[descs.Length] : new NativeQuery[descs.Length];
+            for (int i = 0; i < clauses.Length; i++) clauses[i] = _runtime->World.CreateQuery(descs[i].ToNativeDesc());
+            return World.GetOrRegisterSystemMultiQuery(_handle, clauses);
+        }
         public readonly EntityQuery GetEntityQuery(in QueryDesc desc) => EntityManager.CreateEntityQuery(in desc);
         public readonly EntityQuery GetEntityQuery(EntityQueryBuilder builder) => EntityManager.CreateEntityQuery(builder);
 
@@ -373,6 +379,7 @@ namespace Unity.Entities
         public SystemState State;
         public Entity SystemEntity;
         public bool Created;
+        internal List<int>? CompoundQuerySlots;
         public abstract void Create();
         public abstract void Update();
         public abstract void Destroy();
@@ -705,6 +712,80 @@ namespace Unity.Entities
             _multiQueries ??= new List<NativeQuery[]>();
             _multiQueries.Add(queries);
             return _multiQueries.Count;
+        }
+
+        private const int LinearCompoundQueryLimit = 8;
+
+        private static int CompareCompoundQueryKeys(ReadOnlySpan<NativeQuery> left, ReadOnlySpan<NativeQuery> right)
+        {
+            int cmp = left.Length.CompareTo(right.Length);
+            if (cmp != 0) return cmp;
+            for (int i = 0; i < left.Length; i++)
+            {
+                cmp = ((nuint)left[i]._query).CompareTo((nuint)right[i]._query);
+                if (cmp != 0) return cmp;
+                cmp = ((nuint)left[i]._world).CompareTo((nuint)right[i]._world);
+                if (cmp != 0) return cmp;
+                cmp = left[i].ChangeVersion.CompareTo(right[i].ChangeVersion);
+                if (cmp != 0) return cmp;
+            }
+            return 0;
+        }
+
+        internal EntityQuery GetOrRegisterSystemMultiQuery(SystemHandle handle, ReadOnlySpan<NativeQuery> clauses)
+        {
+            SystemEntry entry = GetEntry(handle);
+            var slots = entry.CompoundQuerySlots;
+            int insertAt = -1;
+            if (slots != null && slots.Count > LinearCompoundQueryLimit)
+            {
+                int lo = 0, hi = slots.Count - 1;
+                while (lo <= hi)
+                {
+                    int mid = lo + ((hi - lo) >> 1);
+                    int slot = slots[mid];
+                    NativeQuery[] cached = GetMultiQuery(slot);
+                    int cmp = CompareCompoundQueryKeys(cached, clauses);
+                    if (cmp == 0) return new EntityQuery(cached[0], _runtime, slot);
+                    if (cmp < 0) lo = mid + 1;
+                    else hi = mid - 1;
+                }
+                insertAt = lo;
+            }
+            else if (slots != null)
+                foreach (int slot in slots)
+                {
+                    NativeQuery[] cached = GetMultiQuery(slot);
+                    if (cached.Length != clauses.Length) continue;
+                    int i = 0;
+                    for (; i < clauses.Length; i++)
+                        if (cached[i]._query != clauses[i]._query || cached[i]._world != clauses[i]._world ||
+                            cached[i].ChangeVersion != clauses[i].ChangeVersion) break;
+                    if (i == clauses.Length) return new EntityQuery(cached[0], _runtime, slot);
+                }
+            var queries = clauses.ToArray();
+            int registered = RegisterMultiQuery(queries);
+            slots ??= entry.CompoundQuerySlots = new List<int>();
+            if (insertAt >= 0) slots.Insert(insertAt, registered);
+            else
+            {
+                slots.Add(registered);
+                if (slots.Count == LinearCompoundQueryLimit + 1)
+                {
+                    for (int i = 1; i < slots.Count; i++)
+                    {
+                        int slot = slots[i], j = i;
+                        NativeQuery[] key = GetMultiQuery(slot);
+                        while (j > 0 && CompareCompoundQueryKeys(GetMultiQuery(slots[j - 1]), key) > 0)
+                        {
+                            slots[j] = slots[j - 1];
+                            j--;
+                        }
+                        slots[j] = slot;
+                    }
+                }
+            }
+            return new EntityQuery(queries[0], _runtime, registered);
         }
 
         internal NativeQuery[] GetMultiQuery(int slot) => _multiQueries![slot - 1];
