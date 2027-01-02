@@ -89,7 +89,7 @@ namespace UnityCompatTests
             Assert.That((a.Runs, a.Rows, b.Runs, b.Rows), Is.EqualTo((64, 160, 64, 160)));
             Members(a.Root, actors[1], actors[2]); Members(b.Root, actors[1], actors[2]);
             int before = world._multiQueries?.Count ?? 0;
-            world.Dispose(); // OnDestroy calls the same public state lookup before owner destruction
+            world.Dispose();
             int after = world._multiQueries?.Count ?? 0;
             Assert.That(Frent.Native.NativeAllocator.DefaultLiveBytes, Is.EqualTo(bytes));
             Assert.That(Frent.Native.NativeAllocator.DefaultLiveBlocks, Is.EqualTo(blocks));
