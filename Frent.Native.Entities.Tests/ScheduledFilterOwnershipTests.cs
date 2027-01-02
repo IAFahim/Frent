@@ -13,11 +13,14 @@ namespace UnityCompatTests
     {
         const string Fault = "scheduled temporary array";
 
-        struct Child : IJob
+        struct Child : IJob, IJobFor
         {
-            public void Execute()
+            public void Execute() => Execute(1);
+
+            public void Execute(int index)
             {
                 _ = new NativeArray<byte>(7, Allocator.Temp);
+                if (index == 0) return;
                 if (!JobThreadSlots.IsHeld || !SpinWait.SpinUntil(() => JobThreadSlots.HeldCount == 1, 10000))
                     throw new TimeoutException("the waiting parent must release its slot");
                 throw new InvalidOperationException(Fault);
@@ -34,7 +37,7 @@ namespace UnityCompatTests
         struct Parent : IJob
         {
             public NativeArray<Receipt> Output;
-            public bool Accept;
+            public bool Loop, Accept;
 
             bool Inspect(ref Receipt receipt, long blocks, long bytes)
             {
@@ -55,7 +58,8 @@ namespace UnityCompatTests
                 var receipt = new Receipt { Before = JobsUtility.ThreadIndex + 1 };
                 var parent = new NativeArray<byte>(5, Allocator.Temp);
                 parent[4] = 61;
-                var child = new Child().Schedule();
+                var child = Loop ? IJobForExtensions.Schedule(new Child(), 2)
+                                 : JobExtensions.Schedule(new Child());
                 try { child.Complete(); }
                 catch (AggregateException e) when (Expected(e) && Inspect(ref receipt, blocks, bytes)) { receipt.Caught = 1; }
                 catch (AggregateException e) when (Expected(e)) { receipt.Caught = 2; }
@@ -69,12 +73,12 @@ namespace UnityCompatTests
         }
 
         [Test]
-        public void ScheduledFailureRestoresSlotAndParentOwnsFilterTemp([Values] bool accept)
+        public void ScheduledFailureRestoresSlotAndParentOwnsFilterTemp([Values] bool loop, [Values] bool accept)
         {
             Assert.That(JobThreadSlots.HeldCount, Is.Zero);
             using var output = new NativeArray<Receipt>(1, Allocator.TempJob);
             long blocks = UnsafeUtility.LiveBlocks, bytes = UnsafeUtility.LiveBytes;
-            var handle = new Parent { Output = output, Accept = accept }.Schedule();
+            var handle = new Parent { Output = output, Loop = loop, Accept = accept }.Schedule();
             bool ranOnWorker = SpinWait.SpinUntil(() => handle.IsCompleted, 20000);
             handle.Complete();
             var r = output[0];

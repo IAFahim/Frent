@@ -176,6 +176,29 @@ namespace Unity.Jobs
         }
     }
 
+    internal struct SerialJobForAdapter<T> : IParallelForJob where T : struct, IJobFor
+    {
+        public T Job;
+
+        public unsafe void Execute(int start, int end, int threadIndex)
+        {
+            JobScope scope = JobScope.Enter();
+            try
+            {
+                ArrayAllocator.ArrayTempScope temp = default;
+                ArrayAllocator.BeginArrayTemp(&temp);
+                try
+                {
+                    ThreadIndexInjector<T>.Inject(ref Job);
+                    DeferredArrayPatcher<T>.Patch(ref Job);
+                    for (int i = start; i < end; i++) Job.Execute(i);
+                }
+                finally { ArrayAllocator.EndArrayTemp(&temp); }
+            }
+            finally { scope.Exit(); }
+        }
+    }
+
     internal struct JobForAdapter<T> : IParallelForJob where T : struct, IJobFor
     {
         public T Job;
@@ -276,7 +299,7 @@ namespace Unity.Jobs
         public static JobHandle Schedule<T>(this T jobData, int arrayLength, JobHandle dependsOn = default) where T : struct, IJobFor
         {
             if (arrayLength <= 0) return dependsOn;
-            return new JobHandle(NativeJobs.Schedule(new JobForAdapter<T> { Job = jobData }, arrayLength, dependsOn.Inner, new ScheduleOptions { MaxThreads = 1 }));
+            return new JobHandle(NativeJobs.Schedule(new SerialJobForAdapter<T> { Job = jobData }, arrayLength, dependsOn.Inner, new ScheduleOptions { MaxThreads = 1 }));
         }
 
         public static JobHandle ScheduleByRef<T>(this ref T jobData, int arrayLength, JobHandle dependsOn = default) where T : struct, IJobFor
