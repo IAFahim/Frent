@@ -316,7 +316,7 @@ namespace Unity.Entities
             => new EntityQuery(NativeWorld.CreateQuery(desc), Runtime);
 
         public readonly EntityQuery CreateEntityQuery(EntityQueryBuilder builder)
-            => new EntityQuery(NativeWorld.CreateQuery(builder._desc), Runtime);
+            => builder.Build(this);
 
         public readonly ComponentTypeHandle<T> GetComponentTypeHandle<T>(bool isReadOnly = false) where T : unmanaged
             => new ComponentTypeHandle<T>(ComponentType<T>.Value, NativeWorld.GlobalVersion, isReadOnly);
