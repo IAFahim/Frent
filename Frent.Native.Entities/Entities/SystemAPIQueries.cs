@@ -11,11 +11,12 @@ namespace Unity.Entities
     {
         internal QueryDesc _desc;
         internal QueryEnumerable(QueryDesc desc) => _desc = desc;
-        public QueryEnumerable<T1, T2, T3, T4> WithAll<T>() where T : unmanaged { _desc.AddAll(ComponentType<T>.Value); return this; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public QueryEnumerable<T1, T2, T3, T4> WithAll<T>() where T : unmanaged { var type = ComponentType<T>.Value; if (!type.IsEnableable || _desc.DisabledCount == 0 || !(QueryArgInfo<T1>.Type == type || QueryArgInfo<T2>.Type == type || QueryArgInfo<T3>.Type == type || QueryArgInfo<T4>.Type == type) || !ForeachDisabledQuery.HasDisabled(in _desc, type.TypeIndex)) _desc.AddAll(type); return this; }
         public QueryEnumerable<T1, T2, T3, T4> WithAny<T>() where T : unmanaged { _desc.AddAny(ComponentType<T>.Value); return this; }
         public QueryEnumerable<T1, T2, T3, T4> WithNone<T>() where T : unmanaged { _desc.AddNone(ComponentType<T>.Value); return this; }
         public QueryEnumerable<T1, T2, T3, T4> WithAbsent<T>() where T : unmanaged { _desc.AddAbsent(ComponentType<T>.Value); return this; }
-        public QueryEnumerable<T1, T2, T3, T4> WithDisabled<T>() where T : unmanaged { _desc.AddDisabled(ComponentType<T>.Value); return this; }
+        public QueryEnumerable<T1, T2, T3, T4> WithDisabled<T>() where T : unmanaged { var type = ComponentType<T>.Value; ForeachDisabledQuery.AddDisabled(ref _desc, type, QueryArgInfo<T1>.Type == type || QueryArgInfo<T2>.Type == type || QueryArgInfo<T3>.Type == type || QueryArgInfo<T4>.Type == type); return this; }
         public QueryEnumerable<T1, T2, T3, T4> WithPresent<T>() where T : unmanaged { _desc.AddPresent(ComponentType<T>.Value); return this; }
         public QueryEnumerable<T1, T2, T3, T4> WithChangeFilter<T>() where T : unmanaged { _desc.AddChangeFilter(ComponentType<T>.Value); return this; }
         public QueryEnumerable<T1, T2, T3, T4> WithOptions(EntityQueryOptions opts)
@@ -78,11 +79,12 @@ namespace Unity.Entities
     {
         internal QueryDesc _desc;
         internal QueryEnumerableWithEntity(QueryDesc desc) => _desc = desc;
-        public QueryEnumerableWithEntity<T1, T2, T3, T4> WithAll<T>() where T : unmanaged { _desc.AddAll(ComponentType<T>.Value); return this; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public QueryEnumerableWithEntity<T1, T2, T3, T4> WithAll<T>() where T : unmanaged { var type = ComponentType<T>.Value; if (!type.IsEnableable || _desc.DisabledCount == 0 || !(QueryArgInfo<T1>.Type == type || QueryArgInfo<T2>.Type == type || QueryArgInfo<T3>.Type == type || QueryArgInfo<T4>.Type == type) || !ForeachDisabledQuery.HasDisabled(in _desc, type.TypeIndex)) _desc.AddAll(type); return this; }
         public QueryEnumerableWithEntity<T1, T2, T3, T4> WithAny<T>() where T : unmanaged { _desc.AddAny(ComponentType<T>.Value); return this; }
         public QueryEnumerableWithEntity<T1, T2, T3, T4> WithNone<T>() where T : unmanaged { _desc.AddNone(ComponentType<T>.Value); return this; }
         public QueryEnumerableWithEntity<T1, T2, T3, T4> WithAbsent<T>() where T : unmanaged { _desc.AddAbsent(ComponentType<T>.Value); return this; }
-        public QueryEnumerableWithEntity<T1, T2, T3, T4> WithDisabled<T>() where T : unmanaged { _desc.AddDisabled(ComponentType<T>.Value); return this; }
+        public QueryEnumerableWithEntity<T1, T2, T3, T4> WithDisabled<T>() where T : unmanaged { var type = ComponentType<T>.Value; ForeachDisabledQuery.AddDisabled(ref _desc, type, QueryArgInfo<T1>.Type == type || QueryArgInfo<T2>.Type == type || QueryArgInfo<T3>.Type == type || QueryArgInfo<T4>.Type == type); return this; }
         public QueryEnumerableWithEntity<T1, T2, T3, T4> WithPresent<T>() where T : unmanaged { _desc.AddPresent(ComponentType<T>.Value); return this; }
         public QueryEnumerableWithEntity<T1, T2, T3, T4> WithChangeFilter<T>() where T : unmanaged { _desc.AddChangeFilter(ComponentType<T>.Value); return this; }
         public QueryEnumerableWithEntity<T1, T2, T3, T4> WithOptions(EntityQueryOptions opts)
@@ -153,11 +155,12 @@ namespace Unity.Entities
     {
         internal QueryDesc _desc;
         internal QueryEnumerable(QueryDesc desc) => _desc = desc;
-        public QueryEnumerable<T1, T2, T3, T4, T5> WithAll<T>() where T : unmanaged { _desc.AddAll(ComponentType<T>.Value); return this; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public QueryEnumerable<T1, T2, T3, T4, T5> WithAll<T>() where T : unmanaged { var type = ComponentType<T>.Value; if (!type.IsEnableable || _desc.DisabledCount == 0 || !(QueryArgInfo<T1>.Type == type || QueryArgInfo<T2>.Type == type || QueryArgInfo<T3>.Type == type || QueryArgInfo<T4>.Type == type || QueryArgInfo<T5>.Type == type) || !ForeachDisabledQuery.HasDisabled(in _desc, type.TypeIndex)) _desc.AddAll(type); return this; }
         public QueryEnumerable<T1, T2, T3, T4, T5> WithAny<T>() where T : unmanaged { _desc.AddAny(ComponentType<T>.Value); return this; }
         public QueryEnumerable<T1, T2, T3, T4, T5> WithNone<T>() where T : unmanaged { _desc.AddNone(ComponentType<T>.Value); return this; }
         public QueryEnumerable<T1, T2, T3, T4, T5> WithAbsent<T>() where T : unmanaged { _desc.AddAbsent(ComponentType<T>.Value); return this; }
-        public QueryEnumerable<T1, T2, T3, T4, T5> WithDisabled<T>() where T : unmanaged { _desc.AddDisabled(ComponentType<T>.Value); return this; }
+        public QueryEnumerable<T1, T2, T3, T4, T5> WithDisabled<T>() where T : unmanaged { var type = ComponentType<T>.Value; ForeachDisabledQuery.AddDisabled(ref _desc, type, QueryArgInfo<T1>.Type == type || QueryArgInfo<T2>.Type == type || QueryArgInfo<T3>.Type == type || QueryArgInfo<T4>.Type == type || QueryArgInfo<T5>.Type == type); return this; }
         public QueryEnumerable<T1, T2, T3, T4, T5> WithPresent<T>() where T : unmanaged { _desc.AddPresent(ComponentType<T>.Value); return this; }
         public QueryEnumerable<T1, T2, T3, T4, T5> WithChangeFilter<T>() where T : unmanaged { _desc.AddChangeFilter(ComponentType<T>.Value); return this; }
         public QueryEnumerable<T1, T2, T3, T4, T5> WithOptions(EntityQueryOptions opts)
@@ -224,11 +227,12 @@ namespace Unity.Entities
     {
         internal QueryDesc _desc;
         internal QueryEnumerableWithEntity(QueryDesc desc) => _desc = desc;
-        public QueryEnumerableWithEntity<T1, T2, T3, T4, T5> WithAll<T>() where T : unmanaged { _desc.AddAll(ComponentType<T>.Value); return this; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public QueryEnumerableWithEntity<T1, T2, T3, T4, T5> WithAll<T>() where T : unmanaged { var type = ComponentType<T>.Value; if (!type.IsEnableable || _desc.DisabledCount == 0 || !(QueryArgInfo<T1>.Type == type || QueryArgInfo<T2>.Type == type || QueryArgInfo<T3>.Type == type || QueryArgInfo<T4>.Type == type || QueryArgInfo<T5>.Type == type) || !ForeachDisabledQuery.HasDisabled(in _desc, type.TypeIndex)) _desc.AddAll(type); return this; }
         public QueryEnumerableWithEntity<T1, T2, T3, T4, T5> WithAny<T>() where T : unmanaged { _desc.AddAny(ComponentType<T>.Value); return this; }
         public QueryEnumerableWithEntity<T1, T2, T3, T4, T5> WithNone<T>() where T : unmanaged { _desc.AddNone(ComponentType<T>.Value); return this; }
         public QueryEnumerableWithEntity<T1, T2, T3, T4, T5> WithAbsent<T>() where T : unmanaged { _desc.AddAbsent(ComponentType<T>.Value); return this; }
-        public QueryEnumerableWithEntity<T1, T2, T3, T4, T5> WithDisabled<T>() where T : unmanaged { _desc.AddDisabled(ComponentType<T>.Value); return this; }
+        public QueryEnumerableWithEntity<T1, T2, T3, T4, T5> WithDisabled<T>() where T : unmanaged { var type = ComponentType<T>.Value; ForeachDisabledQuery.AddDisabled(ref _desc, type, QueryArgInfo<T1>.Type == type || QueryArgInfo<T2>.Type == type || QueryArgInfo<T3>.Type == type || QueryArgInfo<T4>.Type == type || QueryArgInfo<T5>.Type == type); return this; }
         public QueryEnumerableWithEntity<T1, T2, T3, T4, T5> WithPresent<T>() where T : unmanaged { _desc.AddPresent(ComponentType<T>.Value); return this; }
         public QueryEnumerableWithEntity<T1, T2, T3, T4, T5> WithChangeFilter<T>() where T : unmanaged { _desc.AddChangeFilter(ComponentType<T>.Value); return this; }
         public QueryEnumerableWithEntity<T1, T2, T3, T4, T5> WithOptions(EntityQueryOptions opts)
@@ -303,11 +307,12 @@ namespace Unity.Entities
     {
         internal QueryDesc _desc;
         internal QueryEnumerable(QueryDesc desc) => _desc = desc;
-        public QueryEnumerable<T1, T2, T3, T4, T5, T6> WithAll<T>() where T : unmanaged { _desc.AddAll(ComponentType<T>.Value); return this; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public QueryEnumerable<T1, T2, T3, T4, T5, T6> WithAll<T>() where T : unmanaged { var type = ComponentType<T>.Value; if (!type.IsEnableable || _desc.DisabledCount == 0 || !(QueryArgInfo<T1>.Type == type || QueryArgInfo<T2>.Type == type || QueryArgInfo<T3>.Type == type || QueryArgInfo<T4>.Type == type || QueryArgInfo<T5>.Type == type || QueryArgInfo<T6>.Type == type) || !ForeachDisabledQuery.HasDisabled(in _desc, type.TypeIndex)) _desc.AddAll(type); return this; }
         public QueryEnumerable<T1, T2, T3, T4, T5, T6> WithAny<T>() where T : unmanaged { _desc.AddAny(ComponentType<T>.Value); return this; }
         public QueryEnumerable<T1, T2, T3, T4, T5, T6> WithNone<T>() where T : unmanaged { _desc.AddNone(ComponentType<T>.Value); return this; }
         public QueryEnumerable<T1, T2, T3, T4, T5, T6> WithAbsent<T>() where T : unmanaged { _desc.AddAbsent(ComponentType<T>.Value); return this; }
-        public QueryEnumerable<T1, T2, T3, T4, T5, T6> WithDisabled<T>() where T : unmanaged { _desc.AddDisabled(ComponentType<T>.Value); return this; }
+        public QueryEnumerable<T1, T2, T3, T4, T5, T6> WithDisabled<T>() where T : unmanaged { var type = ComponentType<T>.Value; ForeachDisabledQuery.AddDisabled(ref _desc, type, QueryArgInfo<T1>.Type == type || QueryArgInfo<T2>.Type == type || QueryArgInfo<T3>.Type == type || QueryArgInfo<T4>.Type == type || QueryArgInfo<T5>.Type == type || QueryArgInfo<T6>.Type == type); return this; }
         public QueryEnumerable<T1, T2, T3, T4, T5, T6> WithPresent<T>() where T : unmanaged { _desc.AddPresent(ComponentType<T>.Value); return this; }
         public QueryEnumerable<T1, T2, T3, T4, T5, T6> WithChangeFilter<T>() where T : unmanaged { _desc.AddChangeFilter(ComponentType<T>.Value); return this; }
         public QueryEnumerable<T1, T2, T3, T4, T5, T6> WithOptions(EntityQueryOptions opts)
@@ -378,11 +383,12 @@ namespace Unity.Entities
     {
         internal QueryDesc _desc;
         internal QueryEnumerableWithEntity(QueryDesc desc) => _desc = desc;
-        public QueryEnumerableWithEntity<T1, T2, T3, T4, T5, T6> WithAll<T>() where T : unmanaged { _desc.AddAll(ComponentType<T>.Value); return this; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public QueryEnumerableWithEntity<T1, T2, T3, T4, T5, T6> WithAll<T>() where T : unmanaged { var type = ComponentType<T>.Value; if (!type.IsEnableable || _desc.DisabledCount == 0 || !(QueryArgInfo<T1>.Type == type || QueryArgInfo<T2>.Type == type || QueryArgInfo<T3>.Type == type || QueryArgInfo<T4>.Type == type || QueryArgInfo<T5>.Type == type || QueryArgInfo<T6>.Type == type) || !ForeachDisabledQuery.HasDisabled(in _desc, type.TypeIndex)) _desc.AddAll(type); return this; }
         public QueryEnumerableWithEntity<T1, T2, T3, T4, T5, T6> WithAny<T>() where T : unmanaged { _desc.AddAny(ComponentType<T>.Value); return this; }
         public QueryEnumerableWithEntity<T1, T2, T3, T4, T5, T6> WithNone<T>() where T : unmanaged { _desc.AddNone(ComponentType<T>.Value); return this; }
         public QueryEnumerableWithEntity<T1, T2, T3, T4, T5, T6> WithAbsent<T>() where T : unmanaged { _desc.AddAbsent(ComponentType<T>.Value); return this; }
-        public QueryEnumerableWithEntity<T1, T2, T3, T4, T5, T6> WithDisabled<T>() where T : unmanaged { _desc.AddDisabled(ComponentType<T>.Value); return this; }
+        public QueryEnumerableWithEntity<T1, T2, T3, T4, T5, T6> WithDisabled<T>() where T : unmanaged { var type = ComponentType<T>.Value; ForeachDisabledQuery.AddDisabled(ref _desc, type, QueryArgInfo<T1>.Type == type || QueryArgInfo<T2>.Type == type || QueryArgInfo<T3>.Type == type || QueryArgInfo<T4>.Type == type || QueryArgInfo<T5>.Type == type || QueryArgInfo<T6>.Type == type); return this; }
         public QueryEnumerableWithEntity<T1, T2, T3, T4, T5, T6> WithPresent<T>() where T : unmanaged { _desc.AddPresent(ComponentType<T>.Value); return this; }
         public QueryEnumerableWithEntity<T1, T2, T3, T4, T5, T6> WithChangeFilter<T>() where T : unmanaged { _desc.AddChangeFilter(ComponentType<T>.Value); return this; }
         public QueryEnumerableWithEntity<T1, T2, T3, T4, T5, T6> WithOptions(EntityQueryOptions opts)
@@ -461,11 +467,12 @@ namespace Unity.Entities
     {
         internal QueryDesc _desc;
         internal QueryEnumerable(QueryDesc desc) => _desc = desc;
-        public QueryEnumerable<T1, T2, T3, T4, T5, T6, T7> WithAll<T>() where T : unmanaged { _desc.AddAll(ComponentType<T>.Value); return this; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public QueryEnumerable<T1, T2, T3, T4, T5, T6, T7> WithAll<T>() where T : unmanaged { var type = ComponentType<T>.Value; if (!type.IsEnableable || _desc.DisabledCount == 0 || !(QueryArgInfo<T1>.Type == type || QueryArgInfo<T2>.Type == type || QueryArgInfo<T3>.Type == type || QueryArgInfo<T4>.Type == type || QueryArgInfo<T5>.Type == type || QueryArgInfo<T6>.Type == type || QueryArgInfo<T7>.Type == type) || !ForeachDisabledQuery.HasDisabled(in _desc, type.TypeIndex)) _desc.AddAll(type); return this; }
         public QueryEnumerable<T1, T2, T3, T4, T5, T6, T7> WithAny<T>() where T : unmanaged { _desc.AddAny(ComponentType<T>.Value); return this; }
         public QueryEnumerable<T1, T2, T3, T4, T5, T6, T7> WithNone<T>() where T : unmanaged { _desc.AddNone(ComponentType<T>.Value); return this; }
         public QueryEnumerable<T1, T2, T3, T4, T5, T6, T7> WithAbsent<T>() where T : unmanaged { _desc.AddAbsent(ComponentType<T>.Value); return this; }
-        public QueryEnumerable<T1, T2, T3, T4, T5, T6, T7> WithDisabled<T>() where T : unmanaged { _desc.AddDisabled(ComponentType<T>.Value); return this; }
+        public QueryEnumerable<T1, T2, T3, T4, T5, T6, T7> WithDisabled<T>() where T : unmanaged { var type = ComponentType<T>.Value; ForeachDisabledQuery.AddDisabled(ref _desc, type, QueryArgInfo<T1>.Type == type || QueryArgInfo<T2>.Type == type || QueryArgInfo<T3>.Type == type || QueryArgInfo<T4>.Type == type || QueryArgInfo<T5>.Type == type || QueryArgInfo<T6>.Type == type || QueryArgInfo<T7>.Type == type); return this; }
         public QueryEnumerable<T1, T2, T3, T4, T5, T6, T7> WithPresent<T>() where T : unmanaged { _desc.AddPresent(ComponentType<T>.Value); return this; }
         public QueryEnumerable<T1, T2, T3, T4, T5, T6, T7> WithChangeFilter<T>() where T : unmanaged { _desc.AddChangeFilter(ComponentType<T>.Value); return this; }
         public QueryEnumerable<T1, T2, T3, T4, T5, T6, T7> WithOptions(EntityQueryOptions opts)
@@ -540,11 +547,12 @@ namespace Unity.Entities
     {
         internal QueryDesc _desc;
         internal QueryEnumerableWithEntity(QueryDesc desc) => _desc = desc;
-        public QueryEnumerableWithEntity<T1, T2, T3, T4, T5, T6, T7> WithAll<T>() where T : unmanaged { _desc.AddAll(ComponentType<T>.Value); return this; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public QueryEnumerableWithEntity<T1, T2, T3, T4, T5, T6, T7> WithAll<T>() where T : unmanaged { var type = ComponentType<T>.Value; if (!type.IsEnableable || _desc.DisabledCount == 0 || !(QueryArgInfo<T1>.Type == type || QueryArgInfo<T2>.Type == type || QueryArgInfo<T3>.Type == type || QueryArgInfo<T4>.Type == type || QueryArgInfo<T5>.Type == type || QueryArgInfo<T6>.Type == type || QueryArgInfo<T7>.Type == type) || !ForeachDisabledQuery.HasDisabled(in _desc, type.TypeIndex)) _desc.AddAll(type); return this; }
         public QueryEnumerableWithEntity<T1, T2, T3, T4, T5, T6, T7> WithAny<T>() where T : unmanaged { _desc.AddAny(ComponentType<T>.Value); return this; }
         public QueryEnumerableWithEntity<T1, T2, T3, T4, T5, T6, T7> WithNone<T>() where T : unmanaged { _desc.AddNone(ComponentType<T>.Value); return this; }
         public QueryEnumerableWithEntity<T1, T2, T3, T4, T5, T6, T7> WithAbsent<T>() where T : unmanaged { _desc.AddAbsent(ComponentType<T>.Value); return this; }
-        public QueryEnumerableWithEntity<T1, T2, T3, T4, T5, T6, T7> WithDisabled<T>() where T : unmanaged { _desc.AddDisabled(ComponentType<T>.Value); return this; }
+        public QueryEnumerableWithEntity<T1, T2, T3, T4, T5, T6, T7> WithDisabled<T>() where T : unmanaged { var type = ComponentType<T>.Value; ForeachDisabledQuery.AddDisabled(ref _desc, type, QueryArgInfo<T1>.Type == type || QueryArgInfo<T2>.Type == type || QueryArgInfo<T3>.Type == type || QueryArgInfo<T4>.Type == type || QueryArgInfo<T5>.Type == type || QueryArgInfo<T6>.Type == type || QueryArgInfo<T7>.Type == type); return this; }
         public QueryEnumerableWithEntity<T1, T2, T3, T4, T5, T6, T7> WithPresent<T>() where T : unmanaged { _desc.AddPresent(ComponentType<T>.Value); return this; }
         public QueryEnumerableWithEntity<T1, T2, T3, T4, T5, T6, T7> WithChangeFilter<T>() where T : unmanaged { _desc.AddChangeFilter(ComponentType<T>.Value); return this; }
         public QueryEnumerableWithEntity<T1, T2, T3, T4, T5, T6, T7> WithOptions(EntityQueryOptions opts)
