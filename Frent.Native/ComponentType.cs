@@ -507,7 +507,7 @@ namespace Frent.Native
                     if (size > (1 << 23) - 1) throw new ArgumentException($"{dataType} is too large to be a shared or chunk component.", nameof(type));
                     if (kindFlag == ComponentType.FlagChunk && size > WorldOps.ChunkSize / 2)
                         throw new ArgumentException($"{dataType} is too large to be a chunk component.", nameof(type));
-                    info = kindFlag | (size << 8);
+                    info |= kindFlag | (size << 8);
                     size = 0;
                 }
 
