@@ -178,12 +178,18 @@ namespace Unity.Jobs
             ref ThreadState state = ref t_state;
             int slot = state.Slot - 1;
             Give(ref state);
-            try { handle.Complete(); }
-            finally
+            // Exception filters in the caller run before an unhandled exception
+            // unwinds finally blocks. Restore the slot before letting them run.
+            try
             {
-                if (!state.Owner) TakeBack(slot);
-                state.Slot = slot + 1;
+                try { handle.Complete(); }
+                finally
+                {
+                    if (!state.Owner) TakeBack(slot);
+                    state.Slot = slot + 1;
+                }
             }
+            catch { throw; }
         }
 
         private static void TakeBack(int slot)
