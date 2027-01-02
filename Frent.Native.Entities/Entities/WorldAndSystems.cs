@@ -239,9 +239,12 @@ namespace Unity.Entities
         internal uint _lastSystemVersion;
         internal byte _enabled;
         internal byte _wasRunning;
-        internal RequiredQuery* _requiredQueries;
+        internal QueryData** _requiredQueries;
         internal int _requiredCount;
-        internal int _requiredCapacity;
+        internal int _requiredCapacity; // Negative capacity denotes compound records; magnitude is the slot capacity.
+
+        private readonly bool HasCompoundRequirements => _requiredCapacity < 0;
+        private readonly int RequiredCapacity => Math.Abs(_requiredCapacity);
 
         public bool Enabled
         {
@@ -270,20 +273,38 @@ namespace Unity.Entities
 
         public void RequireForUpdate(EntityQuery query)
         {
-            if (_requiredCount == _requiredCapacity)
+            bool compound = HasCompoundRequirements || query.MultiSlot != 0;
+            if (_requiredCount == RequiredCapacity || compound != HasCompoundRequirements)
+                ResizeRequired(compound);
+            if (compound)
+                ((RequiredQuery*)_requiredQueries)[_requiredCount++] = new RequiredQuery { First = query.Native._query, MultiSlot = query.MultiSlot };
+            else
+                _requiredQueries[_requiredCount++] = query.Native._query;
+        }
+
+        private void ResizeRequired(bool compound)
+        {
+            int capacity = RequiredCapacity;
+            int next = capacity == 0 ? 4 : _requiredCount == capacity ? checked(capacity * 2) : capacity;
+            bool wasCompound = HasCompoundRequirements;
+            int oldSize = wasCompound ? sizeof(RequiredQuery) : sizeof(void*);
+            int newSize = compound ? sizeof(RequiredQuery) : sizeof(void*);
+            NativeAllocator alloc = _runtime->World._data->Allocator;
+            var buf = (QueryData**)Mem.Alloc(alloc, (long)next * newSize);
+            if (_requiredQueries != null)
             {
-                int next = _requiredCapacity == 0 ? 4 : _requiredCapacity * 2;
-                NativeAllocator alloc = _runtime->World._data->Allocator;
-                var buf = (RequiredQuery*)Mem.Alloc(alloc, (long)next * sizeof(RequiredQuery));
-                if (_requiredQueries != null)
+                if (compound && !wasCompound)
                 {
-                    Mem.Copy(buf, _requiredQueries, (long)_requiredCount * sizeof(RequiredQuery));
-                    Mem.Free(alloc, _requiredQueries, (long)_requiredCapacity * sizeof(RequiredQuery));
+                    var upgraded = (RequiredQuery*)buf;
+                    for (int i = 0; i < _requiredCount; i++)
+                        upgraded[i] = new RequiredQuery { First = _requiredQueries[i] };
                 }
-                _requiredQueries = buf;
-                _requiredCapacity = next;
+                else
+                    Mem.Copy(buf, _requiredQueries, (long)_requiredCount * oldSize);
+                Mem.Free(alloc, _requiredQueries, (long)capacity * oldSize);
             }
-            _requiredQueries[_requiredCount++] = new RequiredQuery { First = query.Native._query, MultiSlot = query.MultiSlot };
+            _requiredQueries = buf;
+            _requiredCapacity = compound ? -next : next;
         }
 
         public void RequireForUpdate<T>() where T : unmanaged
@@ -292,7 +313,8 @@ namespace Unity.Entities
         internal void DisposeRequired()
         {
             if (_requiredQueries != null && _runtime != null && _runtime->World.IsCreated)
-                Mem.Free(_runtime->World._data->Allocator, _requiredQueries, (long)_requiredCapacity * sizeof(RequiredQuery));
+                Mem.Free(_runtime->World._data->Allocator, _requiredQueries,
+                    (long)RequiredCapacity * (HasCompoundRequirements ? sizeof(RequiredQuery) : sizeof(void*)));
             _requiredQueries = null;
             _requiredCount = 0;
             _requiredCapacity = 0;
@@ -302,13 +324,26 @@ namespace Unity.Entities
         {
             if (_enabled == 0) return false;
             if (_requiredQueries == null) return true;
+            if (HasCompoundRequirements) return CompoundRequirementsMatch();
             for (int i = 0; i < _requiredCount; i++)
             {
-                ref RequiredQuery required = ref _requiredQueries[i];
-                var q = new NativeQuery(_runtime->World._data, required.First);
+                var q = new NativeQuery(_runtime->World._data, _requiredQueries[i]);
+                if (q.IsEmpty) return false;
+            }
+            return true;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private readonly bool CompoundRequirementsMatch()
+        {
+            var required = (RequiredQuery*)_requiredQueries;
+            for (int i = 0; i < _requiredCount; i++)
+            {
+                var q = new NativeQuery(_runtime->World._data, required[i].First);
                 if (!q.IsEmpty) continue;
-                if (required.MultiSlot == 0) return false;
-                NativeQuery[] alternatives = _runtime->ManagedWorld.GetMultiQuery(required.MultiSlot);
+                int slot = required[i].MultiSlot;
+                if (slot == 0) return false;
+                NativeQuery[] alternatives = _runtime->ManagedWorld.GetMultiQuery(slot);
                 int j = 1;
                 while (j < alternatives.Length && alternatives[j].IsEmpty) j++;
                 if (j == alternatives.Length) return false;
