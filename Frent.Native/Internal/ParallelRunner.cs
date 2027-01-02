@@ -122,6 +122,7 @@ namespace Frent.Native
     internal static class JobThreadIndex
     {
         public const int Capacity = 128;
+        private const int Unassigned = -2;
 
         [ThreadStatic] private static Holder? t_holder;
         private static readonly object s_lock = new object();
@@ -130,8 +131,8 @@ namespace Frent.Native
 
         private sealed class Holder
         {
-            public readonly int Index;
-            public Holder(int index) => Index = index;
+            public int Index = Unassigned;
+
             ~Holder()
             {
                 if (Index < 0) return;
@@ -139,19 +140,22 @@ namespace Frent.Native
             }
         }
 
+        internal static void PrepareForInlineRun() => t_holder ??= new Holder();
+
         public static int Current
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
-                Holder? h = t_holder;
-                return h != null ? h.Index : Assign();
+                int index = t_holder?.Index ?? Unassigned;
+                return index == Unassigned ? Assign() : index;
             }
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static int Assign()
         {
+            Holder holder = t_holder ??= new Holder();
             int index;
             lock (s_lock)
             {
@@ -159,7 +163,7 @@ namespace Frent.Native
                 else if (s_next < Capacity) index = s_next++;
                 else index = -1;
             }
-            t_holder = new Holder(index);
+            holder.Index = index;
             return index;
         }
     }

@@ -382,22 +382,30 @@ namespace Frent.Native
 
         /// <summary><see cref="Schedule{TJob}(TJob, int, JobHandle)"/> with explicit split options.</summary>
         public static unsafe JobHandle Schedule<TJob>(TJob job, int count, JobHandle dependsOn, in ScheduleOptions options) where TJob : struct, IParallelForJob
+            => ScheduleWithInitialGrowth(job, count, dependsOn, options, InitialPoolGrowth.Default);
+
+        internal static unsafe JobHandle ScheduleWithInitialGrowth<TJob>(TJob job, int count, JobHandle dependsOn, in ScheduleOptions options, InitialPoolGrowth growth)
+            where TJob : struct, IParallelForJob
         {
 #if FRENT_SAFETY
             SafetyScan scan = default;
             SafetyRegistry.BeforeSchedule(ref job, true, null, default, dependsOn, SafetyName<TJob>.Id, &scan);
-            JobHandle h = JobRunner.ScheduleDetached(PrepareParallelFor(job, count, options), dependsOn);
+            JobHandle h = JobRunner.ScheduleDetached(PrepareParallelFor(job, count, options, growth), dependsOn);
             SafetyRegistry.AfterSchedule(h, null, default, null, dependsOn, SafetyName<TJob>.Id, &scan);
             return h;
 #else
-            return JobRunner.ScheduleDetached(PrepareParallelFor(job, count, options), dependsOn);
+            return JobRunner.ScheduleDetached(PrepareParallelFor(job, count, options, growth), dependsOn);
 #endif
         }
 
         internal static JobItem? PrepareParallelFor<TJob>(TJob job, int count, in ScheduleOptions options) where TJob : struct, IParallelForJob
+            => PrepareParallelFor(job, count, options, InitialPoolGrowth.Default);
+
+        private static JobItem? PrepareParallelFor<TJob>(TJob job, int count, in ScheduleOptions options, InitialPoolGrowth growth)
+            where TJob : struct, IParallelForJob
         {
             if (count <= 0) return null;
-            var item = JobItem<ParallelForBody<TJob>>.Rent();
+            var item = JobItem<ParallelForBody<TJob>>.Rent(growth);
             int workers = options.Plan(count, count, out int batch);
             item.Body = new ParallelForBody<TJob> { Job = job };
             item.Total = count;

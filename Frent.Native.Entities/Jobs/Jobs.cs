@@ -220,11 +220,40 @@ namespace Unity.Jobs
         }
     }
 
-    internal struct ParallelForDeferSliceAdapter<T> : IParallelForJob where T : struct, IJobParallelForDefer
+    internal unsafe struct ParallelForDeferAdapter<T> : IParallelForJob where T : struct, IJobParallelForDefer
     {
+        internal const int PatchedRangeMode = 0;
+        private const int LargeBodyBytes = 4096;
+
+        internal static InitialPoolGrowth Growth(bool nested)
+            => System.Runtime.CompilerServices.Unsafe.SizeOf<ParallelForDeferAdapter<T>>() < LargeBodyBytes ? InitialPoolGrowth.Default :
+                nested ? InitialPoolGrowth.ExactSecondAndThird : InitialPoolGrowth.ExactThird;
+
         public T Job;
+        public int* CountPtr;
+        public int InnerBatchCount;
+        public int MaxThreads;
 
         public void Execute(int start, int end, int threadIndex)
+        {
+            if (MaxThreads == PatchedRangeMode)
+            {
+                ExecuteRange(start, end, threadIndex);
+                return;
+            }
+            int limit = *CountPtr;
+            if (limit <= 0) return;
+            DeferredArrayPatcher<T>.Patch(ref Job);
+            if (MaxThreads <= 1 || limit <= InnerBatchCount)
+            {
+                ExecuteRange(0, limit, threadIndex);
+                return;
+            }
+            var opts = new ScheduleOptions { MaxThreads = MaxThreads, MinItemsPerThread = InnerBatchCount };
+            NativeJobs.ScheduleWithInitialGrowth(new ParallelForDeferAdapter<T> { Job = Job, MaxThreads = PatchedRangeMode }, limit, default, opts, Growth(nested: true)).Complete();
+        }
+
+        private void ExecuteRange(int start, int end, int threadIndex)
         {
             JobScope scope = JobScope.Enter();
             try
@@ -233,34 +262,6 @@ namespace Unity.Jobs
                 for (int i = start; i < end; i++) Job.Execute(i);
             }
             finally { scope.Exit(); }
-        }
-    }
-
-    internal unsafe struct ParallelForDeferAdapter<T> : IParallelForJob where T : struct, IJobParallelForDefer
-    {
-        public T Job;
-        public int* CountPtr;
-        public int InnerBatchCount;
-        public int MaxThreads;
-
-        public void Execute(int start, int end, int threadIndex)
-        {
-            int limit = *CountPtr;
-            if (limit <= 0) return;
-            DeferredArrayPatcher<T>.Patch(ref Job);
-            if (MaxThreads <= 1 || limit <= InnerBatchCount)
-            {
-                JobScope scope = JobScope.Enter();
-                try
-                {
-                    ThreadIndexInjector<T>.Inject(ref Job);
-                    for (int i = 0; i < limit; i++) Job.Execute(i);
-                }
-                finally { scope.Exit(); }
-                return;
-            }
-            var opts = new ScheduleOptions { MaxThreads = MaxThreads, MinItemsPerThread = InnerBatchCount };
-            NativeJobs.Schedule(new ParallelForDeferSliceAdapter<T> { Job = Job }, limit, default, opts).Complete();
         }
     }
 
@@ -374,11 +375,13 @@ namespace Unity.Jobs
             {
                 int limit = *forEachCount;
                 if (limit <= 0) return dependsOn;
+                JobThreadIndex.PrepareForInlineRun();
                 DeferredArrayPatcher<T>.Patch(ref jobData);
                 var opts = new ScheduleOptions { MaxThreads = maxT, MinItemsPerThread = minPer };
-                return new JobHandle(NativeJobs.Schedule(new ParallelForDeferSliceAdapter<T> { Job = jobData }, limit, dependsOn.Inner, opts));
+                return new JobHandle(NativeJobs.ScheduleWithInitialGrowth(new ParallelForDeferAdapter<T> { Job = jobData, MaxThreads = ParallelForDeferAdapter<T>.PatchedRangeMode }, limit, dependsOn.Inner, opts, ParallelForDeferAdapter<T>.Growth(nested: false)));
             }
-            return new JobHandle(NativeJobs.Schedule(new ParallelForDeferAdapter<T> { Job = jobData, CountPtr = forEachCount, InnerBatchCount = minPer, MaxThreads = maxT }, 1, dependsOn.Inner, new ScheduleOptions { MaxThreads = 1 }));
+            JobThreadIndex.PrepareForInlineRun();
+            return new JobHandle(NativeJobs.ScheduleWithInitialGrowth(new ParallelForDeferAdapter<T> { Job = jobData, CountPtr = forEachCount, InnerBatchCount = minPer, MaxThreads = maxT }, 1, dependsOn.Inner, new ScheduleOptions { MaxThreads = 1 }, ParallelForDeferAdapter<T>.Growth(nested: false)));
         }
     }
 }

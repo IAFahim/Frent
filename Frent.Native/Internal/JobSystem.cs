@@ -144,6 +144,7 @@ namespace Frent.Native
         private const int ContinuationsPerPage = 1024;
 
         private static int s_lock;
+        internal static readonly object CompletionGate = new object();
         private static JobRecord* s_freeRecords;
         private static JobContinuation* s_freeContinuations;
         private static long s_recordCount;
@@ -309,11 +310,17 @@ namespace Frent.Native
         public abstract void Release();
     }
 
+    internal enum InitialPoolGrowth
+    {
+        Default,
+        ExactThird,
+        ExactSecondAndThird
+    }
+
     /// <summary>A pooled work item for one body type.</summary>
     internal sealed unsafe class JobItem<TBody> : JobItem where TBody : struct, IRangeBody
     {
-        private static JobItem<TBody>[] s_stack = new JobItem<TBody>[64];
-        private static int s_count;
+        private static JobItem<TBody>? s_free;
         private static int s_lock;
         private static int s_created;
 
@@ -322,26 +329,36 @@ namespace Frent.Native
         public int Batch;
         public int Helpers;
 
+        private JobItem<TBody>? NextFree
+        {
+            get => Total < 0 ? (JobItem<TBody>)Get(~Total) : null;
+            set => Total = value == null ? 0 : ~value.Id;
+        }
+
         private JobItem() { }
 
         /// <summary>
         /// An item from the pool. Allocates only when the pool is empty (warm-up); it then creates as many items as exist
         /// already (up to 64), so the pool doubles and settles at the peak number of unfinished jobs of this type.
         /// </summary>
-        public static JobItem<TBody> Rent()
+        public static JobItem<TBody> Rent() => Rent(InitialPoolGrowth.Default);
+
+        internal static JobItem<TBody> Rent(InitialPoolGrowth growth)
         {
-            JobItem<TBody>? item = null;
             NativeSpinLock.Enter(ref s_lock);
-            if (s_count > 0)
+            JobItem<TBody>? item = s_free;
+            if (item != null)
             {
-                item = s_stack[--s_count];
-                s_stack[s_count] = null!;
+                s_free = item.NextFree;
+                item.Total = 0;
             }
             NativeSpinLock.Exit(ref s_lock);
             if (item == null)
             {
                 item = new JobItem<TBody>();
-                int extra = Math.Min(64, Interlocked.Increment(ref s_created)) - 1;
+                int created = Interlocked.Increment(ref s_created);
+                int extra = (created == 2 && growth == InitialPoolGrowth.ExactSecondAndThird) ||
+                    (created == 3 && growth != InitialPoolGrowth.Default) ? 0 : Math.Min(64, created) - 1;
                 for (int i = 0; i < extra; i++)
                 {
                     Interlocked.Increment(ref s_created);
@@ -360,14 +377,8 @@ namespace Frent.Native
         {
             Body = default;
             NativeSpinLock.Enter(ref s_lock);
-            if (s_count == s_stack.Length)
-            {
-                // warm-up only: the pool grows to the peak number of jobs of this type in flight at once
-                var grown = new JobItem<TBody>[s_stack.Length * 2];
-                Array.Copy(s_stack, grown, s_count);
-                s_stack = grown;
-            }
-            s_stack[s_count++] = this;
+            NextFree = s_free;
+            s_free = this;
             NativeSpinLock.Exit(ref s_lock);
         }
     }
@@ -674,7 +685,6 @@ namespace Frent.Native
     internal static unsafe class JobGate
     {
         private static int s_waiters;
-        private static readonly object s_gate = new object();
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Notify()
@@ -685,7 +695,8 @@ namespace Frent.Native
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void NotifySlow()
         {
-            lock (s_gate) Monitor.PulseAll(s_gate);
+            object gate = JobPool.CompletionGate;
+            lock (gate) Monitor.PulseAll(gate);
         }
 
         public static void Wait(JobRecord* r, int generation)
@@ -703,10 +714,11 @@ namespace Frent.Native
             Interlocked.Increment(ref s_waiters);
             try
             {
-                lock (s_gate)
+                object gate = JobPool.CompletionGate;
+                lock (gate)
                 {
                     while (!JobRecord.IsDone(r, generation))
-                        Monitor.Wait(s_gate, 1);
+                        Monitor.Wait(gate, 1);
                 }
             }
             finally
